@@ -485,6 +485,426 @@ index 0000000..7cd622b
 +if (decoders.length !== 1) throw Error("Expected one FFmpeg decoder in the standalone build");
 +await copyFile(join(built, "assets", decoders[0]), join(assets, decoders[0]));
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
+diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
+index e3563c9..225c16d 100644
+--- a/frontend/src/studio/Editor.tsx
++++ b/frontend/src/studio/Editor.tsx
+@@ -15,6 +15,7 @@ import {
+ import { Sheet, ReviewCard } from "./components";
+ import {
+   clamp,
++  grade,
+   length,
+   locate,
+   moveClip,
+@@ -44,6 +45,7 @@ import {
+   Range,
+   useLibraryFonts,
+ } from "./LayerPanels";
++import { useTelegram } from "./useTelegram";
+ import { ColorRenderer } from "./color-render";
+ import { GradeSheet, type GradeCache } from "./GradeSheet";
+ import type { GradePlan } from "./grade-profile";
+@@ -118,22 +120,13 @@ export function Editor({
+   const initialId =
+     initial === "review" ? p.edit.clips.find((c) => c.flag)?.id : undefined;
+   const [panel, setPanel] = useState<Panel>(runningJob ? "export" : initial),
+-    [pos, setPos] = useState(() => {
+-      if (initial === "styles") {
+-        const first = readLayers(p.edit).find((l) => l.kind === "caption"),
+-          seq = sequence(p.edit.clips);
+-        const range = first
+-          ? layerRange(first, seq, total(p.edit.clips))
+-          : null;
+-        if (range) return range[0] + Math.min(0.25, (range[1] - range[0]) / 2);
+-      }
+-      return (
+-        sequence(p.edit.clips).find((s) => s.clip.id === initialId)?.start ?? 0
+-      );
+-    });
++    [pos, setPos] = useState(
++      () => sequence(p.edit.clips).find((s) => s.clip.id === initialId)?.start ?? 0,
++    );
+   const [selected, select] = useState<string>(initialId ?? ""),
+     [layerId, setLayerId] = useState(""),
+     [playing, setPlaying] = useState(false),
++    [starting, setStarting] = useState(false),
+     [expanded, setExpanded] = useState(false);
+   const [draft, setDraft] = useState<Edit | null>(null),
+     [past, setPast] = useState<Edit[]>([]),
+@@ -143,6 +136,11 @@ export function Editor({
+     ),
+     [ready, setReady] = useState(0),
+     [error, setError] = useState("");
++  const [previewCopy, setPreviewCopy] = useState<Blob | null>(null);
++  const [mediaIssue, setMediaIssue] = useState("");
++  const [converting, setConverting] = useState(false);
++  const conversion = useRef<AbortController | null>(null);
++  const previewFile = previewCopy ?? p.file;
+   const [progress, setProgress] = useState<number | null>(null),
+     [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
+     [cache, setCache] = useState<GradeCache | null>(null);
+@@ -183,7 +181,13 @@ export function Editor({
+           .sort((a, b) => a.start - b.start)[0]
+       : undefined;
+   const [assetVersion, assetsReady] = useState(0);
++  const attempt = useRef(0);
+   function pause() {
++    attempt.current++;
++    cam.current?.pause();
++    bed.current?.pause();
++    assets.pause();
++    setStarting(false);
+     setPlaying(false);
+     stopAt.current = null;
+   }
+@@ -191,6 +195,67 @@ export function Editor({
+     pause();
+     setPos(clamp(t, 0, limit));
+   }
++  function playFrom(t: number, until: number | null = null) {
++    const video = cam.current;
++    if (!video || !source) return;
++    const token = ++attempt.current;
++    stopAt.current = until;
++    setError("");
++    setMediaIssue("");
++    setPos(t);
++    const target = locate(clips, t).source;
++    if (video.readyState >= 1 && Math.abs(video.currentTime - target) > 0.02)
++      video.currentTime = target;
++    setStarting(true);
++    // Mobile WebKit can withhold loadeddata until this trusted user gesture.
++    void video.play().then(() => {
++      if (token !== attempt.current || !active.current) return;
++      setStarting(false);
++      setPlaying(true);
++    }).catch(() => {
++      if (token !== attempt.current || !active.current) return;
++      pause();
++      setMediaIssue("Не удалось начать воспроизведение. Нажми Play ещё раз.");
++    });
++  }
++  async function repairPreview() {
++    if (!p.file || conversion.current) return;
++    pause();
++    const ctrl = new AbortController();
++    conversion.current = ctrl;
++    setMediaIssue("");
++    setConverting(true);
++    try {
++      const { compatibleVideo } = await import("./speech-audio");
++      const copy = await compatibleVideo(p.file, p.duration, ctrl.signal);
++      if (!ctrl.signal.aborted) setPreviewCopy(copy);
++    } catch (e) {
++      if (!ctrl.signal.aborted) setMediaIssue((e as Error).message);
++    } finally {
++      if (!ctrl.signal.aborted) setConverting(false);
++      conversion.current = null;
++    }
++  }
++  useEffect(() => {
++    if (!starting && !playing) return;
++    const v = cam.current;
++    if (!v) return;
++    let previous = v.currentTime, lastMove = performance.now();
++    const timer = window.setInterval(() => {
++      if (v.currentTime !== previous) {
++        previous = v.currentTime;
++        lastMove = performance.now();
++      } else if (performance.now() - lastMove > 12000 && !document.hidden) {
++        pause();
++        setMediaIssue("Плеер не получил следующий кадр. Попробуй запустить ролик ещё раз.");
++      }
++    }, 1000);
++    return () => clearInterval(timer);
++  }, [starting, playing]);
++  function togglePlay() {
++    if (starting || playing) pause();
++    else playFrom(pos >= limit - 0.03 ? 0 : pos);
++  }
+   function commit(next: Edit) {
+     setDraft(null);
+     if (next === p.edit) return;
+@@ -241,46 +306,24 @@ export function Editor({
+     }
+     exit();
+   }
+-  useEffect(() => {
+-    const backButton = (
+-      window as Window & {
+-        Telegram?: {
+-          WebApp?: {
+-            initData?: string;
+-            BackButton?: {
+-              show: () => void;
+-              hide: () => void;
+-              onClick: (cb: () => void) => void;
+-              offClick: (cb: () => void) => void;
+-            };
+-          };
+-        };
+-      }
+-    ).Telegram?.WebApp;
+-    if (!backButton?.initData || !backButton.BackButton) return;
+-    const b = backButton.BackButton;
+-    b.show();
+-    b.onClick(back);
+-    return () => {
+-      b.offClick(back);
+-      b.hide();
+-    };
+-  }, [panel, expanded, exit]);
++  useTelegram(back);
+   useEffect(() => {
+     active.current = true;
+     return () => {
+       active.current = false;
++      attempt.current++;
++      conversion.current?.abort();
+       controller.current?.abort();
+       assets.releaseAll();
+       colors.release();
+     };
+   }, [assets, colors]);
+   useEffect(() => {
+-    if (!p.file) return;
+-    const url = URL.createObjectURL(p.file);
++    if (!previewFile) return;
++    const url = URL.createObjectURL(previewFile);
+     setSource(url);
+     return () => URL.revokeObjectURL(url);
+-  }, [p.file]);
++  }, [previewFile]);
+   useEffect(() => {
+     let on = true;
+     void assets
+@@ -344,6 +387,7 @@ export function Editor({
+     const ctx = c.getContext("2d");
+     if (!ctx) return;
+     void assets.position(layers, at.clip, at.source, pos, playing);
++    if (!edit.gradePlan) ctx.clearRect(0, 0, c.width, c.height);
+     hit.current = paintScene(
+       ctx,
+       { ...p, edit },
+@@ -354,6 +398,7 @@ export function Editor({
+       colors,
+       at.source,
+       pos,
++      !!edit.gradePlan,
+     );
+   };
+   useEffect(() => {
+@@ -370,23 +415,13 @@ export function Editor({
+   }, [layers, assetVersion, assets]);
+   useEffect(() => {
+     const v = cam.current;
+-    if (!v || !ready || !source) return;
++    if (!v || !source || starting) return;
+     if (!playing) {
+-      v.pause();
+-      assets.pause();
+-      if (Math.abs(v.currentTime - at.source) > 0.012)
++      if (v.readyState >= 1 && Math.abs(v.currentTime - at.source) > 0.02)
+         v.currentTime = at.source;
+       return;
+     }
+-    if (Math.abs(v.currentTime - at.source) > 0.2) v.currentTime = at.source;
+-    let id = 0,
+-      live = true;
+-    void v.play().catch(() => {
+-      if (live) {
+-        setPlaying(false);
+-        setError("Браузер не смог воспроизвести видео.");
+-      }
+-    });
++    let id = 0, live = true;
+     function step() {
+       if (!v || !live) return;
+       if (v.seeking) {
+@@ -396,19 +431,20 @@ export function Editor({
+       const t =
+         at.offset + clamp(v.currentTime - at.clip.start, 0, length(at.clip));
+       if (stopAt.current !== null && t >= stopAt.current) {
+-        stopAt.current = null;
+-        setPlaying(false);
++        pause();
+         setPos(t);
+         return;
+       }
+       if (v.currentTime >= at.clip.end - 0.022 || v.ended) {
+         const end = at.offset + length(at.clip);
+         if (at.index === clips.length - 1) {
+-          setPlaying(false);
++          pause();
+           setPos(limit);
+           return;
+         }
++        const restart = v.ended || v.paused;
+         v.currentTime = clips[at.index + 1].start;
++        if (restart) playFrom(end + 0.00001, stopAt.current);
+         setPos(end + 0.00001);
+         return;
+       }
+@@ -422,6 +458,7 @@ export function Editor({
+     };
+   }, [
+     playing,
++    starting,
+     at.clip.id,
+     ready,
+     source,
+@@ -751,13 +788,12 @@ export function Editor({
+         else undo();
+       } else if (e.code === "Space") {
+         e.preventDefault();
+-        if (pos >= limit - 0.02) setPos(0);
+-        setPlaying((v) => !v);
++        togglePlay();
+       }
+     }
+     window.addEventListener("keydown", keyboard);
+     return () => window.removeEventListener("keydown", keyboard);
+-  }, [panel, past, future, p, limit, pos]);
++  }, [panel, past, future, p, limit, pos, starting, playing, source]);
+   const errors = error && (
+     <p role="alert" className="me-error">
+       {error}
+@@ -769,7 +805,7 @@ export function Editor({
+         <button aria-label="В студию" onClick={exit}>
+           <SvgIcon src={closeIcon} />
+         </button>
+-        <button className="me-export" onClick={() => open("look")}>
++        <button className="me-export" disabled={!source || converting} onClick={() => open("look")}>
+           Экспорт
+         </button>
+       </header>
+@@ -778,6 +814,36 @@ export function Editor({
+           className="me-frame"
+           style={{ backgroundImage: 'url("' + p.poster + '")' }}
+         >
++          <video
++            ref={cam}
++            className="me-video"
++            playsInline
++            preload="auto"
++            muted={!!edit.muted}
++            poster={p.poster || undefined}
++            src={source || undefined}
++            style={{
++              objectPosition: `${50 + edit.pan.x}% ${50 + edit.pan.y}%`,
++              transformOrigin: `${50 + edit.pan.x}% ${50 + edit.pan.y}%`,
++              transform: `scale(${edit.zoom})`,
++              filter: edit.gradePlan ? undefined : grade(edit.look, p.light),
++            }}
++            onLoadedMetadata={(e) => {
++              const video = e.currentTarget;
++              if (!video.videoWidth && p.file && !previewCopy) void repairPreview();
++              else video.currentTime = Math.max(0.001, at.source);
++            }}
++            onLoadedData={() => { setReady((n) => n + 1); drawRef.current(); }}
++            onSeeked={() => drawRef.current()}
++            onPause={(e) => {
++              if (!e.currentTarget.ended && e.currentTarget.paused && playing) pause();
++            }}
++            onError={() => {
++              pause();
++              if (p.file && !previewCopy) void repairPreview();
++              else setMediaIssue("Браузер не смог открыть видеодорожку.");
++            }}
++          />
+           <canvas
+             ref={canvas}
+             width="540"
+@@ -789,21 +855,17 @@ export function Editor({
+             onPointerCancel={(e) => canvasUp(e, true)}
+           />
+         </div>
++        {(converting || mediaIssue) && (
++          <div className="me-media-notice">
++            <span role={converting ? "status" : "alert"}>
++              {converting ? "Готовим совместимую копию MP4…" : mediaIssue}
++            </span>
++            {mediaIssue && p.file && (
++              <button onClick={() => void repairPreview()}>Подготовить копию MP4</button>
++            )}
++          </div>
++        )}
+       </div>
+-      <video
+-        ref={cam}
+-        className="st-source"
+-        playsInline
+-        preload="auto"
+-        muted={!!edit.muted}
+-        src={source || undefined}
+-        onLoadedData={() => {
+-          setReady((n) => n + 1);
+-          drawRef.current();
+-        }}
+-        onSeeked={() => drawRef.current()}
+-        onError={() => setError("Браузер не смог открыть видео.")}
+-      />
+       <audio ref={bed} hidden preload="auto" />
+       <div className="me-transport">
+         <button
+@@ -814,14 +876,12 @@ export function Editor({
+         </button>
+         <button
+           className="me-play"
+-          aria-label={playing ? "Пауза" : "Воспроизвести"}
+-          onClick={() => {
+-            stopAt.current = null;
+-            if (pos >= limit - 0.03) setPos(0);
+-            setPlaying(!playing);
+-          }}
++          aria-label={playing || starting ? "Пауза" : "Воспроизвести"}
++          aria-busy={starting}
++          disabled={!source || converting}
++          onClick={togglePlay}
+         >
+-          {playing ? (
++          {playing || starting ? (
+             <Pause size={21} fill="currentColor" />
+           ) : (
+             <SvgIcon src={playIcon} />
+@@ -1302,9 +1362,7 @@ export function Editor({
+               listen={() => {
+                 const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
+                 closePanel();
+-                setPos(Math.max(0, s.start - 0.65));
+-                stopAt.current = Math.min(limit, s.end + 0.65);
+-                setPlaying(true);
++                playFrom(Math.max(0, s.start - 0.65), Math.min(limit, s.end + 0.65));
+               }}
+             />
+           )}
+@@ -1365,15 +1423,16 @@ export function Editor({
+               {progress === null && (
+                 <button
+                   className="me-secondary"
+-                  onClick={() =>
+-                    canvas.current?.toBlob(
+-                      (b) => {
+-                        if (b) download(b, p.name + "-cover.jpg");
+-                      },
+-                      "image/jpeg",
+-                      0.94,
+-                    )
+-                  }
++                  onClick={() => {
++                    const v = cam.current, c = document.createElement("canvas");
++                    if (!v || v.readyState < 2) return;
++                    c.width = 540;
++                    c.height = 960;
++                    const ctx = c.getContext("2d");
++                    if (!ctx) return;
++                    paintScene(ctx, { ...p, edit }, layers, at.clip, v, assets, colors, at.source, pos);
++                    c.toBlob((b) => { if (b) download(b, p.name + "-cover.jpg"); }, "image/jpeg", 0.94);
++                  }}
+                 >
+                   <ImagePlus size={16} />
+                   Сохранить кадр для обложки
 diff --git a/frontend/src/studio/LayerPanels.tsx b/frontend/src/studio/LayerPanels.tsx
 index f798018..ab7dfc0 100644
 --- a/frontend/src/studio/LayerPanels.tsx
@@ -507,14 +927,274 @@ index f798018..ab7dfc0 100644
            </p>
            <label>
              Язык
+diff --git a/frontend/src/studio/MontageTimeline.tsx b/frontend/src/studio/MontageTimeline.tsx
+index 3c2a9ca..dcb0f70 100644
+--- a/frontend/src/studio/MontageTimeline.tsx
++++ b/frontend/src/studio/MontageTimeline.tsx
+@@ -1,3 +1,4 @@
++import { frameSource } from "./media-frames";
+ import { useEffect, useRef, useState, type PointerEvent } from "react";
+ import { CircleAlert, VolumeX } from "lucide-react";
+ import {
+@@ -49,10 +50,8 @@ function useFrames(source: string, duration: number) {
+     setFrames([]);
+     if (!source) return;
+     const ctrl = new AbortController(),
+-      v = document.createElement("video");
+-    v.preload = "auto";
++      v = frameSource();
+     v.muted = true;
+-    v.playsInline = true;
+     const c = document.createElement("canvas");
+     c.width = 64;
+     c.height = 64;
+@@ -60,7 +59,7 @@ function useFrames(source: string, duration: number) {
+     async function collect() {
+       await eventAfter(
+         v,
+-        "loadeddata",
++        "loadedmetadata",
+         () => {
+           v.src = source;
+         },
+@@ -91,15 +90,17 @@ function useFrames(source: string, duration: number) {
+           64,
+         );
+         next.push(c.toDataURL("image/jpeg", 0.7));
++        if (i === 0 && !ctrl.signal.aborted) setFrames([next[0]]);
+       }
+       if (!ctrl.signal.aborted) setFrames(next);
+     }
+-    void collect().catch(() => {});
+-    return () => {
+-      ctrl.abort();
++    const release = () => {
++      v.remove();
+       v.removeAttribute("src");
+       v.load();
+     };
++    void collect().catch(() => {}).finally(release);
++    return () => ctrl.abort();
+   }, [source, duration]);
+   return frames;
+ }
+diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
+index 8829538..0b158cf 100644
+--- a/frontend/src/studio/StudioHome.tsx
++++ b/frontend/src/studio/StudioHome.tsx
+@@ -21,115 +21,10 @@ import {
+   storeMaterial,
+ } from "./studio-materials";
+ import { type Project } from "./model";
++import { useTelegram } from "./useTelegram";
+ import "./studio-home.css";
+ 
+ export type StudioPage = StudioTab | "Проекты";
+-type WebApp = {
+-  initData?: string;
+-  platform?: string;
+-  isFullscreen?: boolean;
+-  safeAreaInset?: { top: number; bottom: number };
+-  contentSafeAreaInset?: { top: number; bottom: number };
+-  ready?: () => void;
+-  onEvent?: (event: string, cb: () => void) => void;
+-  offEvent?: (event: string, cb: () => void) => void;
+-  BackButton?: {
+-    show: () => void;
+-    hide: () => void;
+-    onClick: (cb: () => void) => void;
+-    offClick: (cb: () => void) => void;
+-  };
+-};
+-function webApp() {
+-  return (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram
+-    ?.WebApp;
+-}
+-function isLaunch() {
+-  if (
+-    webApp()?.initData ||
+-    /tgWebApp(?:Data|Platform|Version)=/.test(location.hash + location.search)
+-  )
+-    return true;
+-  try {
+-    return sessionStorage.getItem("studioTelegram") === "1";
+-  } catch {
+-    return false;
+-  }
+-}
+-function useTelegram(onBack: (() => void) | undefined) {
+-  const [host, setHost] = useState(isLaunch),
+-    [api, setApi] = useState<WebApp | undefined>(webApp);
+-  useEffect(() => {
+-    if (!isLaunch()) return;
+-    try {
+-      sessionStorage.setItem("studioTelegram", "1");
+-    } catch {
+-      /* The launch hash is sufficient when storage is disabled. */
+-    }
+-    setHost(true);
+-    const bind = () => {
+-      const t = webApp();
+-      t?.ready?.();
+-      setApi(t);
+-    };
+-    if (webApp()) {
+-      bind();
+-      return;
+-    }
+-    let s = document.querySelector<HTMLScriptElement>("#studio-telegram-sdk");
+-    if (!s) {
+-      s = document.createElement("script");
+-      s.id = "studio-telegram-sdk";
+-      s.src = "https://telegram.org/js/telegram-web-app.js";
+-      document.head.appendChild(s);
+-    }
+-    s.addEventListener("load", bind);
+-    return () => s.removeEventListener("load", bind);
+-  }, []);
+-  useEffect(() => {
+-    if (!api) return;
+-    const sync = () => {
+-      for (const side of ["top", "bottom"] as const) {
+-        document.documentElement.style.setProperty(
+-          "--ms-host-" + side,
+-          (api.safeAreaInset?.[side] ?? 0) +
+-            (api.contentSafeAreaInset?.[side] ?? 0) +
+-            "px",
+-        );
+-      }
+-    };
+-    sync();
+-    for (const e of [
+-      "safeAreaChanged",
+-      "contentSafeAreaChanged",
+-      "fullscreenChanged",
+-    ])
+-      api.onEvent?.(e, sync);
+-    return () => {
+-      for (const e of [
+-        "safeAreaChanged",
+-        "contentSafeAreaChanged",
+-        "fullscreenChanged",
+-      ])
+-        api.offEvent?.(e, sync);
+-    };
+-  }, [api]);
+-  useEffect(() => {
+-    const back = api?.BackButton;
+-    if (!host || !back) return;
+-    if (!onBack) {
+-      back.hide();
+-      return;
+-    }
+-    back.show();
+-    back.onClick(onBack);
+-    return () => {
+-      back.offClick(onBack);
+-      back.hide();
+-    };
+-  }, [onBack, api, host]);
+-  return host;
+-}
+ function Back({ onClick }: { onClick: () => void }) {
+   return (
+     <Button className="ms-back" onClick={onClick}>
+diff --git a/frontend/src/studio/StyleChooser.tsx b/frontend/src/studio/StyleChooser.tsx
+index 3b313aa..4766d8e 100644
+--- a/frontend/src/studio/StyleChooser.tsx
++++ b/frontend/src/studio/StyleChooser.tsx
+@@ -42,7 +42,7 @@ export function StyleChooser({
+     }
+   }
+   return (
+-    <section className="me-styles">
++    <section className="me-caption-styles">
+       <div className="me-style-grid">
+         {list.map((p) => (
+           <button
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
 new file mode 100644
-index 0000000..29e3ebd
+index 0000000..f7fd38b
 --- /dev/null
 +++ b/frontend/src/studio/audio-worker.js
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,163 @@
 +// The read-only mount lets FFmpeg seek in the original File without copying the
-+// movie into the WASM heap. Only mono float samples cross back to the UI.
++// movie into the WASM heap. Output buffers are transferred to the UI.
++// A WebView without MediaRecorder supplies short batches of already composited
++// JPEG frames. Compress each batch before asking the UI to produce the next.
++async function exportMontage(core, data) {
++  const fs = core.FS;
++  const run = (...args) => {
++    core.reset();
++    if (core.exec("-v", "error", ...args) !== 0) throw Error("Encoding failed");
++  };
++  fs.mkdir("/batch");
++  const segments = [];
++  for (;;) {
++    const next = new Promise((ok) => { self.onmessage = (event) => ok(event.data.frames); });
++    self.postMessage({ needFrames: true });
++    const frames = await next;
++    if (!frames) break;
++    fs.mount(fs.filesystems.WORKERFS, { blobs: [{ name: "frames", data: frames }] }, "/batch");
++    const path = "/segment-" + segments.length + ".mp4";
++    try {
++      run("-protocol_whitelist", "file", "-framerate", String(data.fps), "-f", "mjpeg",
++        "-i", "/batch/frames", "-an", "-c:v", "libx264", "-threads", "1",
++        "-preset", "ultrafast", "-crf", "21", "-pix_fmt", "yuv420p", path);
++    } finally { fs.unmount("/batch"); }
++    segments.push(path);
++  }
++  if (!segments.length) throw Error("Missing frames");
++  fs.writeFile("/segments.txt", segments.map((path) => "file '" + path + "'").join("\n"));
++  // Trim the decoded source by sample position so repeated and reordered clips
++  // have the same sound and timing as the timeline, including silent clips.
++  const rate = 44100, stride = 4;
++  fs.writeFile("/voice.raw", new Uint8Array());
++  if (data.voiceVolume > 0) {
++    core.reset();
++    core.ffprobe("-v", "error", "-protocol_whitelist", "file", "-i", "/input/video",
++      "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "json", "-o", "/audio.json");
++    const { streams } = JSON.parse(fs.readFile("/audio.json", { encoding: "utf8" }));
++    if (streams.length) run("-y", "-protocol_whitelist", "file", "-i", "/input/video",
++      "-map", "0:a:0", "-t", String(data.duration), "-af", "aresample=44100:async=1:first_pts=0",
++      "-ac", "2", "-ar", String(rate), "-f", "s16le", "/voice.raw");
++  }
++  const voice = fs.open("/voice.raw", "r"), edited = fs.open("/edited.raw", "w");
++  try {
++    let elapsed = 0, written = 0;
++    for (const [start, end] of data.clips) {
++      elapsed += end - start;
++      const until = Math.round(elapsed * rate);
++      let offset = Math.round(start * rate) * stride;
++      while (written < until) {
++        const samples = Math.min(rate, until - written);
++        const block = new Uint8Array(samples * stride);
++        fs.read(voice, block, 0, block.length, offset);
++        fs.write(edited, block, 0, block.length);
++        written += samples;
++        offset += block.length;
++      }
++    }
++  } finally { fs.close(voice); fs.close(edited); fs.unlink("/voice.raw"); }
++  const inputs = ["-protocol_whitelist", "file", "-f", "concat", "-safe", "0", "-i", "/segments.txt",
++    "-f", "s16le", "-ar", String(rate), "-ac", "2", "-i", "/edited.raw"];
++  let filter = "[1:a]volume=" + data.voiceVolume;
++  if (data.sound) {
++    inputs.push("-protocol_whitelist", "file", "-i", "/input/bed");
++    const sound = data.sound;
++    filter += "[voice];[2:a]atrim=start=" + (sound.offset ?? 0)
++      + (sound.length === undefined ? "" : ":duration=" + sound.length)
++      + ",asetpts=PTS-STARTPTS,volume=" + sound.volume + ",adelay=" + Math.round(sound.start * 1000)
++      + ":all=1[bed];[voice][bed]amix=inputs=2:duration=first:normalize=0";
++  }
++  const duration = data.clips.reduce((n, [start, end]) => n + end - start, 0);
++  run(...inputs, "-filter_complex", filter + "[mix]", "-map", "0:v:0", "-map", "[mix]",
++    "-t", String(duration), "-c:v", "copy", "-c:a", "aac", "-b:a", "128k",
++    "-movflags", "+faststart", "/export.mp4");
++  const video = fs.readFile("/export.mp4");
++  self.postMessage({ video }, [video.buffer]);
++}
++
 +self.onmessage = async ({ data }) => {
 +  const script = URL.createObjectURL(new Blob([data.core], { type: "text/javascript" }));
 +  let stage = "load";
@@ -531,12 +1211,42 @@ index 0000000..29e3ebd
 +      if (!response.ok) throw Error("Missing decoder");
 +    }
 +    const core = await createCore({ wasmBinary: await response.arrayBuffer() });
-+    stage = "audio";
-+    self.postMessage({ step: "Извлекаем звук" });
++
 +    const fs = core.FS;
 +    fs.mkdir("/input");
-+    fs.mount(fs.filesystems.WORKERFS, { blobs: [{ name: "video", data: data.file }] }, "/input");
++    const blobs = [{ name: "video", data: data.file }];
++    if (data.sound) blobs.push({ name: "bed", data: data.sound.file });
++    fs.mount(fs.filesystems.WORKERFS, { blobs }, "/input");
++    if (data.mode === "export") {
++      await exportMontage(core, data);
++      return;
++    }
 +    const input = ["-v", "error", "-protocol_whitelist", "file", "-i", "/input/video"];
++    if (data.mode === "metadata") {
++      core.ffprobe(...input, "-select_streams", "V:0", "-show_entries",
++        "stream=width,height:format=duration", "-of", "json", "-o", "/video.json");
++      const info = JSON.parse(fs.readFile("/video.json", { encoding: "utf8" }));
++      const stream = info.streams?.[0];
++      if (!stream?.width || !stream.height) throw Error("No video track");
++      self.postMessage({ duration: Number(info.format?.duration) });
++      return;
++    }
++    if (data.mode === "preview") {
++      stage = "video";
++      const code = core.exec(...input, "-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn",
++        "-t", String(data.duration), "-vf",
++        "fps=30,scale=w='min(iw,1280)':h='min(ih,1280)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",
++        "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-crf", "21",
++        "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", "-ar", "44100", "-b:a", "128k",
++        "-movflags", "+faststart", "/preview.mp4");
++      if (code !== 0) throw Error("Invalid video");
++      const bytes = fs.readFile("/preview.mp4");
++      if (!bytes.length) throw Error("Empty video");
++      self.postMessage({ video: bytes }, [bytes.buffer]);
++      return;
++    }
++    stage = "audio";
++    self.postMessage({ step: "Извлекаем звук" });
 +    const status = core.ffprobe(...input, "-select_streams", "a:0", "-show_entries",
 +      "stream=index:format=format_name", "-of", "json", "-o", "/tracks.json");
 +    // This WASM build can leave ret at -1 on a successful probe. Verify its
@@ -558,7 +1268,13 @@ index 0000000..29e3ebd
 +    const pcm = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
 +    self.postMessage({ pcm }, [pcm.buffer]);
 +  } catch {
-+    self.postMessage({ error: stage === "load"
++    self.postMessage({ error: data.mode === "metadata"
++      ? "Не удалось прочитать видеодорожку. Открой оригинал в медиатеке и выбери его повторно."
++      : data.mode === "export"
++      ? "Не удалось записать MP4. Оставь мини-приложение открытым и повтори экспорт."
++      : data.mode === "preview"
++      ? "Не удалось подготовить копию MP4. Проверь, что исходник полностью загружен на устройство."
++      : stage === "load"
 +      ? "Не загрузился модуль чтения звука. Проверь соединение и повтори."
 +      : "В ролике есть ошибка контейнера или аудиодорожки. Не удалось извлечь звук для монтажа." });
 +  } finally {
@@ -672,6 +1388,35 @@ index 9267a47..64eabb3 100644
 +    model,
    };
  }
+diff --git a/frontend/src/studio/color-analysis.ts b/frontend/src/studio/color-analysis.ts
+index ee025f4..e1d95a8 100644
+--- a/frontend/src/studio/color-analysis.ts
++++ b/frontend/src/studio/color-analysis.ts
+@@ -1,3 +1,4 @@
++import { frameSource } from "./media-frames";
+ import "tracking/build/tracking-min.js";
+ import "tracking/build/data/face-min.js";
+ import {
+@@ -107,10 +108,8 @@ export async function analyzeColor(
+   progress: (v: number) => void,
+   signal: AbortSignal,
+ ): Promise<Analysis> {
+-  const video = document.createElement("video");
+-  video.preload = "auto";
++  const video = frameSource();
+   video.muted = true;
+-  video.playsInline = true;
+   const points: GradePoint[] = [],
+     thumbs: { time: number; url: string }[] = [];
+   try {
+@@ -184,6 +183,7 @@ export async function analyzeColor(
+     return { points, frames: thumbs, ...chooseGrade(points) };
+   } finally {
+     video.pause();
++    video.remove();
+     video.removeAttribute("src");
+     video.load();
+   }
 diff --git a/frontend/src/studio/components.tsx b/frontend/src/studio/components.tsx
 index e5c6450..9b3a154 100644
 --- a/frontend/src/studio/components.tsx
@@ -710,8 +1455,92 @@ index e5c6450..9b3a154 100644
        {!colorAtExport && row("grade", "Подобрать цветокор", "При экспорте")}
      </div>
    );
+diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
+index 9b0b1c5..5360ce2 100644
+--- a/frontend/src/studio/layer-render.ts
++++ b/frontend/src/studio/layer-render.ts
+@@ -1,3 +1,4 @@
++import { frameSource } from "./media-frames";
+ import { activeLayer, type Layer } from "./layers";
+ import { type Clip, type Project, grade } from "./model";
+ import { ColorRenderer } from "./color-render";
+@@ -44,6 +45,7 @@ export class LayerMedia {
+   private release(id: string, entry: Entry) {
+     if (entry.element instanceof HTMLVideoElement) {
+       entry.element.pause();
++      entry.element.remove();
+       entry.element.removeAttribute("src");
+       entry.element.load();
+     }
+@@ -63,12 +65,10 @@ export class LayerMedia {
+         const url =
+           typeof asset === "string" ? asset : URL.createObjectURL(asset);
+         const el =
+-          l.kind === "video" ? document.createElement("video") : new Image();
++          l.kind === "video" ? frameSource() : new Image();
+         let task: Promise<void>;
+         if (el instanceof HTMLVideoElement) {
+           el.muted = true;
+-          el.playsInline = true;
+-          el.preload = "auto";
+           task = eventAfter(
+             el,
+             "loadeddata",
+@@ -246,30 +246,33 @@ export function paintScene(
+   colors: ColorRenderer,
+   source: number,
+   t: number,
++  drawBase = true,
+ ) {
+   const { width: w, height: h } = ctx.canvas,
+     e = p.edit;
+   const bounds: Bounds[] = [];
+   if (video.readyState < 2 || !video.videoWidth) return bounds;
+-  const factor = Math.max(w / video.videoWidth, h / video.videoHeight) * e.zoom,
+-    dw = video.videoWidth * factor,
+-    dh = video.videoHeight * factor;
+-  const frame = e.gradePlan
+-    ? colors.draw(video, e.gradePlan, source, w, h)
+-    : video;
+-  ctx.save();
+-  ctx.fillStyle = "#101010";
+-  ctx.fillRect(0, 0, w, h);
+-  if (!e.gradePlan && e.look !== "Оригинал")
+-    ctx.filter = grade(e.look, p.light);
+-  ctx.drawImage(
+-    frame,
+-    (w - dw) * (0.5 + e.pan.x / 100),
+-    (h - dh) * (0.5 + e.pan.y / 100),
+-    dw,
+-    dh,
+-  );
+-  ctx.restore();
++  if (drawBase) {
++    const factor = Math.max(w / video.videoWidth, h / video.videoHeight) * e.zoom,
++      dw = video.videoWidth * factor,
++      dh = video.videoHeight * factor;
++    const frame = e.gradePlan
++      ? colors.draw(video, e.gradePlan, source, w, h)
++      : video;
++    ctx.save();
++    ctx.fillStyle = "#101010";
++    ctx.fillRect(0, 0, w, h);
++    if (!e.gradePlan && e.look !== "Оригинал")
++      ctx.filter = grade(e.look, p.light);
++    ctx.drawImage(
++      frame,
++      (w - dw) * (0.5 + e.pan.x / 100),
++      (h - dh) * (0.5 + e.pan.y / 100),
++      dw,
++      dh,
++    );
++    ctx.restore();
++  }
+   for (const l of layers) {
+     if (!activeLayer(l, clip, source, t)) continue;
+     const x = (w * l.pos.x) / 100,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..5ac94a0 100644
+index 7d7b963..e173110 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -33,6 +33,7 @@ import {
@@ -722,6 +1551,15 @@ index 7d7b963..5ac94a0 100644
  import { inspectVideo, save, savedProjects, speechRanges } from "./media";
  import speaker from "./assets/speaker.webp";
  import demoURL from "./assets/demo.mp4";
+@@ -284,7 +285,7 @@ function App() {
+     [busy, setBusy] = useState(false),
+     [message, say] = useState(""),
+     [initial, setInitial] = useState<
+-      "text" | "look" | "review" | "styles" | null
++      "text" | "look" | "review" | null
+     >(null);
+   const [account, setAccount] = useState<api.Account | null>(null),
+     [authError, setAuthError] = useState("");
 @@ -292,6 +293,8 @@ function App() {
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
@@ -787,9 +1625,16 @@ index 7d7b963..5ac94a0 100644
            }
          }
          if (data) {
-@@ -524,10 +524,10 @@ function App() {
-       )
-         setInitial("styles");
+@@ -517,17 +517,11 @@ function App() {
+       if (p.remote) await api.saveRemote(p);
+       persist(p);
+       open(p);
+-      if (
+-        p.rules.captions &&
+-        (p.edit.layers?.some((l) => l.kind === "caption") ||
+-          p.edit.clips.some((c) => c.text))
+-      )
+-        setInitial("styles");
      } catch (e) {
 -      say(
 -        (e as Error).message || "Не удалось собрать монтаж. Исходник сохранён.",
@@ -801,7 +1646,7 @@ index 7d7b963..5ac94a0 100644
        setBusy(false);
      }
    }
-@@ -759,6 +759,7 @@ function App() {
+@@ -759,6 +753,7 @@ function App() {
                    rules={rules}
                    set={setRules}
                    speechAvailable={true}
@@ -809,7 +1654,7 @@ index 7d7b963..5ac94a0 100644
                    colorAtExport
                  />
                  <button
-@@ -771,6 +772,11 @@ function App() {
+@@ -771,6 +766,11 @@ function App() {
                      : "Открыть черновой монтаж"}
                    <ArrowRight size={17} />
                  </button>
@@ -821,8 +1666,26 @@ index 7d7b963..5ac94a0 100644
                </>
              )
            )}
+diff --git a/frontend/src/studio/media-frames.ts b/frontend/src/studio/media-frames.ts
+new file mode 100644
+index 0000000..d4d81e2
+--- /dev/null
++++ b/frontend/src/studio/media-frames.ts
+@@ -0,0 +1,12 @@
++// WebKit can decode timestamps for a detached or offscreen video but return
++// black pixels to drawImage. Keep frame sources inside the layout viewport.
++export function frameSource() {
++  const video = document.createElement("video");
++  video.playsInline = true;
++  video.preload = "auto";
++  video.tabIndex = -1;
++  video.setAttribute("aria-hidden", "true");
++  video.style.cssText = "position:fixed;left:50%;top:50%;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1";
++  document.body.prepend(video);
++  return video;
++}
 diff --git a/frontend/src/studio/media.ts b/frontend/src/studio/media.ts
-index bf10d8e..abfad23 100644
+index bf10d8e..fcce488 100644
 --- a/frontend/src/studio/media.ts
 +++ b/frontend/src/studio/media.ts
 @@ -1,11 +1,12 @@
@@ -904,7 +1767,45 @@ index bf10d8e..abfad23 100644
  }
  export async function inspectVideo(file: File) {
    if (!file.size) throw Error("Выбран пустой файл. Открой оригинал в медиатеке и выбери его повторно.");
-@@ -93,50 +116,37 @@ export function download(blob: Blob, name: string) {
+@@ -46,27 +69,26 @@ export async function inspectVideo(file: File) {
+   video.muted = true;
+   video.playsInline = true;
+   try {
+-    await new Promise<void>((resolve, reject) => {
+-      const finish = (error?: Error) => {
++    const nativeTrack = await new Promise<boolean>((resolve, reject) => {
++      const finish = (readable: boolean, error?: Error) => {
+         clearTimeout(timer);
+         video.onloadedmetadata = null;
+         video.onerror = null;
+         if (error) reject(error);
+-        else resolve();
++        else resolve(readable);
++      };
++      const timer = setTimeout(() => finish(false), 15000);
++      video.onloadedmetadata = () => finish(!!video.videoWidth && !!video.videoHeight && Number.isFinite(video.duration));
++      video.onerror = () => {
++        if (video.error?.code === 2) finish(false, Error("Не удалось получить видео из медиатеки. Открой его в Фото и выбери повторно."));
++        else finish(false);
+       };
+-      const timer = setTimeout(() => finish(Error("Не удалось дождаться данных ролика. Открой оригинал в Фото, дождись загрузки и выбери его снова.")), 30000);
+-      video.onloadedmetadata = () => finish();
+-      video.onerror = () => finish(Error(video.error?.code === 4 || video.error?.code === 3
+-        ? "Этот браузер не смог открыть видеодорожку. Попробуй тот же файл в Safari. Если ошибка повторится, подойдёт копия MP4 с H.264."
+-        : "Не удалось получить видео из медиатеки. Открой его в Фото и выбери повторно."));
+       video.src = url;
+       video.load();
+     });
+-    const duration = video.duration;
++    const duration = nativeTrack ? video.duration : await (await import("./speech-audio")).inspectVideoTrack(file);
+     if (!Number.isFinite(duration) || duration < 0.3 || duration > 300)
+       throw Error("Подходит видео от 0,3 секунды до 5 минут.");
+-    if (!video.videoWidth || !video.videoHeight)
+-      throw Error("В файле не найдена доступная видеодорожка.");
+     let poster = "";
+     if (video.readyState >= 2) {
+       try {
+@@ -93,50 +115,37 @@ export function download(blob: Blob, name: string) {
    setTimeout(() => URL.revokeObjectURL(url), 20000);
  }
  
@@ -996,6 +1897,329 @@ index 2fdf456..ae420b8 100644
    "minPauseSeconds": 0.86,
    "keepAfterPhraseSeconds": 0.2,
    "keepBeforePhraseSeconds": 0.22,
+diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
+index 5152c11..223cfa1 100644
+--- a/frontend/src/studio/montage.css
++++ b/frontend/src/studio/montage.css
+@@ -9,15 +9,15 @@ body:has(.me-editor) {
+   --me-line: #363638;
+   --me-top: max(
+     env(safe-area-inset-top, 0px),
+-    var(--ms-host-top, clamp(23px, 5.44dvh, 52px))
++    var(--ms-host-top, 0px)
+   );
+   --me-bottom: max(
+     env(safe-area-inset-bottom, 0px),
+-    var(--ms-host-bottom, clamp(12px, 3.56dvh, 34px))
++    var(--ms-host-bottom, 0px)
+   );
+   width: min(440px, 100%);
+   height: 100vh;
+-  height: 100dvh;
++  height: var(--tg-viewport-height, 100dvh);
+   min-height: 390px;
+   margin: 0 auto;
+   display: grid;
+@@ -53,37 +53,25 @@ body:has(.me-editor) {
+ }
+ .me-head {
+   display: flex;
+-  align-items: flex-start;
++  align-items: center;
+   justify-content: space-between;
+-  border-radius: 24px;
+-  background: #0d0d0d;
+-  padding: var(--me-top) 16px 16px;
+-  margin-bottom: 10px;
+-  box-sizing: border-box;
++  padding: calc(var(--me-top) + 20px) 12px 8px;
+ }
+-.me-head button:first-child {
+-  width: 32px;
+-  height: 32px;
+-  border-radius: 8px;
+-  display: grid;
+-  place-items: center;
+-  background: rgb(255 255 255/0.05);
+-  position: relative;
+-}
+-.me-head button:first-child:after {
+-  content: "";
+-  position: absolute;
+-  inset: -6px;
++.me-head button {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  min-width: 44px;
++  min-height: 44px;
++  padding: 0 8px;
++  background: transparent;
++  border: 0;
++  color: white;
+ }
+ .me-head .me-export {
+-  height: 35px;
+-  padding: 0 12px;
+-  color: #fff;
+-  background: var(--me-primary);
+-  font:
+-    400 12px/15px Inter,
+-    sans-serif;
+-  border-radius: 12px;
++  color: #a4b2ff;
++  font-size: 15px;
++  font-weight: 600;
+ }
+ .me-monitor {
+   background: #171717;
+@@ -94,27 +82,66 @@ body:has(.me-editor) {
+   overflow: hidden;
+ }
+ .me-frame {
+-  height: min(calc(100cqh - 23px), calc((100cqw - 24px) * 464 / 255));
+-  aspect-ratio: 255/464;
+   position: absolute;
+-  left: 50%;
+-  top: 50%;
+-  transform: translate(-50%, -50%);
+-  border-radius: 16px;
+-  background-size: cover;
++  inset: 0;
++  margin: auto;
++  max-width: calc(100% - 24px);
++  height: calc(100% - 20px);
++  aspect-ratio: 9 / 16;
++  border-radius: 12px;
+   background-position: center;
++  background-size: cover;
+   overflow: hidden;
+ }
++@supports (width: 1cqh) {
++  .me-frame {
++    width: min(calc(100cqw - 24px), calc(56.25cqh - 11.25px));
++    height: auto;
++  }
++}
++.me-frame .me-video,
+ .me-frame canvas {
++  position: absolute;
++  inset: 0;
+   display: block;
+   width: 100%;
+   height: 100%;
++}
++.me-frame .me-video {
++  object-fit: cover;
++  pointer-events: none;
++}
++.me-frame canvas {
+   touch-action: none;
+   cursor: grab;
+ }
+ .me-frame canvas:active {
+   cursor: grabbing;
+ }
++.me-media-notice {
++  position: absolute;
++  inset: auto 12px 12px;
++  margin: auto;
++  width: fit-content;
++  max-width: calc(100% - 24px);
++  display: grid;
++  gap: 6px;
++  padding: 8px 12px;
++  border-radius: 10px;
++  background: #232326;
++  font-size: 13px;
++}
++.me-editor .me-media-notice [role="alert"] {
++  margin: 0;
++  padding: 0;
++  background: transparent;
++}
++.me-media-notice button {
++  min-height: 44px;
++  border: 0;
++  background: transparent;
++  color: #b6c1ff;
++}
+ .me-transport {
+   display: flex;
+   align-items: center;
+@@ -123,8 +150,8 @@ body:has(.me-editor) {
+   padding: 0 15px;
+ }
+ .me-transport button {
+-  width: 40px;
+-  height: 40px;
++  width: 44px;
++  height: 44px;
+   display: grid;
+   place-items: center;
+   color: #fff;
+@@ -136,7 +163,7 @@ body:has(.me-editor) {
+ }
+ .me-transport .me-play {
+   position: absolute;
+-  left: calc(50% + 8px);
++  left: 50%;
+   transform: translateX(-50%);
+ }
+ .me-transport .me-redo img {
+@@ -369,11 +396,12 @@ body:has(.me-editor) {
+   padding-left: 10px;
+ }
+ .me-tools {
+-  height: calc(71px + var(--me-bottom));
++  height: calc(64px + var(--me-bottom));
+   display: grid;
+   grid-template-columns: repeat(4, minmax(0, 1fr));
+   align-content: start;
+-  padding: clamp(13px, 3.14dvh, 30px) 24px 0;
++  padding: 8px 12px max(8px, var(--me-bottom));
++  align-content: center;
+   background: #222;
+ }
+ .me-tools button {
+@@ -423,7 +451,10 @@ body:has(.me-editor) {
+   margin: 0 auto;
+   padding: 8px 16px max(16px, var(--me-bottom));
+   width: min(440px, 100%);
+-  max-height: 70dvh;
++  max-width: 100%;
++  box-sizing: border-box;
++  overscroll-behavior: contain;
++  max-height: min(80dvh, calc(100% - var(--me-top) - 12px));
+   border-radius: 24px 24px 0 0;
+ }
+ .me-editor .st-sheet::backdrop {
+@@ -680,7 +711,7 @@ body:has(.me-editor) {
+   background: #27272a;
+   color: #ccc;
+ }
+-.me-styles {
++.me-grade .me-styles {
+   display: grid;
+   grid-auto-columns: minmax(0, 1fr);
+   grid-auto-flow: column;
+@@ -699,13 +730,13 @@ body:has(.me-editor) {
+   border-color: #697aff;
+   color: white;
+ }
+-.me-styles canvas {
++.me-grade .me-styles canvas {
+   width: 100%;
+   height: 64px;
+   display: block;
+   object-fit: cover;
+ }
+-.me-styles span {
++.me-grade .me-styles span {
+   font-size: 11px;
+   line-height: 14px;
+   padding: 4px 2px;
+@@ -812,16 +843,11 @@ body:has(.me-editor) {
+   background: #393733;
+ }
+ @media (max-height: 680px) {
+-  .me-editor .st-sheet {
+-    max-height: 80dvh;
+-  }
++
+   .me-head {
+     padding-bottom: 10px;
+   }
+-  .me-tools {
+-    height: calc(64px + var(--me-bottom));
+-    padding-top: 12px;
+-  }
++
+   .me-editor .st-sheet .st-between {
+     margin: 4px 0 8px;
+   }
+@@ -831,6 +857,80 @@ body:has(.me-editor) {
+     transition: none;
+   }
+ }
+-.me-styles,.me-quality,.me-field{display:grid;gap:12px}.me-field{font:500 13px/1.35 Inter,sans-serif;color:#c5c6ca;gap:7px}.me-field select,.me-field input,.me-styles input{min-width:0;border:1px solid #44454a;border-radius:10px;padding:10px;background:#222;color:#fafafa;font:inherit}.me-style-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.me-style-grid button{display:grid;gap:5px;border:1px solid #3c3c40;border-radius:12px;background:#1f1f22;color:#e6e6e8;padding:5px;text-align:left}.me-style-grid button[aria-pressed=true]{border-color:#7184ff;box-shadow:inset 0 0 0 1px #7184ff}.me-style-grid button>span:last-child{display:flex;padding:2px 3px;align-items:center;justify-content:space-between;font:550 12px/1.3 Inter,sans-serif}.me-style-proof{height:56px;display:block;position:relative;background:linear-gradient(145deg,#272729,#45464b);overflow:hidden;border-radius:7px}.me-style-proof i{display:block;position:absolute;left:8%;white-space:nowrap;font-size:12px;line-height:1.2;padding:1px 3px}.me-decision,.ms-job{display:flex;align-items:center;justify-content:space-between;gap:9px}.me-decision small,.ms-job small{display:block;color:#a8a9af;line-height:1.5}.me-decision button{display:flex;gap:5px;align-items:center;background:#29292d;color:white;border:0;border-radius:10px;padding:9px}.ms-job{width:100%;margin:12px 0;background:#19191d;color:#fff;text-align:left;border:0;border-radius:14px;padding:10px}.ms-job span{flex:1}.ms-job img{width:40px;height:40px;object-fit:cover;border-radius:8px}
++.me-caption-styles,
++.me-quality,
++.me-field {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr);
++  gap: 12px;
++}
++.me-caption-styles .me-field {
++  display: grid;
++  gap: 6px;
++  font-weight: 500;
++}
++.me-field select, .me-field input, .me-caption-styles input {
++  min-width: 0;
++  border: 1px solid #44454a;
++  border-radius: 10px;
++  padding: 10px;
++  background: #222;
++  color: #fafafa;
++  font: inherit;
++}
++.me-style-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(88px, 100%), 1fr));
++  gap: 8px;
++}
++.me-style-grid button {
++  display: grid;
++  min-width: 0;
++  gap: 5px;
++  border: 1px solid #434349;
++  border-radius: 10px;
++  background: #242426;
++  color: #f0f0f2;
++  padding: 5px;
++  text-align: left;
++}
++.me-style-grid button[aria-pressed="true"] {
++  border-color: #899aff;
++  box-shadow: inset 0 0 0 1px #899aff;
++}
++.me-style-grid button > span:last-child {
++  display: flex;
++  gap: 3px;
++  align-items: center;
++  justify-content: space-between;
++  padding: 2px 3px;
++  font-size: 12px;
++  overflow-wrap: anywhere;
++}
++.me-style-proof {
++  height: 56px;
++  display: block;
++  position: relative;
++  background: #353539;
++  overflow: hidden;
++  border-radius: 6px;
++}
++.me-style-proof i {
++  position: absolute;
++  left: 50%;
++  transform: translateX(-50%);
++  white-space: nowrap;
++  font-size: 12px;
++  line-height: 1.2;
++  padding: 1px 3px;
++}
++.me-caption-styles .me-primary, .me-caption-styles .me-secondary {
++  margin: 0;
++  min-height: 44px;
++}
++.me-caption-styles .me-inline { margin: 0; }
++.me-caption-styles .me-inline input { flex: 1 1 9rem; }
++.me-editor .st-sheet .st-ib { flex: 0 0 44px; height: 44px; }
++.me-decision,.ms-job{display:flex;align-items:center;justify-content:space-between;gap:9px}.me-decision small,.ms-job small{display:block;color:#a8a9af;line-height:1.5}.me-decision button{display:flex;gap:5px;align-items:center;background:#29292d;color:white;border:0;border-radius:10px;padding:9px}.ms-job{width:100%;margin:12px 0;background:#19191d;color:#fff;text-align:left;border:0;border-radius:14px;padding:10px}.ms-job span{flex:1}.ms-job img{width:40px;height:40px;object-fit:cover;border-radius:8px}
+ 
+ .me-tweak{color:#d9dadf;font:500 13px/1.4 Inter,sans-serif}.me-tweak summary{cursor:pointer;padding:9px 0}.me-tweak .me-range{margin-top:8px}
 diff --git a/frontend/src/studio/project-files.ts b/frontend/src/studio/project-files.ts
 new file mode 100644
 index 0000000..a0440ce
@@ -1047,26 +2271,171 @@ index 0000000..a0440ce
 +  const sound = p.edit.sound && { ...p.edit.sound, file: decode(p.edit.sound.file) };
 +  return { ...p, file: p.file && decode(p.file), edit: { ...p.edit, layers, sound } };
 +}
+diff --git a/frontend/src/studio/render.ts b/frontend/src/studio/render.ts
+index 1a72c9b..df3b6aa 100644
+--- a/frontend/src/studio/render.ts
++++ b/frontend/src/studio/render.ts
+@@ -1,4 +1,5 @@
+-import { length, total, type Project } from "./model";
++import { frameSource } from "./media-frames";
++import { length, locate, total, type Project } from "./model";
+ import { readLayers } from "./layers";
+ import { ColorRenderer } from "./color-render";
+ import { LayerMedia, paintScene } from "./layer-render";
+@@ -17,6 +18,58 @@ export function exportFormat() {
+     "video/webm",
+   ].find((s) => MediaRecorder.isTypeSupported(s));
+ }
++async function renderWithoutRecorder(
++  p: Project, src: string, progress: (percent: number) => void, signal: AbortSignal,
++) {
++  const video = frameSource(), assets = new LayerMedia(), colors = new ColorRenderer();
++  const canvas = document.createElement("canvas");
++  canvas.width = 720;
++  canvas.height = 1280;
++  const ctx = canvas.getContext("2d", { alpha: false })!;
++  const layers = readLayers(p.edit), fps = 24;
++  const count = Math.ceil(total(p.edit.clips) * fps);
++  let frame = 0;
++  video.muted = true;
++  try {
++    await Promise.all([
++      eventAfter(video, "loadedmetadata", () => { video.src = src; }, signal),
++      assets.sync(layers),
++    ]);
++    const { encodeMontage } = await import("./speech-audio");
++    const file = p.file ?? await (await fetch(src, { signal })).blob();
++    return await encodeMontage(file, p.duration, {
++      fps,
++      clips: p.edit.clips.map(({ start, end }) => [start, end]),
++      sound: p.edit.sound,
++      voiceVolume: p.edit.muted ? 0 : (p.edit.voiceVolume ?? 1),
++      async nextFrames() {
++        if (frame >= count) return null;
++        const batch: Blob[] = [];
++        const end = Math.min(count, frame + 2 * fps);
++        for (; frame < end; frame++) {
++          signal.throwIfAborted();
++          const t = frame / fps, at = locate(p.edit.clips, t);
++          const target = Math.max(0.001, Math.min(at.source, video.duration - 0.001));
++          if (Math.abs(video.currentTime - target) > 0.0005)
++            await eventAfter(video, "seeked", () => { video.currentTime = target; }, signal);
++          await assets.position(layers, at.clip, at.source, t, false, true);
++          paintScene(ctx, p, layers, at.clip, video, assets, colors, at.source, t);
++          batch.push(await new Promise<Blob>((ok, fail) =>
++            canvas.toBlob((blob) => blob ? ok(blob) : fail(Error("Не удалось записать кадр.")), "image/jpeg", 0.93)));
++          if (frame % 6 === 0) progress(Math.floor((frame + 1) * 96 / count));
++        }
++        return new Blob(batch);
++      },
++    }, signal);
++  } finally {
++    assets.releaseAll();
++    colors.release();
++    video.remove();
++    video.removeAttribute("src");
++    video.load();
++  }
++}
++
+ export async function renderFile(
+   p: Project,
+   src: string,
+@@ -24,11 +77,8 @@ export async function renderFile(
+   signal: AbortSignal,
+ ) {
+   const mime = exportFormat();
+-  if (!mime)
+-    throw Error("Этот браузер не поддерживает локальный видеоэкспорт.");
+-  const video = document.createElement("video");
+-  video.playsInline = true;
+-  video.preload = "auto";
++  if (!mime) return renderWithoutRecorder(p, src, onProgress, signal);
++  const video = frameSource();
+   const canvas = document.createElement("canvas");
+   canvas.width = 720;
+   canvas.height = 1280;
+@@ -75,31 +125,18 @@ export async function renderFile(
+     if (!playing) bed.pause();
+   }
+   try {
+-    await audio.resume();
+     signal.throwIfAborted();
++    // Start the media elements and audio context during the export tap. Seeking
++    // and recording begin only after each decoder has delivered its first frame.
++    video.src = src;
++    if (bed) bed.src = bedUrl;
+     await Promise.all([
+-      eventAfter(
+-        video,
+-        "loadeddata",
+-        () => {
+-          video.src = src;
+-        },
+-        signal,
+-      ),
++      audio.resume(),
++      video.play().then(() => video.pause()),
+       media.sync(layers),
+-      ...(bed
+-        ? [
+-            eventAfter(
+-              bed,
+-              "loadeddata",
+-              () => {
+-                bed.src = bedUrl;
+-              },
+-              signal,
+-            ),
+-          ]
+-        : []),
++      ...(bed ? [bed.play().then(() => bed.pause())] : []),
+     ]);
++    signal.throwIfAborted();
+     recorder = new MediaRecorder(stream, {
+       mimeType: mime,
+       videoBitsPerSecond: 4800000,
+@@ -196,6 +233,7 @@ export async function renderFile(
+         el.pause();
+         el.removeAttribute("src");
+         el.load();
++        el.remove();
+       }
+     if (bedUrl) URL.revokeObjectURL(bedUrl);
+     stream.getTracks().forEach((track) => track.stop());
 diff --git a/frontend/src/studio/speech-audio.ts b/frontend/src/studio/speech-audio.ts
 new file mode 100644
-index 0000000..85d09f5
+index 0000000..da8ccab
 --- /dev/null
 +++ b/frontend/src/studio/speech-audio.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,94 @@
++import type { Project } from "./model";
 +import core from "@ffmpeg/core?raw";
 +import wasmUrl from "@ffmpeg/core/wasm?url&no-inline";
 +import workerSource from "./audio-worker.js?raw";
 +
-+export async function readSpeechAudio(
++type PCM = Float32Array<ArrayBuffer> | null;
++type DecoderResult = { pcm: PCM } | { video: Uint8Array<ArrayBuffer> } | { duration: number };
++type ExportInput = {
++  fps: number;
++  clips: number[][];
++  sound: Project["edit"]["sound"];
++  voiceVolume: number;
++  nextFrames: () => Promise<Blob | null>;
++};
++async function decode(
++  mode: "audio" | "preview" | "export" | "metadata",
 +  file: Blob,
 +  duration: number,
 +  report: (message: string) => void,
 +  signal: AbortSignal,
-+): Promise<Float32Array<ArrayBuffer> | null> {
++  render?: ExportInput,
++): Promise<DecoderResult> {
 +  signal.throwIfAborted();
-+  if (!Number.isFinite(duration) || duration <= 0 || duration > 300)
++  if (mode !== "metadata" && (!Number.isFinite(duration) || duration <= 0 || duration > 300))
 +    throw Error("Подходит видео длительностью до 5 минут.");
-+  report("Подготавливаем чтение звука…");
++  const audio = mode === "audio";
++  if (audio) report("Подготавливаем чтение звука…");
 +  const script = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
 +  let worker: Worker | undefined;
 +  let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -1074,17 +2443,32 @@ index 0000000..85d09f5
 +  try {
 +    const decoder = new Worker(script, { type: "module" });
 +    worker = decoder;
-+    return await new Promise<Float32Array<ArrayBuffer> | null>((resolve, reject) => {
++    return await new Promise<DecoderResult>((resolve, reject) => {
 +      cancel = () => reject(new DOMException("Отменено", "AbortError"));
 +      signal.addEventListener("abort", cancel, { once: true });
-+      timeout = setTimeout(() => reject(Error("Чтение звука заняло слишком много времени. Повтори попытку.")), 180000);
-+      decoder.onmessage = ({ data }) => {
++      function resetTimeout() {
++        clearTimeout(timeout);
++        const msg = audio ? "Чтение звука заняло слишком много времени." : "Обработка ролика заняла слишком много времени.";
++        timeout = setTimeout(() => reject(Error(msg)), audio ? 180000 : 600000);
++      }
++      resetTimeout();
++      decoder.onmessage = async ({ data }) => {
++        if (data.needFrames && render) {
++          try {
++            const frames = await render.nextFrames();
++            signal.throwIfAborted();
++            resetTimeout();
++            decoder.postMessage({ frames });
++          } catch (e) { reject(e); }
++          return;
++        }
 +        if (data.step) report(data.step);
 +        else if (data.error) reject(Error(data.error));
-+        else resolve(data.pcm);
++        else resolve(data);
 +      };
-+      decoder.onerror = () => reject(Error("Не удалось запустить модуль чтения звука. Открой мини-ап заново."));
-+      decoder.postMessage({ file, duration, core, wasm: new URL(wasmUrl, document.baseURI).href });
++      decoder.onerror = () => reject(Error("Не удалось запустить обработку медиа. Открой мини-ап заново."));
++      decoder.postMessage({ mode, file, duration, core, wasm: new URL(wasmUrl, document.baseURI).href,
++        fps: render?.fps, clips: render?.clips, sound: render?.sound, voiceVolume: render?.voiceVolume });
 +    });
 +  } finally {
 +    clearTimeout(timeout);
@@ -1092,6 +2476,32 @@ index 0000000..85d09f5
 +    worker?.terminate();
 +    URL.revokeObjectURL(script);
 +  }
++}
++
++export async function readSpeechAudio(
++  file: Blob, duration: number, report: (message: string) => void, signal: AbortSignal,
++): Promise<PCM> {
++  const result = await decode("audio", file, duration, report, signal);
++  if (!("pcm" in result)) throw Error("Не удалось прочитать аудиодорожку.");
++  return result.pcm;
++}
++
++export async function compatibleVideo(file: Blob, duration: number, signal: AbortSignal) {
++  const result = await decode("preview", file, duration, () => {}, signal);
++  if (!("video" in result)) throw Error("Не удалось подготовить копию MP4.");
++  return new Blob([result.video], { type: "video/mp4" });
++}
++
++export async function encodeMontage(file: Blob, duration: number, input: ExportInput, signal: AbortSignal) {
++  const result = await decode("export", file, duration, () => {}, signal, input);
++  if (!("video" in result)) throw Error("Не удалось записать MP4.");
++  return { blob: new Blob([result.video], { type: "video/mp4" }), ext: "mp4" };
++}
++
++export async function inspectVideoTrack(file: Blob) {
++  const result = await decode("metadata", file, 0, () => {}, new AbortController().signal);
++  if (!("duration" in result)) throw Error("В файле не найдена видеодорожка.");
++  return result.duration;
 +}
 diff --git a/frontend/src/studio/speech-model.json b/frontend/src/studio/speech-model.json
 new file mode 100644
@@ -1418,6 +2828,182 @@ index 6d1edcc..9831461 100644
            pcm,
          },
          [pcm.buffer],
+diff --git a/frontend/src/studio/useTelegram.ts b/frontend/src/studio/useTelegram.ts
+new file mode 100644
+index 0000000..b30f129
+--- /dev/null
++++ b/frontend/src/studio/useTelegram.ts
+@@ -0,0 +1,112 @@
++import { useEffect, useRef, useState } from "react";
++
++type WebApp = {
++  initData?: string;
++  platform?: string;
++  isFullscreen?: boolean;
++  safeAreaInset?: { top: number; bottom: number };
++  contentSafeAreaInset?: { top: number; bottom: number };
++  ready?: () => void;
++  onEvent?: (event: string, cb: () => void) => void;
++  offEvent?: (event: string, cb: () => void) => void;
++  BackButton?: {
++    show: () => void;
++    hide: () => void;
++    onClick: (cb: () => void) => void;
++    offClick: (cb: () => void) => void;
++  };
++};
++function webApp() {
++  return (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram
++    ?.WebApp;
++}
++function isLaunch() {
++  if (
++    webApp()?.initData ||
++    /tgWebApp(?:Data|Platform|Version)=/.test(location.hash + location.search)
++  )
++    return true;
++  try {
++    return sessionStorage.getItem("studioTelegram") === "1";
++  } catch {
++    return false;
++  }
++}
++export function useTelegram(onBack: (() => void) | undefined) {
++  const [host, setHost] = useState(isLaunch),
++    [api, setApi] = useState<WebApp | undefined>(webApp);
++  useEffect(() => {
++    if (!isLaunch()) return;
++    try {
++      sessionStorage.setItem("studioTelegram", "1");
++    } catch {
++      /* The launch hash is sufficient when storage is disabled. */
++    }
++    setHost(true);
++    const bind = () => {
++      const t = webApp();
++      t?.ready?.();
++      setApi(t);
++    };
++    if (webApp()) {
++      bind();
++      return;
++    }
++    let s = document.querySelector<HTMLScriptElement>("#studio-telegram-sdk");
++    if (!s) {
++      s = document.createElement("script");
++      s.id = "studio-telegram-sdk";
++      s.src = "https://telegram.org/js/telegram-web-app.js";
++      document.head.appendChild(s);
++    }
++    s.addEventListener("load", bind);
++    return () => s.removeEventListener("load", bind);
++  }, []);
++  useEffect(() => {
++    if (!api) return;
++    const sync = () => {
++      for (const side of ["top", "bottom"] as const) {
++        document.documentElement.style.setProperty(
++          "--ms-host-" + side,
++          (api.safeAreaInset?.[side] ?? 0) +
++            (api.contentSafeAreaInset?.[side] ?? 0) +
++            "px",
++        );
++      }
++    };
++    sync();
++    for (const e of [
++      "safeAreaChanged",
++      "contentSafeAreaChanged",
++      "fullscreenChanged",
++    ])
++      api.onEvent?.(e, sync);
++    return () => {
++      for (const e of [
++        "safeAreaChanged",
++        "contentSafeAreaChanged",
++        "fullscreenChanged",
++      ])
++        api.offEvent?.(e, sync);
++    };
++  }, [api]);
++  const callback = useRef(onBack);
++  callback.current = onBack;
++  const showBack = !!onBack;
++  useEffect(() => {
++    const back = api?.BackButton;
++    if (!host || !back) return;
++    if (!showBack) {
++      back.hide();
++      return;
++    }
++    const handle = () => callback.current?.();
++    back.show();
++    back.onClick(handle);
++    return () => {
++      back.offClick(handle);
++      back.hide();
++    };
++  }, [showBack, api, host]);
++  return host;
++}
+diff --git a/frontend/tests/editor-playback.py b/frontend/tests/editor-playback.py
+new file mode 100644
+index 0000000..fb90faa
+--- /dev/null
++++ b/frontend/tests/editor-playback.py
+@@ -0,0 +1,52 @@
++"""Run against the served standalone build: python tests/editor-playback.py URL"""
++import sys
++
++from playwright.sync_api import sync_playwright
++
++
++def verify(url):
++    with sync_playwright() as playwright, playwright.webkit.launch() as browser:
++        page = browser.new_page(viewport={"width": 320, "height": 568},
++                                is_mobile=True, has_touch=True)
++        # WebViews can defer the first decoded-frame notification until Play.
++        page.add_init_script("""
++          let started = false;
++          const play = HTMLMediaElement.prototype.play;
++          HTMLMediaElement.prototype.play = function() {
++            if (this.closest('.me-editor')) started = true;
++            return play.call(this);
++          };
++          document.addEventListener('loadeddata', event => {
++            if (!started && event.target.closest('.me-editor'))
++              event.stopImmediatePropagation();
++          }, true);
++        """)
++        page.goto(url)
++        page.get_by_role("button", name="Загрузить ролик").tap()
++        page.get_by_role("button", name="Попробовать на деморолике").tap()
++        captions = page.get_by_role("switch", name="Добавить субтитры")
++        if captions.get_attribute("aria-checked") == "false":
++            captions.tap()
++        page.get_by_role("button", name="Открыть черновой монтаж").tap()
++        page.get_by_role("button", name="Воспроизвести").tap(timeout=10000)
++        page.wait_for_function(
++            "() => +document.querySelector('.me-ruler').ariaValueNow > 0.4"
++        )
++        page.get_by_role("button", name="Пауза", exact=True).tap()
++        assert page.locator(".me-video").evaluate("v => v.paused && v.videoWidth > 0")
++        page.get_by_role("button", name="Субтитры", exact=True).tap()
++        page.get_by_role("button", name="Оформление субтитров").tap()
++        sheet = page.get_by_role("dialog", name="Оформление субтитров")
++        assert sheet.evaluate("""d => {
++          const box = s => d.querySelector(s).getBoundingClientRect();
++          return d.scrollWidth <= d.clientWidth + 1 &&
++            box('.me-style-grid').bottom <= box('select').top &&
++            box('select').bottom <= box('.me-secondary').top &&
++            box('.me-secondary').bottom <= box('.me-primary').top;
++        }""")
++        sheet.get_by_role("button", name="Готово").tap()
++        sheet.wait_for(state="hidden")
++
++
++if __name__ == "__main__":
++    verify(sys.argv[1])
 diff --git a/frontend/tests/montage.test.mjs b/frontend/tests/montage.test.mjs
 index b85d64f..21e82a8 100644
 --- a/frontend/tests/montage.test.mjs
