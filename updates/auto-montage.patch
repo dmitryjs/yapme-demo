@@ -486,7 +486,7 @@ index 0000000..7cd622b
 +await copyFile(join(built, "assets", decoders[0]), join(assets, decoders[0]));
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..225c16d 100644
+index e3563c9..2d973ee 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -15,6 +15,7 @@ import {
@@ -655,7 +655,7 @@ index e3563c9..225c16d 100644
 -      b.hide();
 -    };
 -  }, [panel, expanded, exit]);
-+  useTelegram(back);
++  useTelegram(panel || expanded ? back : undefined);
    useEffect(() => {
      active.current = true;
      return () => {
