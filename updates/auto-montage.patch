@@ -10,8 +10,65 @@ index 0cb8151..cf86f92 100644
  !frontend/src/studio/assets/demo.mp4
  frontend/dist-kit/
  
+diff --git a/app/speech_engine.py b/app/speech_engine.py
+index fc946d0..6b33c6e 100644
+--- a/app/speech_engine.py
++++ b/app/speech_engine.py
+@@ -8,23 +8,25 @@ from pathlib import Path
+ 
+ import numpy as np
+ from faster_whisper import WhisperModel
++from faster_whisper.vad import VadOptions, get_speech_timestamps
+ 
+-ENGINE = "ru-small-v1"
++ENGINE = "ru-small-silero-v2"
+ 
+ 
+-def quiet_sections(samples):
+-    step = 320
+-    blocks = samples[: len(samples) // step * step].reshape(-1, step)
+-    if not len(blocks):
+-        return []
+-    rms = np.sqrt(np.mean(blocks**2, axis=1))
+-    threshold = np.clip(np.quantile(rms, 0.12) * 1.8, 0.0025, 0.012)
+-    edges = np.diff(np.r_[False, rms < threshold, False].astype(int))
+-    return [
+-        [round(a * 0.02, 3), round(b * 0.02, 3)]
+-        for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1))
+-        if (b - a) * 0.02 >= 0.36
+-    ]
++def speech_boundaries(samples):
++    intervals = get_speech_timestamps(samples, vad_options=VadOptions(
++        threshold=0.43, min_speech_duration_ms=115, min_silence_duration_ms=160, speech_pad_ms=0,
++    ))
++    voice = [[item["start"] / 16000, item["end"] / 16000] for item in intervals]
++    quiet = []
++    end = 0.0
++    for start, stop in voice:
++        if start > end:
++            quiet.append([end, start])
++        end = stop
++    if voice and end < len(samples) / 16000:
++        quiet.append([end, len(samples) / 16000])
++    return voice, quiet
+ 
+ 
+ def recognize(path, seconds, model_dir):
+@@ -93,9 +95,11 @@ def recognize(path, seconds, model_dir):
+                         "confidence": round(word.probability, 3),
+                     }
+                 )
++    voice, quiet = speech_boundaries(samples)
+     return {
+         "words": words,
+-        "quiet": quiet_sections(samples),
++        "voice": voice,
++        "quiet": quiet,
+         "window": seconds,
+         "engine": ENGINE,
+         "model": model_dir.name,
 diff --git a/frontend/README.md b/frontend/README.md
-index 8e59700..a2fb157 100644
+index 8e59700..0bbac01 100644
 --- a/frontend/README.md
 +++ b/frontend/README.md
 @@ -58,6 +58,11 @@
@@ -19,14 +76,14 @@ index 8e59700..a2fb157 100644
  Файл, материалы и решения монтажа сохраняются в IndexedDB этого браузера. Границы клипа меняются во время жеста, его положение следует за пальцем. На таймлайне есть разрез, копия, удаление и отмена. Субтитры привязаны к исходному клипу и следуют за ним при перестановке. Ручной ввод, импорт SRT и распознавание создают редактируемые реплики. Текст, фотографии и бесшумные видеоналожения имеют отдельные интервалы в монтаже. На холсте их можно двигать, в инспекторе доступны размер, угол и прозрачность. Оформление реплики можно применить ко всем субтитрам.
  
 -Whisper работает с языками «Русский», «English» и автоопределением. При первом запуске нужны загрузка публичной многоязычной модели `ggml-tiny-q5_1.bin` (около 31 МиБ) или выбор локального совместимого файла. Выбор языка и модели находится в «Субтитры → Распознать речь». Запись обрабатывается на устройстве, вычислительная нагрузка и точность зависят от устройства и записи. Импорт SRT работает автономно. Автоматический поиск смысловых дублей и междометий на произвольной записи ещё не реализован. Анализ пауз использует локальную аудиодорожку для файлов до 18 МБ и сохраняет исходник при невозможности декодирования.
-+Whisper работает с языками «Русский», «English» и автоопределением. При первом запуске нужны загрузка многоязычной модели Whisper Base (около 57 МиБ) или компактной Whisper Tiny (около 31 МиБ) или выбор локального совместимого файла. Выбор языка и модели находится в «Субтитры → Распознать речь». Запись обрабатывается на устройстве, вычислительная нагрузка и точность зависят от устройства и записи. Импорт SRT работает автономно. Автоматический поиск смысловых дублей и междометий на произвольной записи ещё не реализован. Анализ пауз использует локальную аудиодорожку для файлов до 18 МБ и сохраняет исходник при невозможности декодирования.
++Whisper работает с языками «Русский», «English» и автоопределением. Для первого запуска по умолчанию загружается многоязычная Whisper Small Q5 (181 МиБ). На устройствах с ограниченной памятью используется Base, затем при необходимости Tiny. Можно выбрать локальный совместимый файл. Выбор языка и модели находится в «Субтитры → Распознать речь». Запись обрабатывается на устройстве, вычислительная нагрузка и точность зависят от устройства и записи. Импорт SRT работает автономно. Автоматический поиск смысловых дублей и междометий на произвольной записи ещё не реализован. Анализ пауз использует локальную аудиодорожку для файлов до 18 МБ и сохраняет исходник при невозможности декодирования.
  
  Лимит исходника составляет 100 МБ и 5 минут. Браузер кодирует вертикальное видео 720 × 1280 со звуком при открытой вкладке. Контейнер зависит от доступного кодека (MP4 или WebM). Можно добавить отдельный аудиофайл и настроить его громкость и начало. Серверное продолжение после закрытия приложения, синхронизация проектов между устройствами, платный доступ в этом локальном редакторе и гарантированное воспроизведение HDR требуют отдельной интеграции.
 +
 +
 +### Сборка для GitHub Pages
 +
-+Команда `npm run build:pages` готовит каталог `dist-pages`. Публикуй его содержимое целиком. В `assets` находятся декодер FFmpeg и модели речи с проверенными контрольными суммами. При обработке загружается одна модель. Версия Base используется по умолчанию, Tiny подходит для устройств с небольшим объёмом памяти. Видеофайл обрабатывается в Web Worker на устройстве.
++Команда `npm run build:pages` готовит каталог `dist-pages`. Публикуй его содержимое целиком. Сборка проверяет SHA-256 моделей. Silero VAD 6.2 определяет интервалы речи в сигнале 16 кГц, Whisper распознаёт текст, редактор собирает клипы и привязывает субтитры к оставшимся фразам. Части Small нужны для ограничения GitHub на размер одного файла и при наличии места кэшируются в браузере. При включённом только сокращении пауз модель Whisper не загружается.
 diff --git a/frontend/licenses/ffmpeg-wasm.txt b/frontend/licenses/ffmpeg-wasm.txt
 new file mode 100644
 index 0000000..9bee22d
@@ -375,6 +432,34 @@ index 0000000..9bee22d
 +consider it more useful to permit linking proprietary applications with the
 +library.  If this is what you want to do, use the GNU Lesser General
 +Public License instead of this License.
+diff --git a/frontend/licenses/silero-vad.txt b/frontend/licenses/silero-vad.txt
+new file mode 100644
+index 0000000..0bf5e90
+--- /dev/null
++++ b/frontend/licenses/silero-vad.txt
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2020-present Silero Team
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+\ No newline at end of file
 diff --git a/frontend/licenses/whisper-model.txt b/frontend/licenses/whisper-model.txt
 new file mode 100644
 index 0000000..d255525
@@ -451,10 +536,10 @@ index 0e1e82c..31c69fc 100644
      "class-variance-authority": "^0.7.1",
 diff --git a/frontend/scripts/pages.mjs b/frontend/scripts/pages.mjs
 new file mode 100644
-index 0000000..7cd622b
+index 0000000..25ab6e3
 --- /dev/null
 +++ b/frontend/scripts/pages.mjs
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,34 @@
 +import { createHash } from "node:crypto";
 +import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 +import { join } from "node:path";
@@ -466,18 +551,22 @@ index 0000000..7cd622b
 +await mkdir(assets, { recursive: true });
 +
 +const digest = (data) => createHash("sha256").update(data).digest("hex");
-+for (const model of models) {
-+  const modelPath = join(assets, model.filename);
-+  const cached = await readFile(modelPath).catch((error) => {
++const vad = JSON.parse(await readFile("src/studio/vad-model.json", "utf8"));
++for (const model of [...models, vad]) {
++  const names = model.parts ?? [model.filename];
++  const cached = await Promise.all(names.map(name => readFile(join(assets, name)).catch(error => {
 +    if (error.code !== "ENOENT") throw error;
 +    return null;
-+  });
-+  if (cached && digest(cached) === model.sha256) continue;
++  })));
++  if (cached.every(Boolean) && digest(Buffer.concat(cached)) === model.sha256) continue;
 +  const response = await fetch(model.url);
-+  if (!response.ok) throw Error("Whisper download failed: HTTP " + response.status);
++  if (!response.ok) throw Error("Speech model download failed: HTTP " + response.status);
 +  const weights = Buffer.from(await response.arrayBuffer());
-+  if (digest(weights) !== model.sha256) throw Error("Whisper model checksum mismatch");
-+  await writeFile(modelPath, weights);
++  if (digest(weights) !== model.sha256) throw Error("Speech model checksum mismatch");
++  const size = model.parts ? 64 * 1024 * 1024 : weights.length;
++  if (Math.ceil(weights.length / size) !== names.length) throw Error("Invalid model part count");
++  for (const [i, name] of names.entries())
++    await writeFile(join(assets, name), weights.subarray(i * size, (i + 1) * size));
 +}
 +const decoders = (await readdir(join(built, "assets"))).filter((name) =>
 +  /^ffmpeg-core-.*\.wasm$/.test(name),
@@ -486,7 +575,7 @@ index 0000000..7cd622b
 +await copyFile(join(built, "assets", decoders[0]), join(assets, decoders[0]));
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..2d973ee 100644
+index e3563c9..187811f 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -15,6 +15,7 @@ import {
@@ -505,7 +594,19 @@ index e3563c9..2d973ee 100644
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
-@@ -118,22 +120,13 @@ export function Editor({
+@@ -108,32 +110,25 @@ export function Editor({
+   exit,
+   initial = null,
+   runningJob = null,
++  createNewMontage,
+ }: {
+   p: Project;
+   update: (p: Project) => void;
+   exit: () => void;
+   initial?: Panel;
+   runningJob?: api.Job | null;
++  createNewMontage?: () => void;
+ }) {
    const initialId =
      initial === "review" ? p.edit.clips.find((c) => c.flag)?.id : undefined;
    const [panel, setPanel] = useState<Panel>(runningJob ? "export" : initial),
@@ -532,7 +633,7 @@ index e3563c9..2d973ee 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +136,11 @@ export function Editor({
+@@ -143,6 +138,11 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -544,7 +645,7 @@ index e3563c9..2d973ee 100644
    const [progress, setProgress] = useState<number | null>(null),
      [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -183,7 +181,13 @@ export function Editor({
+@@ -183,7 +183,13 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -558,7 +659,7 @@ index e3563c9..2d973ee 100644
      setPlaying(false);
      stopAt.current = null;
    }
-@@ -191,6 +195,67 @@ export function Editor({
+@@ -191,6 +197,67 @@ export function Editor({
      pause();
      setPos(clamp(t, 0, limit));
    }
@@ -626,7 +727,7 @@ index e3563c9..2d973ee 100644
    function commit(next: Edit) {
      setDraft(null);
      if (next === p.edit) return;
-@@ -241,46 +306,24 @@ export function Editor({
+@@ -241,46 +308,24 @@ export function Editor({
      }
      exit();
    }
@@ -679,7 +780,7 @@ index e3563c9..2d973ee 100644
    useEffect(() => {
      let on = true;
      void assets
-@@ -344,6 +387,7 @@ export function Editor({
+@@ -344,6 +389,7 @@ export function Editor({
      const ctx = c.getContext("2d");
      if (!ctx) return;
      void assets.position(layers, at.clip, at.source, pos, playing);
@@ -687,7 +788,7 @@ index e3563c9..2d973ee 100644
      hit.current = paintScene(
        ctx,
        { ...p, edit },
-@@ -354,6 +398,7 @@ export function Editor({
+@@ -354,6 +400,7 @@ export function Editor({
        colors,
        at.source,
        pos,
@@ -695,7 +796,7 @@ index e3563c9..2d973ee 100644
      );
    };
    useEffect(() => {
-@@ -370,23 +415,13 @@ export function Editor({
+@@ -370,23 +417,13 @@ export function Editor({
    }, [layers, assetVersion, assets]);
    useEffect(() => {
      const v = cam.current;
@@ -722,7 +823,7 @@ index e3563c9..2d973ee 100644
      function step() {
        if (!v || !live) return;
        if (v.seeking) {
-@@ -396,19 +431,20 @@ export function Editor({
+@@ -396,19 +433,20 @@ export function Editor({
        const t =
          at.offset + clamp(v.currentTime - at.clip.start, 0, length(at.clip));
        if (stopAt.current !== null && t >= stopAt.current) {
@@ -746,7 +847,7 @@ index e3563c9..2d973ee 100644
          setPos(end + 0.00001);
          return;
        }
-@@ -422,6 +458,7 @@ export function Editor({
+@@ -422,6 +460,7 @@ export function Editor({
      };
    }, [
      playing,
@@ -754,7 +855,7 @@ index e3563c9..2d973ee 100644
      at.clip.id,
      ready,
      source,
-@@ -751,13 +788,12 @@ export function Editor({
+@@ -751,13 +790,12 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -770,7 +871,7 @@ index e3563c9..2d973ee 100644
    const errors = error && (
      <p role="alert" className="me-error">
        {error}
-@@ -769,7 +805,7 @@ export function Editor({
+@@ -769,7 +807,7 @@ export function Editor({
          <button aria-label="В студию" onClick={exit}>
            <SvgIcon src={closeIcon} />
          </button>
@@ -779,7 +880,7 @@ index e3563c9..2d973ee 100644
            Экспорт
          </button>
        </header>
-@@ -778,6 +814,36 @@ export function Editor({
+@@ -778,6 +816,36 @@ export function Editor({
            className="me-frame"
            style={{ backgroundImage: 'url("' + p.poster + '")' }}
          >
@@ -816,7 +917,7 @@ index e3563c9..2d973ee 100644
            <canvas
              ref={canvas}
              width="540"
-@@ -789,21 +855,17 @@ export function Editor({
+@@ -789,21 +857,17 @@ export function Editor({
              onPointerCancel={(e) => canvasUp(e, true)}
            />
          </div>
@@ -848,7 +949,7 @@ index e3563c9..2d973ee 100644
        <audio ref={bed} hidden preload="auto" />
        <div className="me-transport">
          <button
-@@ -814,14 +876,12 @@ export function Editor({
+@@ -814,14 +878,12 @@ export function Editor({
          </button>
          <button
            className="me-play"
@@ -868,7 +969,17 @@ index e3563c9..2d973ee 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -1302,9 +1362,7 @@ export function Editor({
+@@ -1056,6 +1118,9 @@ export function Editor({
+               <button className="me-secondary" onClick={() => open("quality")}>
+                 Склейки и замечания
+               </button>
++              {createNewMontage && (
++                <button className="me-secondary" onClick={createNewMontage}>Смонтировать новую копию</button>
++              )}
+               {chosen.flag && (
+                 <button className="me-secondary" onClick={() => open("review")}>
+                   Проверить повтор
+@@ -1302,9 +1367,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -879,7 +990,7 @@ index e3563c9..2d973ee 100644
                }}
              />
            )}
-@@ -1365,15 +1423,16 @@ export function Editor({
+@@ -1365,15 +1428,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -978,6 +1089,27 @@ index 3c2a9ca..dcb0f70 100644
    }, [source, duration]);
    return frames;
  }
+diff --git a/frontend/src/studio/QualityReview.tsx b/frontend/src/studio/QualityReview.tsx
+index 546fd6a..431ad09 100644
+--- a/frontend/src/studio/QualityReview.tsx
++++ b/frontend/src/studio/QualityReview.tsx
+@@ -3,7 +3,7 @@ import { Download, Undo2 } from "lucide-react";
+ import { reasonName, restoreCut } from "./auto-edit";
+ import { qualityCase, type Correction } from "./quality";
+ import { download } from "./media";
+-import { time, uid, type Project, type Edit, type Clip } from "./model";
++import { time, total, uid, type Project, type Edit, type Clip } from "./model";
+ export function QualityReview({
+   p,
+   clip,
+@@ -20,6 +20,7 @@ export function QualityReview({
+   const history = p.quality ?? [];
+   return (
+     <div className="me-quality">
++      <p className="me-note">Исходник {time(p.duration, true)} · монтаж {time(total(p.edit.clips), true)}</p>
+       {removed.map((d) => (
+         <div key={d.id} className="me-decision">
+           <span>
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
 index 8829538..0b158cf 100644
 --- a/frontend/src/studio/StudioHome.tsx
@@ -1282,10 +1414,19 @@ index 0000000..f7fd38b
 +  }
 +};
 diff --git a/frontend/src/studio/auto-edit.ts b/frontend/src/studio/auto-edit.ts
-index 9267a47..64eabb3 100644
+index 9267a47..d5e2016 100644
 --- a/frontend/src/studio/auto-edit.ts
 +++ b/frontend/src/studio/auto-edit.ts
-@@ -39,6 +39,17 @@ const overlap = (
+@@ -12,6 +12,8 @@ export type Recognition = {
+   window: number;
+   words: Word[];
+   quiet: number[][];
++  voice?: [number, number][];
++  hesitations?: [number, number][];
+   engine: string;
+   model: string;
+ };
+@@ -39,10 +41,63 @@ const overlap = (
    b: { start: number; end: number },
  ) => a.start < b.end && b.start < a.end;
  
@@ -1300,21 +1441,160 @@ index 9267a47..64eabb3 100644
 +  return a.slice(i + 1) === b.slice(i + 1);
 +}
 +
++const unfinished = (text: string) => /(?:…|\.{2,}|[–—-]|(?:^|\s)(?:в|на|об?|для|чтобы|потому что|к|из|от)[.,]?)$/iu.test(text.trim());
++
++// Compare complete speech groups across a measured break, including cases
++// where Whisper timed "Я хотел" as a single unit. Only discard an abandoned
++// prefix when the next take contains that whole idea and goes on to finish it.
++function abandonedTakes(data: Recognition): { start: number; end: number; text: string }[] {
++  const voice = data.voice;
++  if (!voice?.length) return [];
++  const phrases: [number, number][] = [];
++  for (const [a, b] of voice) {
++    const prev = phrases.at(-1);
++    if (prev && a - prev[1] < 0.53) prev[1] = b;
++    else phrases.push([a, b]);
++  }
++  const output = [];
++  const terms = (words: Word[]) => words.flatMap(w => w.text.split(/\s+/u).map(normalized)).filter(Boolean);
++  for (let i = 1; i < phrases.length; i++) {
++    const [a, b] = phrases[i - 1], [c, d] = phrases[i];
++    if (c - b > 3 || b - a > 4.5) continue;
++    const contains = (lo: number, hi: number) => data.words.filter(w => {
++      const t = (w.start + w.end) / 2;
++      return t >= lo && t < hi;
++    });
++    const first = contains(a, b), second = contains(c, d);
++    const left = terms(first), right = terms(second);
++    if (left.length < 2 || left.length > 8 || right.length <= left.length ||
++        /[?!«»"0-9]/u.test(first.map(w=>w.text).join(" ")) ||
++        left.some(t => /^(?:не|ни|без|нет)$/.test(t))) continue;
++    const lead = left[0] === "я" && /^(?:хотел[аи]?|хочу|собирался|собиралась)$/.test(left[1]);
++    // Whisper sometimes varies the gender ending or inserts a weak particle
++    // between an auxiliary and infinitive in two recordings of the same take.
++    const normalizeLead = (t: string) => lead && t === "хотела" ? "хотел" : t;
++    const content = right.filter((t, j) => !(lead && t === "бы" && j === 2 && left[2] !== "бы"));
++    if ((!lead && (left.length < 3 || !unfinished(first.map(w=>w.text).join(" ")))) || content.length <= left.length ||
++        !left.every((t, j) => normalizeLead(t) === normalizeLead(content[j]))) continue;
++    if (new Set(left).size < 2 || !first.some(w => w.confidence >= 0.55) ||
++        !second.some(w => w.confidence >= 0.55)) continue;
++    output.push({ start: a, end: b, text: first.map(w => w.text).join(" ") });
++  }
++  return output;
++}
++
  export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
    const { words, quiet, window } = data,
      out: Decision[] = [];
-@@ -76,8 +87,8 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
-         if (end - start >= policy.minPauseSeconds)
-           add(
-             "pause",
+-  if (!words.length) return out;
++  if (!words.length && !data.voice?.length) return out;
+   function add(
+     reason: Decision["reason"],
+     start: number,
+@@ -64,38 +119,52 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+     });
+   }
+   if (rules.pauses) {
+-    // An acoustically quiet interval can contain soft speech. Only trim gaps between detected words.
+-    const gaps = Array.from({ length: words.length + 1 }, (_, i) => [
+-      i ? words[i - 1].end : 0,
+-      i < words.length ? words[i].start : window,
+-    ]).filter(([a, b]) => b - a >= policy.minPauseSeconds);
+-    for (const [a, b] of quiet)
++    // Older server results only carry RMS silence. In that case also require
++    // a transcript gap. Silero measures the speech boundaries independently.
++    const gaps = data.voice?.length ? [[0, window]] :
++      words.map((w, i) => [i ? words[i - 1].end : 0, w.start]).concat([[words.at(-1)?.end ?? 0, window]]);
++    for (const [a, b] of quiet) {
+       for (const [left, right] of gaps) {
+-        const start = Math.max(a, left),
+-          end = Math.min(b, right);
+-        if (end - start >= policy.minPauseSeconds)
+-          add(
+-            "pause",
 -            start + (left === 0 ? 0.04 : policy.keepAfterPhraseSeconds),
 -            end - (right === window ? 0.06 : policy.keepBeforePhraseSeconds),
-+            start === 0 ? 0 : start + policy.keepAfterPhraseSeconds,
-+            end === window ? window : end - policy.keepBeforePhraseSeconds,
-             "cut",
-           );
+-            "cut",
+-          );
++        const start = Math.max(a, left, 0), end = Math.min(b, right, window);
++        const first = start < 0.015, last = window - end < 0.015;
++        if (end - start < (first || last ? 0.3 : policy.minPauseSeconds)) continue;
++        add("pause", first ? 0 : start + policy.keepAfterPhraseSeconds,
++          last ? window : end - policy.keepBeforePhraseSeconds, "cut");
        }
-@@ -161,6 +172,46 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
++    }
+   }
+-  if (rules.fillers)
++  if (rules.fillers) {
++    const filler = (w: string) => /^(?:э+м*|м+|um+|uh+)$/.test(normalized(w));
++    const reaction = (next?: Word) => /^(?:понятно|понимаю|ясно|вкусно|согласен|согласна|точно|да|ага|хорошо|интересно)$/.test(normalized(next?.text ?? ""));
+     for (let i = 0; i < words.length; i++) {
+-      const w = words[i],
+-        left = i ? words[i - 1].end : 0,
+-        right = words[i + 1]?.start ?? window;
+-      if (
+-        /^(э+|м{2,}|эм+)$/.test(normalized(w.text)) &&
+-        w.confidence >= policy.minFillerConfidence &&
+-        w.end - w.start >= 0.16 &&
+-        w.start - left > 0.1 &&
+-        right - w.end > 0.1
+-      )
+-        add("filler", w.start - 0.025, w.end + 0.025, "cut", w.text);
++      const w = words[i], prev = words[i - 1], next = words[i + 1];
++      if (!filler(w.text) || /[?!]/.test(w.text) || reaction(next) && next.start - w.end < 0.85) continue;
++      const island = data.hesitations?.find(([a,b]) => a <= (w.start+w.end)/2 && b >= (w.start+w.end)/2);
++      if (w.end - w.start < 0.13 || (!island && w.confidence < policy.minFillerConfidence)) continue;
++      if ((prev && w.start - prev.end < 0.065) || (next && next.start - w.end < 0.065)) continue;
++      add("filler", w.start - 0.016, w.end + 0.018, "cut", w.text);
++    }
++    // A sustained sound omitted by ASR can still be audible in the video.
++    // Keep an island containing a lexical word, a reaction, or no surrounding speech.
++    for (const [a, b] of data.hesitations ?? []) {
++      if (!words.length || words.some(w => overlap(w, { start: a, end: b }))) continue;
++      const next = words.find(w => w.start >= b);
++      if (reaction(next) && next!.start - b < 0.85) continue;
++      if (!words.some(w => Math.min(Math.abs(w.end-a),Math.abs(w.start-b)) < 2)) continue;
++      add("filler", a - 0.016, b + 0.018, "cut", "Протяжная запинка");
++    }
++  }
++  if (rules.takes) {
++    for (const take of abandonedTakes(data)) {
++      let { start, end } = take;
++      const preceding = out.find(d => d.reason === "pause" && d.end <= start && start - d.end <= 0.16);
++      const following = out.find(d => d.reason === "pause" && d.start >= end && d.start - end <= 0.12);
++      if (preceding) start = preceding.end;
++      else if (data.voice?.[0][0] === start && start < 0.3) start = 0;
++      if (following) end = following.start;
++      add("repeat", start, end, "cut", take.text);
+     }
++  }
+   if (rules.takes)
+     for (let i = 0; i < words.length; i++) {
+       // A conservative false-start rule. Ordinary emphatic repetitions stay audible.
+@@ -135,18 +204,19 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+               /^(не|ни|нет|без)$/.test(normalized(w.text)) ||
+               /[0-9«»]/.test(w.text),
+           );
++          const isolatedPrefix = !!data.voice?.some(([a]) => Math.abs(a - left[0].start) < 0.18)
++            && quiet.some(([a,b]) => a <= right[0].start && b >= left[n-1].end && b-a >= 0.55);
+           const clear =
+-            lead &&
+             n >= 2 &&
+             n <= 6 &&
+-            broken &&
++            (lead && broken || isolatedPrefix && (lead || n >= 3 && unfinished(text))) &&
+             gap >= policy.minFalseStartGapSeconds &&
+             quietGap &&
+             continuation &&
+             continuation.start - right[n - 1].end < 0.55 &&
+             !guarded &&
+             [...left, ...right].every(
+-              (w) => w.confidence >= policy.minFalseStartConfidence,
++              (w) => w.confidence >= (isolatedPrefix ? 0.50 : policy.minFalseStartConfidence),
+             );
+           if (clear || rules.review)
+             add(
+@@ -161,6 +231,46 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
          }
        }
      }
@@ -1361,33 +1641,59 @@ index 9267a47..64eabb3 100644
    return out.sort((a, b) => a.start - b.start);
  }
  
-@@ -293,11 +344,11 @@ export function restoreCut(
- }
- 
- export function localRecognition(
--  cues: { start: number; end: number; text: string }[],
-+  words: Word[],
-   kept: number[][] | null,
-   duration: number,
-+  model: string,
- ): Recognition {
--  // Browser Whisper has segment timestamps. Treat a whole segment as one unit and never infer word boundaries.
-   const quiet: number[][] = [];
-   let end = 0;
-   for (const [a, b] of kept ?? []) {
-@@ -308,9 +359,9 @@ export function localRecognition(
-   if (kept?.length && duration - end > 0.4) quiet.push([end, duration]);
-   return {
-     window: duration,
--    words: cues.map((c) => ({ ...c, confidence: 0 })),
-+    words,
-     quiet,
--    engine: "whisper.cpp-segments",
--    model: "local",
-+    engine: "whisper.cpp",
-+    model,
+@@ -175,7 +285,7 @@ function captions(words: Word[], clips: Clip[]) {
+         current.length &&
+         (current.length >= 6 ||
+           w.end - current[0].start > 2.3 ||
+-          w.start - current[current.length - 1].end > 0.52 ||
++          w.start - current[current.length - 1].end > 0.72 ||
+           /[.!?…]$/.test(current[current.length - 1].text))
+       ) {
+         groups.push(current);
+@@ -184,6 +294,16 @@ function captions(words: Word[], clips: Clip[]) {
+       current.push(w);
+     }
+     if (current.length) groups.push(current);
++    for (let i = 1; i < groups.length; i++) {
++      const prev = groups[i - 1], next = groups[i];
++      if (next.length !== 1 || prev.length < 4 || /[.!?…]$/u.test(prev.at(-1)!.text) ||
++          next[0].start - prev.at(-1)!.end > 0.45) continue;
++      // Avoid flashing a lone last word. Keep the adjoining phrase and short
++      // preposition together, without moving any word across a picture cut.
++      let from = prev.length - 2;
++      if (from > 1 && /^(?:в|на|о|об|с|у|к|и|по|для)$/iu.test(prev[from - 1].text)) from--;
++      next.unshift(...prev.splice(from));
++    }
+     return groups.map((g) => ({
+       ...makeLayer(
+         "caption",
+@@ -291,26 +411,3 @@ export function restoreCut(
+     ),
    };
  }
+-
+-export function localRecognition(
+-  cues: { start: number; end: number; text: string }[],
+-  kept: number[][] | null,
+-  duration: number,
+-): Recognition {
+-  // Browser Whisper has segment timestamps. Treat a whole segment as one unit and never infer word boundaries.
+-  const quiet: number[][] = [];
+-  let end = 0;
+-  for (const [a, b] of kept ?? []) {
+-    if (a > end)
+-      quiet.push([Math.max(0, end - 0.2), Math.min(duration, a + 0.22)]);
+-    end = b;
+-  }
+-  if (kept?.length && duration - end > 0.4) quiet.push([end, duration]);
+-  return {
+-    window: duration,
+-    words: cues.map((c) => ({ ...c, confidence: 0 })),
+-    quiet,
+-    engine: "whisper.cpp-segments",
+-    model: "local",
+-  };
+-}
 diff --git a/frontend/src/studio/color-analysis.ts b/frontend/src/studio/color-analysis.ts
 index ee025f4..e1d95a8 100644
 --- a/frontend/src/studio/color-analysis.ts
@@ -1540,18 +1846,30 @@ index 9b0b1c5..5360ce2 100644
      if (!activeLayer(l, clip, source, t)) continue;
      const x = (w * l.pos.x) / 100,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..e173110 100644
+index 7d7b963..4f9acd8 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -33,6 +33,7 @@ import {
+@@ -33,7 +33,9 @@ import {
    type Rules,
    type Look,
  } from "./model";
-+import { speechRate, speechWindow } from "./speech-timings";
- import { inspectVideo, save, savedProjects, speechRanges } from "./media";
+-import { inspectVideo, save, savedProjects, speechRanges } from "./media";
++import { gapsBetween } from "./speech-analysis";
++import { speechWindow } from "./speech-timings";
++import { inspectVideo, save, savedProjects } from "./media";
  import speaker from "./assets/speaker.webp";
  import demoURL from "./assets/demo.mp4";
-@@ -284,7 +285,7 @@ function App() {
+ import "./studio.css";
+@@ -41,7 +43,7 @@ import { StudioHome, type StudioPage } from "./StudioHome";
+ import designPoster from "../editor-kit/studio/assets/portrait.jpg";
+ 
+ import * as api from "./service";
+-import { assemble, localRecognition, cutVersion } from "./auto-edit";
++import { assemble, cutVersion } from "./auto-edit";
+ import { applyStyle, builtins } from "./styles";
+ import { setPartition } from "./media";
+ import { setMaterialsPartition } from "./studio-materials";
+@@ -284,7 +286,7 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -1560,7 +1878,7 @@ index 7d7b963..e173110 100644
      >(null);
    const [account, setAccount] = useState<api.Account | null>(null),
      [authError, setAuthError] = useState("");
-@@ -292,6 +293,8 @@ function App() {
+@@ -292,6 +294,8 @@ function App() {
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
    const uploadRetry = useRef<Project | null>(null);
@@ -1569,7 +1887,7 @@ index 7d7b963..e173110 100644
    const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
      toSave = useRef<Project | null>(null);
    function flush() {
-@@ -459,6 +462,8 @@ function App() {
+@@ -459,6 +463,8 @@ function App() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -1578,7 +1896,15 @@ index 7d7b963..e173110 100644
      try {
        const p = {
          ...pending,
-@@ -477,29 +482,24 @@ function App() {
+@@ -469,6 +475,7 @@ function App() {
+       if (!p.demo && p.file) {
+         if (p.remote) await save(p);
+         let data;
++        let textUnavailable = false;
+         const speech =
+           rules.captions || rules.takes || rules.fillers || rules.pauses;
+         if (p.remote && speech) {
+@@ -477,29 +484,21 @@ function App() {
            data = run.data;
            p.mode = run.mode;
          } else if (!p.remote && speech) {
@@ -1597,6 +1923,14 @@ index 7d7b963..e173110 100644
 -              data = localRecognition(cues, kept, p.duration);
 -            } finally {
 -              URL.revokeObjectURL(url);
+-            }
+-          } else if (kept?.length) {
+-            p.edit.clips = kept.map(([start, end]) => ({
+-              id: uid(),
+-              start,
+-              end: Math.min(end, p.duration),
+-              text: "",
+-            }));
 +          const { readSpeechAudio } = await import("./speech-audio");
 +          const pcm = await readSpeechAudio(p.file, p.duration, setStep, controller.signal);
 +          const window = pcm && speechWindow(pcm);
@@ -1605,27 +1939,30 @@ index 7d7b963..e173110 100644
 +          } else if (!window) {
 +            say("Аудиодорожка содержит тишину. Открыли исходник целиком.");
 +          } else {
-+            const kept = speechRanges(pcm, speechRate);
-+            if (rules.captions || rules.takes || rules.fillers) {
-+              const { transcribePcm } = await import("./speech");
-+              const { words, model } = await transcribePcm(window, "ru", null, setStep, controller.signal, { kept: rules.takes ? kept : undefined });
-+              data = localRecognition(words, kept, p.duration, model);
-+            } else if (rules.pauses && kept.length) {
-+              p.edit.clips = kept.map(([start, end]) => ({
-+                id: uid(), start, end: Math.min(end, p.duration), text: "",
-+              }));
-             }
--          } else if (kept?.length) {
--            p.edit.clips = kept.map(([start, end]) => ({
--              id: uid(),
--              start,
--              end: Math.min(end, p.duration),
--              text: "",
--            }));
++            const { transcribePcm } = await import("./speech");
++            const result = await transcribePcm(window, "ru", null, setStep, controller.signal, {
++              takes: rules.takes, fillers: rules.fillers, allowPauseFallback: rules.pauses, recognize: rules.captions || rules.takes || rules.fillers,
++            });
++            textUnavailable = !!result.textUnavailable;
++            data = { window: p.duration, words: result.words, voice: result.voice, hesitations: result.hesitations,
++              quiet: gapsBetween(result.voice, p.duration), engine: result.detector + "+whisper.cpp", model: result.model };
            }
          }
          if (data) {
-@@ -517,17 +517,11 @@ function App() {
+@@ -507,27 +506,20 @@ function App() {
+           p.quiet = data.quiet;
+           p.engine = data.engine + "/" + data.model + "/" + cutVersion;
+           p.edit = assemble(p, data, p.mode === "trial");
+-          if (!data.words.length)
+-            say(
+-              "Разборчивой речи не найдено. Исходник доступен для ручного монтажа.",
+-            );
++          if (textUnavailable) say("Распознавание текста недоступно. Монтаж собран по голосу и паузам.");
++          else if (!data.words.length && (rules.captions || rules.takes || rules.fillers))
++            say("Разборчивой речи для субтитров не найдено. Ролик доступен в редакторе.");
+         }
+       }
+       p.edit = applyStyle(p.edit, builtins[0]);
        if (p.remote) await api.saveRemote(p);
        persist(p);
        open(p);
@@ -1646,7 +1983,24 @@ index 7d7b963..e173110 100644
        setBusy(false);
      }
    }
-@@ -759,6 +753,7 @@ function App() {
+@@ -645,6 +637,16 @@ function App() {
+           key={project.id}
+           p={project}
+           update={persist}
++          createNewMontage={!project.remote && !project.demo && project.file ? () => {
++            flush();
++            start();
++            setRules({ ...project.rules });
++            setPending({
++              ...project, id: uid(), name: project.name + " · новый монтаж",
++              words: undefined, quiet: undefined, engine: undefined, quality: undefined,
++            });
++            setStage("settings");
++          } : undefined}
+           initial={initial}
+           runningJob={remoteJob}
+           exit={() => {
+@@ -759,6 +761,7 @@ function App() {
                    rules={rules}
                    set={setRules}
                    speechAvailable={true}
@@ -1654,7 +2008,7 @@ index 7d7b963..e173110 100644
                    colorAtExport
                  />
                  <button
-@@ -771,6 +766,11 @@ function App() {
+@@ -771,6 +774,11 @@ function App() {
                      : "Открыть черновой монтаж"}
                    <ArrowRight size={17} />
                  </button>
@@ -1685,7 +2039,7 @@ index 0000000..d4d81e2
 +  return video;
 +}
 diff --git a/frontend/src/studio/media.ts b/frontend/src/studio/media.ts
-index bf10d8e..fcce488 100644
+index bf10d8e..9ff36e1 100644
 --- a/frontend/src/studio/media.ts
 +++ b/frontend/src/studio/media.ts
 @@ -1,11 +1,12 @@
@@ -1805,10 +2159,11 @@ index bf10d8e..fcce488 100644
      let poster = "";
      if (video.readyState >= 2) {
        try {
-@@ -93,50 +115,37 @@ export function download(blob: Blob, name: string) {
+@@ -92,51 +114,3 @@ export function download(blob: Blob, name: string) {
+   a.click();
    setTimeout(() => URL.revokeObjectURL(url), 20000);
  }
- 
+-
 -export async function speechRanges(
 -  file: Blob,
 -): Promise<[number, number][] | null> {
@@ -1838,19 +2193,7 @@ index bf10d8e..fcce488 100644
 -        if (quiet >= 0 && t - quiet >= 0.85) cuts.push([quiet + 0.18, t - 0.2]);
 -        quiet = -1;
 -      }
-+export function speechRanges(ch: Float32Array, sampleRate: number): [number, number][] {
-+  const duration = ch.length / sampleRate;
-+  const step = Math.floor(sampleRate * 0.04);
-+  const cuts: [number, number][] = [];
-+  let quiet = -1,
-+    hasVoice = false;
-+  for (let i = 0; i < ch.length; i += step) {
-+    let sum = 0,
-+      n = 0;
-+    for (let j = i; j < Math.min(i + step, ch.length); j += 8) {
-+      sum += ch[j] * ch[j];
-+      n++;
-     }
+-    }
 -    if (!hasVoice) return [];
 -    if (quiet >= 0 && a.duration - quiet >= 0.85)
 -      cuts.push([quiet + 0.2, a.duration]);
@@ -1859,44 +2202,45 @@ index bf10d8e..fcce488 100644
 -    for (const [a, b] of cuts) {
 -      if (a - start > 0.1) kept.push([start, a]);
 -      start = b;
-+    const silent = Math.sqrt(sum / n) < 0.009,
-+      t = i / sampleRate;
-+    if (silent && quiet < 0) quiet = t;
-+    if (!silent) {
-+      hasVoice = true;
-+      if (quiet >= 0 && t - quiet >= 0.85) cuts.push([quiet + 0.18, t - 0.2]);
-+      quiet = -1;
-     }
+-    }
 -    if (ch.length / a.sampleRate - start > 0.15) kept.push([start, a.duration]);
 -    return kept;
 -  } catch {
 -    return null;
 -  } finally {
 -    if (audio) await audio.close();
-   }
-+  if (!hasVoice) return [];
-+  if (quiet >= 0 && duration - quiet >= 0.85)
-+    cuts.push([quiet + 0.2, duration]);
-+  let start = 0;
-+  const kept: [number, number][] = [];
-+  for (const [a, b] of cuts) {
-+    if (a - start > 0.1) kept.push([start, a]);
-+    start = b;
-+  }
-+  if (ch.length / sampleRate - start > 0.15) kept.push([start, duration]);
-+  return kept;
- }
+-  }
+-}
+diff --git a/frontend/src/studio/model.ts b/frontend/src/studio/model.ts
+index b619ed9..9896b5b 100644
+--- a/frontend/src/studio/model.ts
++++ b/frontend/src/studio/model.ts
+@@ -12,7 +12,7 @@ export type Rules = {
+ };
+ export const defaults: Rules = {
+   pauses: true,
+-  fillers: false,
++  fillers: true,
+   takes: true,
+   review: true,
+   captions: true,
 diff --git a/frontend/src/studio/montage-policy.json b/frontend/src/studio/montage-policy.json
-index 2fdf456..ae420b8 100644
+index 2fdf456..7490e71 100644
 --- a/frontend/src/studio/montage-policy.json
 +++ b/frontend/src/studio/montage-policy.json
-@@ -1,5 +1,5 @@
+@@ -1,8 +1,8 @@
  {
 -  "version": "cuts-1.0",
-+  "version": "cuts-1.1",
-   "minPauseSeconds": 0.86,
-   "keepAfterPhraseSeconds": 0.2,
-   "keepBeforePhraseSeconds": 0.22,
+-  "minPauseSeconds": 0.86,
+-  "keepAfterPhraseSeconds": 0.2,
+-  "keepBeforePhraseSeconds": 0.22,
++  "version": "cuts-2.0",
++  "minPauseSeconds": 0.52,
++  "keepAfterPhraseSeconds": 0.10,
++  "keepBeforePhraseSeconds": 0.14,
+   "minFillerConfidence": 0.84,
+   "minFalseStartConfidence": 0.9,
+   "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
 index 5152c11..223cfa1 100644
 --- a/frontend/src/studio/montage.css
@@ -2403,6 +2747,185 @@ index 1a72c9b..df3b6aa 100644
        }
      if (bedUrl) URL.revokeObjectURL(bedUrl);
      stream.getTracks().forEach((track) => track.stop());
+diff --git a/frontend/src/studio/speech-analysis.ts b/frontend/src/studio/speech-analysis.ts
+new file mode 100644
+index 0000000..200b6c1
+--- /dev/null
++++ b/frontend/src/studio/speech-analysis.ts
+@@ -0,0 +1,173 @@
++import type { Word } from "./auto-edit";
++import { speechRate } from "./speech-timings";
++
++export type Span = [number, number];
++
++// Silero returns speech boundaries. Keep those on the source clock and derive
++// silence independently of Whisper, whose token times can run into a long gap.
++export function gapsBetween(voice: Span[], duration: number): Span[] {
++  if (!voice.length) return [];
++  let end = 0;
++  const gaps: Span[] = [];
++  for (const [a, b] of voice) {
++    if (a > end) gaps.push([end, a]);
++    end = Math.max(end, b);
++  }
++  if (end < duration) gaps.push([end, duration]);
++  return gaps;
++}
++
++// A fallback for an offline standalone page missing its VAD weights. Estimate
++// the floor per recording, rather than assuming a particular microphone gain.
++export function energyVoice(pcm: Float32Array): Span[] {
++  const block = 320, rms: number[] = [];
++  for (let i = 0; i < pcm.length; i += block) {
++    let power = 0;
++    const end = Math.min(i + block, pcm.length);
++    for (let j = i; j < end; j++) power += pcm[j] * pcm[j];
++    rms.push(Math.sqrt(power / (end - i)));
++  }
++  const sorted = rms.slice().sort((a, b) => a - b);
++  const floor = sorted[Math.floor(sorted.length * 0.15)] ?? 0;
++  const loud = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
++  const threshold = Math.max(0.001, Math.min(loud * 0.19, floor * 2.8 + 0.0018));
++  let start = -1, last = -1;
++  const voice: Span[] = [];
++  for (let i = 0; i <= rms.length; i++) {
++    if (i < rms.length && rms[i] >= threshold) {
++      if (start < 0) start = i;
++      last = i;
++    } else if (start >= 0 && (i - last > 6 || i === rms.length)) {
++      if (last - start >= 3)
++        voice.push([start * 0.02, Math.min(pcm.length / speechRate, (last + 1) * 0.02)]);
++      start = -1;
++    }
++  }
++  return voice;
++}
++
++export function decodeRanges(voice: Span[], length: number, detectTakes: boolean): Span[] {
++  if (!voice.length) return [[0, length]];
++  const phrases: Span[] = [];
++  for (const [a, b] of voice) {
++    const last = phrases.at(-1);
++    if (last && a - last[1] < 0.48) last[1] = b;
++    else phrases.push([a, b]);
++  }
++  const ranges: Span[] = [];
++  let from = 0;
++  for (let i = 1; i < phrases.length; i++) {
++    const prev = phrases[i - 1], next = phrases[i];
++    const gap = next[0] - prev[1];
++    const completePhrases = prev[1] - prev[0] >= 2.2 && next[1] - next[0] >= 1.55 && gap >= 0.5;
++    const possibleRestart = detectTakes && gap >= 0.72 && prev[1] - prev[0] >= 1.55 && next[1] - next[0] >= 1.55;
++    if (gap < 2 && prev[1] - from < 22 && !completePhrases && !possibleRestart) continue;
++    ranges.push([Math.round(from * speechRate), Math.min(length, Math.round((prev[1] + 0.16) * speechRate))]);
++    from = Math.max(0, next[0] - 0.16);
++  }
++  ranges.push([Math.round(from * speechRate), length]);
++  return ranges;
++}
++
++// Keep a clearly timed negation or number that the detector missed entirely.
++export function protectWords(voice: Span[], words: Word[]): Span[] {
++  if (!voice.length) return voice;
++  const protectedWords = words.filter(w => w.confidence >= 0.82 && w.end - w.start >= 0.09 &&
++    w.end - w.start <= 0.85 && /^(?:не|ни|нет|без|\d+)[,.!?]?$/iu.test(w.text) &&
++    !voice.some(([a,b]) => w.end > a - 0.12 && w.start < b + 0.12));
++  if (!protectedWords.length) return voice;
++  return [...voice, ...protectedWords.map((w): Span => [w.start, w.end])].sort((a,b) => a[0]-b[0]);
++}
++
++// Snap timing estimates at acoustic boundaries without dropping caption words
++// that Whisper placed in silence. Preserve their order within each utterance.
++export function alignToVoice(words: Word[], voice: Span[]): Word[] {
++  if (!voice.length) return words;
++  const groups = new Map<number, Word[]>();
++  // Punctuation in a full-context decode often locates the clause correctly
++  // even when short function words have drifted into the preceding pause.
++  const breaks: number[] = [];
++  let previous = 0;
++  for (let i = 1; i < voice.length; i++) {
++    const left = voice[i - 1][1], right = voice[i][0], mid = (left + right) / 2;
++    let boundary = previous;
++    while (boundary < words.length && (words[boundary].start + words[boundary].end) / 2 <= mid) boundary++;
++    if (right - left >= 0.65) {
++      let best = Infinity;
++      const limit = Math.min(words.length - 1, boundary + 2);
++      for (let k = Math.max(previous + 1, boundary - 2); k <= limit; k++) {
++        const word = words[k-1], distance = Math.abs(word.end - mid);
++        if (/[,.!?…:;]$/u.test(word.text) && word.end >= left - 0.4 && word.end <= right + 0.12 && distance < best) {
++          boundary = k;
++          best = distance;
++        }
++      }
++    }
++    breaks.push(boundary);
++    previous = boundary;
++  }
++  let cursor = 0;
++  for (const [index, w] of words.entries()) {
++    while (cursor < breaks.length && index >= breaks[cursor]) cursor++;
++    const group = groups.get(cursor) ?? [];
++    group.push(w);
++    groups.set(cursor, group);
++  }
++  const result: Word[] = [];
++  for (const [i, group] of groups) {
++    const [a, b] = voice[i];
++    const first = group[0].start, last = group[group.length - 1].end;
++    const start = Math.min(b, Math.max(a, first)), end = Math.max(a, Math.min(b, last));
++    const lo = end - start >= 0.08 * Math.min(3, group.length) ? start : a;
++    const hi = lo === start && end > lo ? end : b;
++    const map = (t: number) => lo + (t - first) * (hi - lo) / Math.max(0.001, last - first);
++    for (const w of group) result.push({ ...w, start: map(w.start), end: map(w.end) });
++  }
++  return result;
++}
++
++// Whisper frequently omits hesitation vowels. Consider only isolated, sustained
++// voiced islands, and require consistent pitch, spectral shape and energy.
++// Lexical conflicts and meaningful reactions are checked by the edit planner.
++export function sustainedSounds(pcm: Float32Array, voice: Span[]): Span[] {
++  const out: Span[] = [];
++  for (let i = 0; i < voice.length; i++) {
++    const [a, b] = voice[i];
++    if (a < 0.12 || pcm.length / speechRate - b < 0.12 || b - a < 0.23 || b - a > 1.35 ||
++        (i && a - voice[i - 1][1] < 0.13) ||
++        (i + 1 < voice.length && voice[i + 1][0] - b < 0.13)) continue;
++    const pitches: number[] = [], edges: number[] = [], levels: number[] = [];
++    let frames = 0;
++    for (let k = Math.round((a + 0.025) * speechRate); k + 640 <= (b - 0.015) * speechRate; k += 320) {
++      let best = 0, lag = 0, energy = 0, derivative = 0;
++      for (let j = 1; j < 640; j += 2) {
++        energy += pcm[k + j] ** 2;
++        derivative += (pcm[k + j] - pcm[k + j - 1]) ** 2;
++      }
++      if (energy < 0.001) continue;
++      frames++;
++      for (let d = 42; d <= 236; d += 2) {
++        let xy = 0, xx = 0, yy = 0;
++        for (let j = 236; j < 640; j += 3) {
++          const x = pcm[k+j], y = pcm[k+j-d];
++          xy += x*y; xx += x*x; yy += y*y;
++        }
++        const corr = xy / Math.sqrt(xx * yy + 1e-14);
++        if (corr > best + 0.012) { best = corr; lag = d; }
++      }
++      if (best >= 0.82) {
++        pitches.push(speechRate / lag);
++        edges.push(Math.sqrt(derivative / energy));
++        levels.push(Math.sqrt(energy / 320));
++      }
++    }
++    const ratio = (values: number[]) => {
++      values.sort((x, y) => x-y);
++      return values[Math.floor(values.length * 0.85)] / Math.max(0.0001, values[Math.floor(values.length * 0.15)]);
++    };
++    if (frames >= 7 && pitches.length >= frames * 0.79 && ratio(pitches) < 1.22 &&
++        ratio(edges) < 1.55 && ratio(levels) < 2.6 && edges[Math.floor(edges.length / 2)] < 0.43)
++      out.push([a, b]);
++  }
++  return out;
++}
 diff --git a/frontend/src/studio/speech-audio.ts b/frontend/src/studio/speech-audio.ts
 new file mode 100644
 index 0000000..da8ccab
@@ -2505,11 +3028,22 @@ index 0000000..da8ccab
 +}
 diff --git a/frontend/src/studio/speech-model.json b/frontend/src/studio/speech-model.json
 new file mode 100644
-index 0000000..0d735ec
+index 0000000..af39383
 --- /dev/null
 +++ b/frontend/src/studio/speech-model.json
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,25 @@
 +[
++  {
++    "name": "small-q5_1",
++    "filename": "whisper-small-q5_1-ae85e4a9.bin",
++    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
++    "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
++    "parts": [
++      "whisper-small-q5_1-ae85e4a9.bin.0",
++      "whisper-small-q5_1-ae85e4a9.bin.1",
++      "whisper-small-q5_1-ae85e4a9.bin.2"
++    ]
++  },
 +  {
 +    "filename": "whisper-base-q5_1-422f1ae4.bin",
 +    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
@@ -2525,10 +3059,10 @@ index 0000000..0d735ec
 +]
 diff --git a/frontend/src/studio/speech-timings.ts b/frontend/src/studio/speech-timings.ts
 new file mode 100644
-index 0000000..517fb2d
+index 0000000..640aae5
 --- /dev/null
 +++ b/frontend/src/studio/speech-timings.ts
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,79 @@
 +import type { TranscribeResult, TranscribeToken } from "@fugood/node-whisper-wasm";
 +import type { Word } from "./auto-edit";
 +
@@ -2547,35 +3081,6 @@ index 0000000..517fb2d
 +  const pad = Math.round(speechRate * 0.18);
 +  const from = Math.max(0, first - pad);
 +  return { pcm: samples.subarray(from, last + pad + 1), offset: from / speechRate };
-+}
-+
-+type SpeechWindow = NonNullable<ReturnType<typeof speechWindow>>;
-+
-+// An ASR model can collapse two takes into one fluent sentence. Decode short
-+// starts on either side of a measured pause separately. Split in the middle of
-+// the gap; the original samples and the editor's keep/cut policy stay intact.
-+export function phraseRanges(window: SpeechWindow, kept: [number, number][]) {
-+  const { pcm, offset } = window;
-+  const boundaries = [0];
-+  for (let i = 1; i < kept.length; i++) {
-+    const [start, end] = kept[i - 1];
-+    const next = kept[i][0];
-+    if (end - start > 4 && next - end < 1.6) continue;
-+    const midpoint = Math.round(((end + next) / 2 - offset) * speechRate);
-+    if (midpoint - boundaries[boundaries.length - 1] < speechRate * 0.45 ||
-+        pcm.length - midpoint < speechRate * 0.45) continue;
-+    boundaries.push(midpoint);
-+  }
-+  boundaries.push(pcm.length);
-+  const ranges: [number, number][] = [];
-+  for (let i = 1; i < boundaries.length; i++) {
-+    const from = boundaries[i - 1];
-+    const part = speechWindow(pcm.subarray(from, boundaries[i]));
-+    if (!part) continue;
-+    const start = from + Math.round(part.offset * speechRate);
-+    ranges.push([start, start + part.pcm.length]);
-+  }
-+  return ranges;
 +}
 +
 +export function speechTimings(segments: TranscribeResult["segments"], duration: number, offset = 0) {
@@ -2638,14 +3143,59 @@ index 0000000..517fb2d
 +  return { cues, words };
 +}
 diff --git a/frontend/src/studio/speech-worker.js b/frontend/src/studio/speech-worker.js
-index 19bc21f..aff6873 100644
+index 19bc21f..4724b04 100644
 --- a/frontend/src/studio/speech-worker.js
 +++ b/frontend/src/studio/speech-worker.js
-@@ -26,37 +26,48 @@ self.onmessage = async ({ data }) => {
+@@ -1,4 +1,24 @@
+ // Dedicated worker; terminating it also cancels a download or a CPU inference.
++async function loadParts(urls) {
++  let cache;
++  try { cache = await caches.open("yapme-speech-weights-v1"); } catch { /* Optional on iOS. */ }
++  const blobs = [];
++  for (const url of urls) {
++    let response = await cache?.match(url);
++    if (!response) {
++      self.postMessage({ step: "Загружаем модель речи", progress: 100 * blobs.length / urls.length });
++      response = await fetch(url);
++      if (!response.ok || response.headers.get("content-type")?.includes("text/html"))
++        throw Error("Missing model part");
++      if (cache) {
++        try { await cache.put(url, response.clone()); } catch { /* Storage quota. */ }
++      }
++    }
++    blobs.push(await response.blob());
++  }
++  return new Blob(blobs);
++}
++
+ self.onmessage = async ({ data }) => {
+   let context;
+   const moduleUrl = (source) =>
+@@ -26,37 +46,75 @@ self.onmessage = async ({ data }) => {
        wasmPath: wasmUrl,
        jsPath: engineUrl,
      });
 -    let modelUrl = data.modelUrl;
++    self.postMessage({ step: "Находим голос и паузы" });
++    let vad, voice;
++    for (const url of data.vadUrls) {
++      try {
++        vad = await sdk.initWhisperVad({ filePath: url, useGpu: false, nThreads: 1 });
++        const regions = await vad.detectSpeechData(data.pcm, {
++          threshold: 0.43, minSpeechDurationMs: 115, minSilenceDurationMs: 160, speechPadMs: 0,
++        });
++        voice = regions.map(({ t0, t1 }) => [t0 / 100, t1 / 100]);
++        break;
++      } catch { /* Try the pinned upstream model, then the local energy detector. */ }
++      finally { if (vad) await vad.release(); vad = undefined; }
++    }
++    const plan = new Promise((ok) => { self.onmessage = ({ data: next }) => ok(next); });
++    self.postMessage({ voice: voice ?? null });
++    const { ranges, recognize } = await plan;
++    if (!recognize || !ranges.length) {
++      self.postMessage({ parts: [], model: "vad" });
++      return;
++    }
 +    let candidates = data.candidates;
      if (data.model) {
 -      modelUrl = URL.createObjectURL(data.model);
@@ -2663,8 +3213,13 @@ index 19bc21f..aff6873 100644
 -    });
 +    for (const candidate of candidates) {
 +      try {
++        let url = candidate.url;
++        if (candidate.parts) {
++          url = URL.createObjectURL(await loadParts(candidate.parts));
++          temporary.push(url);
++        }
 +        context = await sdk.initWhisper({
-+          filePath: candidate.url, useGpu: false, cacheModel: !data.model,
++          filePath: url, useGpu: false, cacheModel: !data.model && !candidate.parts,
 +        });
 +        modelName = candidate.name;
 +        break;
@@ -2693,13 +3248,15 @@ index 19bc21f..aff6873 100644
 -        .filter((q) => q.end > q.start && q.text),
 -    });
 +    const parts = [];
-+    const total = data.ranges.reduce((sum, [start, end]) => sum + end - start, 0);
++    const total = ranges.reduce((sum, [start, end]) => sum + end - start, 0);
 +    let completed = 0;
-+    for (const [start, end] of data.ranges) {
++    for (const [start, end] of ranges) {
 +      const length = end - start;
 +      const result = await context.transcribeData(data.pcm.subarray(start, end), {
 +        language: data.language,
 +        maxThreads: 1,
++        beamSize: 3,
++        temperature: 0,
 +        audioCtx: "auto",
 +        maxLen: data.maxSegmentLength,
 +        tokenTimestamps: true,
@@ -2718,10 +3275,10 @@ index 19bc21f..aff6873 100644
      self.postMessage({ error: String(e?.message ?? e) });
    } finally {
 diff --git a/frontend/src/studio/speech.ts b/frontend/src/studio/speech.ts
-index 6d1edcc..9831461 100644
+index 6d1edcc..6d3f7ce 100644
 --- a/frontend/src/studio/speech.ts
 +++ b/frontend/src/studio/speech.ts
-@@ -2,42 +2,38 @@ import sdk from "@fugood/node-whisper-wasm/index.js?raw";
+@@ -2,42 +2,70 @@ import sdk from "@fugood/node-whisper-wasm/index.js?raw";
  import runtime from "@fugood/node-whisper-wasm/wasm/whisper-node.js?raw";
  import wasm from "@fugood/node-whisper-wasm/wasm/whisper-node.wasm?url&inline";
  import workerSource from "./speech-worker.js?raw";
@@ -2729,9 +3286,11 @@ index 6d1edcc..9831461 100644
 -const modelUrl =
 -  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin";
 +import { readSpeechAudio } from "./speech-audio";
-+import { phraseRanges, speechRate, speechTimings, speechWindow, type Cue } from "./speech-timings";
++import { speechRate, speechTimings, speechWindow, type Cue } from "./speech-timings";
 +export type { Cue };
 +
++import { alignToVoice, decodeRanges, energyVoice, protectWords, sustainedSounds, type Span } from "./speech-analysis";
++import vadModel from "./vad-model.json";
 +import speechModels from "./speech-model.json";
 +
  export async function transcribe(
@@ -2768,14 +3327,44 @@ index 6d1edcc..9831461 100644
 +  return (await transcribePcm(window, language, model, report, signal, { maxSegmentLength: 42 })).cues;
 +}
 +
++type AnalysisOptions = {
++  maxSegmentLength?: number;
++  takes?: boolean;
++  fillers?: boolean;
++  recognize?: boolean;
++  allowPauseFallback?: boolean;
++};
++type SpeechAnalysis = ReturnType<typeof speechTimings> & {
++  model: string;
++  voice: Span[];
++  hesitations: Span[];
++  detector: string;
++  textUnavailable?: boolean;
++};
++
 +export async function transcribePcm(
 +  window: NonNullable<ReturnType<typeof speechWindow>>, language: string, model: File | null,
-+  report: (s: string) => void, signal: AbortSignal,
-+  options: { maxSegmentLength?: number; kept?: [number, number][] } = {},
-+): Promise<ReturnType<typeof speechTimings> & { model: string }> {
++  report: (s: string) => void, signal: AbortSignal, options: AnalysisOptions = {},
++): Promise<SpeechAnalysis> {
++  const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
++  const compact = !!memory && memory <= 2;
++  try {
++    return await analyzeSpeech(window, language, model, report, signal, options, compact);
++  } catch (error) {
++    if (model || compact || signal.aborted || options.recognize === false) throw error;
++    report("Открываем облегчённую модель речи");
++    // A failed WASM allocation can poison the runtime. Retry in a new worker.
++    return await analyzeSpeech(window, language, model, report, signal, options, true);
++  }
++}
++
++async function analyzeSpeech(
++  window: NonNullable<ReturnType<typeof speechWindow>>, language: string, model: File | null,
++  report: (s: string) => void, signal: AbortSignal, options: AnalysisOptions, compact: boolean,
++): Promise<SpeechAnalysis> {
    signal.throwIfAborted();
 +  const { pcm, offset } = window;
-+  const ranges = options.kept ? phraseRanges(window, options.kept) : [[0, pcm.length]];
++  let voice: Span[] = [], hesitations: Span[] = [], detector = "silero";
    const url = URL.createObjectURL(
        new Blob([workerSource], { type: "text/javascript" }),
      ),
@@ -2783,11 +3372,43 @@ index 6d1edcc..9831461 100644
 +    worker = new Worker(url, { type: "module" });
    try {
 -    return await new Promise<Cue[]>((ok, no) => {
-+    return await new Promise<ReturnType<typeof speechTimings> & { model: string }>((ok, no) => {
++    return await new Promise<SpeechAnalysis>((ok, no) => {
        let opening: ReturnType<typeof setTimeout> | undefined;
        const cancel = () =>
          finish(no, new DOMException("Отменено", "AbortError"));
-@@ -74,7 +70,15 @@ export async function transcribe(
+@@ -55,16 +83,29 @@ export async function transcribe(
+           ),
+         );
+       worker.onmessage = ({ data }) => {
++        if (Object.hasOwn(data, "voice")) {
++          const raw: Span[] = data.voice ?? energyVoice(pcm);
++          detector = data.voice === null ? "energy" : "silero";
++          const duration = pcm.length / speechRate;
++          const local: Span[] = raw.map(([a, b]): Span => [Math.max(0, a), Math.min(duration, b)])
++            .filter(([a, b]) => b > a);
++          const shift = ([a, b]: Span): Span => [a + offset, b + offset];
++          voice = local.map(shift);
++          if (options.fillers) hesitations = sustainedSounds(pcm, local).map(shift);
++          worker.postMessage({ ranges: decodeRanges(local, pcm.length, !!options.takes),
++            recognize: options.recognize !== false && local.length > 0 });
++          return;
++        }
+         if (data.step === "Открываем модель")
+           opening = setTimeout(
+             () =>
+               finish(
+                 no,
+                 Error(
+-                  "Загрузка модели заняла больше двух минут. Можно выбрать локальный файл .bin или импортировать SRT.",
++                  "Загрузка модели заняла слишком много времени. Можно выбрать локальный файл .bin или импортировать SRT.",
+                 ),
+               ),
+-            120000,
++            300000,
+           );
+         if (data.step === "Распознаём речь") clearTimeout(opening);
+         if (data.error)
+@@ -74,7 +115,17 @@ export async function transcribe(
                "Не удалось открыть модель или распознать речь. Проверь соединение, выбери локальную модель Whisper либо импортируй SRT.",
              ),
            );
@@ -2799,23 +3420,26 @@ index 6d1edcc..9831461 100644
 +            result.cues.push(...timed.cues);
 +            result.words.push(...timed.words);
 +          }
-+          finish(ok, { ...result, model: data.model });
++          voice = protectWords(voice, result.words);
++          const words = alignToVoice(result.words, voice);
++          finish(ok, { ...result, words, model: data.model, voice, hesitations, detector });
 +        }
          else if (data.step)
            report(
              data.step +
-@@ -83,14 +87,22 @@ export async function transcribe(
+@@ -83,19 +134,28 @@ export async function transcribe(
                  : ""),
            );
        };
-+      const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-+      const models = memory && memory <= 2 ? speechModels.slice(1) : speechModels;
+-      worker.postMessage(
+-        {
++      const models = compact ? speechModels.slice(1) : speechModels;
 +      const candidates = [
-+        ...models.map((m) => ({ name: m.name, url: new URL("assets/" + m.filename, document.baseURI).href })),
-+        ...models.map((m) => ({ name: m.name, url: m.url })),
++        ...models.map(m => ({ name: m.name, url: new URL("assets/" + m.filename, document.baseURI).href,
++          parts: m.parts?.map(part => new URL("assets/" + part, document.baseURI).href) })),
++        ...models.map(m => ({ name: m.name, url: m.url })),
 +      ];
-       worker.postMessage(
-         {
++      worker.postMessage({
            sdk,
            runtime,
            wasm: new URL(wasm, location.href).href,
@@ -2824,10 +3448,20 @@ index 6d1edcc..9831461 100644
            model,
            language,
 +          maxSegmentLength: options.maxSegmentLength ?? 0,
-+          ranges,
++          vadUrls: [new URL("assets/" + vadModel.filename, document.baseURI).href, vadModel.url],
            pcm,
-         },
-         [pcm.buffer],
+-        },
+-        [pcm.buffer],
+-      );
++      });
+     });
++  } catch (error) {
++    if (!signal.aborted && compact && options.allowPauseFallback && voice.length)
++      return { words: [], cues: [], model: "vad", voice, hesitations: [], detector, textUnavailable: true };
++    throw error;
+   } finally {
+     worker.terminate();
+     URL.revokeObjectURL(url);
 diff --git a/frontend/src/studio/useTelegram.ts b/frontend/src/studio/useTelegram.ts
 new file mode 100644
 index 0000000..b30f129
@@ -2946,6 +3580,18 @@ index 0000000..b30f129
 +  }, [showBack, api, host]);
 +  return host;
 +}
+diff --git a/frontend/src/studio/vad-model.json b/frontend/src/studio/vad-model.json
+new file mode 100644
+index 0000000..e64f08d
+--- /dev/null
++++ b/frontend/src/studio/vad-model.json
+@@ -0,0 +1,6 @@
++{
++  "name": "silero-v6.2.0",
++  "filename": "silero-v6.2.0-2aa269b7.bin",
++  "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
++  "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
++}
 diff --git a/frontend/tests/editor-playback.py b/frontend/tests/editor-playback.py
 new file mode 100644
 index 0000000..fb90faa
@@ -3005,11 +3651,14 @@ index 0000000..fb90faa
 +if __name__ == "__main__":
 +    verify(sys.argv[1])
 diff --git a/frontend/tests/montage.test.mjs b/frontend/tests/montage.test.mjs
-index b85d64f..21e82a8 100644
+index b85d64f..e6ffa31 100644
 --- a/frontend/tests/montage.test.mjs
 +++ b/frontend/tests/montage.test.mjs
-@@ -26,6 +26,10 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
+@@ -24,8 +24,13 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
+   "/src/studio/grade-profile.ts",
+ );
  
++const analysis = await server.ssrLoadModule("/src/studio/speech-analysis.ts");
  const auto = await server.ssrLoadModule("/src/studio/auto-edit.ts");
  const styles = await server.ssrLoadModule("/src/studio/styles.ts");
 +const { speechRate, speechWindow, speechTimings } = await server.ssrLoadModule(
@@ -3019,7 +3668,16 @@ index b85d64f..21e82a8 100644
  test("SRT keeps the cut list intact and follows each copy of a shot", () => {
    const base = makeEdit(false, 8, {}, 0.4);
    const twoShots = splitWithLayers(base, 4);
-@@ -230,3 +234,50 @@ test("a color correction is scoped to the source scene and zero strength is iden
+@@ -172,7 +177,7 @@ test("trial limit is applied after cuts", () => {
+       data,
+       true,
+     );
+-  assert.equal(total(edit.clips), 30);
++  assert.ok(Math.abs(total(edit.clips) - 30) < 1e-9);
+   assert.ok(edit.clips.at(-1).end > 30);
+ });
+ 
+@@ -230,3 +235,90 @@ test("a color correction is scoped to the source scene and zero strength is iden
      sat: 1,
    });
  });
@@ -3069,6 +3727,46 @@ index b85d64f..21e82a8 100644
 +  };
 +  const repeats = auto.decisionsFor(input, rules).filter((d) => d.reason === "repeat");
 +  assert.deepEqual(repeats.map(d => [d.start, d.end, d.state]), [[0, 2, "review"]]);
++});
++
++test("a measured speech gap survives missing and stretched ASR timestamps", () => {
++  const voice = [[0.1, 1], [2.4, 3.2]];
++  const data = { window: 3.3, voice, quiet: analysis.gapsBetween(voice, 3.3), words: [word("Начнём.", 0.1, 2.3), word("Дальше.", 2.3, 3.2)] };
++  for (const words of [data.words, []]) {
++    const cuts = auto.decisionsFor({ ...data, words }, { pauses: true });
++    assert.deepEqual(cuts.map(c => [c.start, c.end]), [[1.1, 2.26]]);
++    assert.equal(auto.decisionsFor({ ...data, words }, { pauses: false }).length, 0);
++  }
++  assert.deepEqual(analysis.gapsBetween([], 6), []);
++});
++test("isolated omitted nasal sound is removable while lexical speech and reactions stay", () => {
++  const data = { window: 4, quiet: [], voice: [[0, 0.7], [1.1, 1.6], [2.1, 3.4]],
++    hesitations: [[1.1, 1.6]], words: [word("Слушай", 0.2, 0.7), word("продолжим", 2.1, 2.8)] };
++  const fills = (d, enabled = true) => auto.decisionsFor(d, { fillers: enabled }).filter(x => x.reason === "filler");
++  assert.equal(fills(data).length, 1);
++  assert.equal(fills(data, false).length, 0);
++  for (const label of ["в", "без", "мы"]) {
++    assert.equal(fills({ ...data, words: [data.words[0], word(label, 1.12, 1.5), data.words[1]] }).length, 0);
++  }
++  assert.equal(fills({ ...data, words: [data.words[0], word("М-м,", 1.12, 1.5), word("понятно.", 2.1, 2.8)] }).length, 0);
++});
++test("abandoned timed prefix with an ASR variant is removed and a rhetorical repetition is retained", () => {
++  const common = { voice: [[0, 1.5], [2.3, 4.5]], quiet: [[1.5, 2.3]], window: 4.5 };
++  const discarded = words => auto.decisionsFor({ ...common, words }, { takes: true, review: true })
++      .filter(x => x.reason === "repeat" && x.state === "cut");
++  assert.equal(discarded([word("Я хотел", 0, .6), word("рассказать.", .6, 1.5), word("Я хотела", 2.3, 3),
++    word("рассказать", 3, 3.7), word("о проекте.", 3.7, 4.5)]).length, 1);
++  assert.equal(discarded([word("Это", 0, .3), word("очень", .3, .9), word("важно.", .9, 1.5),
++    word("Это", 2.3, 2.6), word("очень", 2.6, 3), word("важно", 3, 3.7), word("сегодня.", 3.7, 4.5)]).length, 0);
++});
++test("short words after a clause boundary follow the speaker into the next clip", () => {
++  const input = [word("Смотрю", .15, .55), word("ролик,", .7, 1.1), word("как", 1.1, 1.3), word("он", 1.3, 1.6), word("звучит.", 2.4, 2.9)];
++  const voice = [[.1, 1.15], [2.2, 3]];
++  const words = analysis.alignToVoice(input, voice);
++  assert.deepEqual(words.map(w=>w.text), input.map(w=>w.text));
++  assert.ok(words[2].start >= 2.2 && words[1].end <= 1.15);
++  assert.ok(words.every(w=>w.end > w.start));
++  assert.deepEqual(analysis.protectWords(voice,[word("не",1.5,1.7)]),[[.1,1.15],[1.5,1.7],[2.2,3]]);
 +});
 diff --git a/frontend/vite.config.ts b/frontend/vite.config.ts
 index 9230478..038eca5 100644
