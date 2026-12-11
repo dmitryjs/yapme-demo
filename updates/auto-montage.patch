@@ -68,10 +68,10 @@ index fc946d0..6b33c6e 100644
          "engine": ENGINE,
          "model": model_dir.name,
 diff --git a/frontend/README.md b/frontend/README.md
-index 8e59700..58f1b6c 100644
+index 8e59700..84e7823 100644
 --- a/frontend/README.md
 +++ b/frontend/README.md
-@@ -56,8 +56,13 @@
+@@ -56,8 +56,15 @@
  
  ### Работа со своим роликом
  
@@ -79,6 +79,8 @@ index 8e59700..58f1b6c 100644
 +Файл, материалы и решения монтажа сохраняются в IndexedDB этого браузера. Касание видеодорожки перемещает превью к выбранному кадру. Свайп прокручивает монтаж под указателем. Чтобы переставить фрагмент, удерживай его и перетащи. Границы клипа меняются во время жеста, его положение следует за пальцем. На таймлайне есть разрез, копия, удаление и отмена. Субтитры привязаны к исходному клипу и следуют за ним при перестановке. Ручной ввод, импорт SRT и распознавание создают редактируемые реплики. Текст, фотографии и бесшумные видеоналожения имеют отдельные интервалы в монтаже. На холсте их можно двигать, в инспекторе доступны размер, угол и прозрачность. Оформление реплики можно применить ко всем субтитрам.
  
 -Whisper работает с языками «Русский», «English» и автоопределением. При первом запуске нужны загрузка публичной многоязычной модели `ggml-tiny-q5_1.bin` (около 31 МиБ) или выбор локального совместимого файла. Выбор языка и модели находится в «Субтитры → Распознать речь». Запись обрабатывается на устройстве, вычислительная нагрузка и точность зависят от устройства и записи. Импорт SRT работает автономно. Автоматический поиск смысловых дублей и междометий на произвольной записи ещё не реализован. Анализ пауз использует локальную аудиодорожку для файлов до 18 МБ и сохраняет исходник при невозможности декодирования.
++Для просмотра склеек YAPme заранее готовит непрерывную локальную дорожку. Тап по реплике на таймлайне открывает её инструменты. Потяни за край, чтобы изменить время показа, или выбери «Субтитры → Править списком», чтобы исправить несколько реплик за один раз.
++
 +Whisper работает с языками «Русский», «English» и автоопределением. Для первого запуска по умолчанию загружается многоязычная Whisper Small Q5 (181 МиБ). На устройствах с ограниченной памятью используется Base, затем при необходимости Tiny. Можно выбрать локальный совместимый файл. Выбор языка и модели находится в «Субтитры → Распознать речь». Запись обрабатывается на устройстве, вычислительная нагрузка и точность зависят от устройства и записи. Импорт SRT работает автономно. Автоматический поиск смысловых дублей и междометий на произвольной записи ещё не реализован. Анализ пауз использует локальную аудиодорожку для файлов до 18 МБ и сохраняет исходник при невозможности декодирования.
  
  Лимит исходника составляет 100 МБ и 5 минут. Браузер кодирует вертикальное видео 720 × 1280 со звуком при открытой вкладке. Контейнер зависит от доступного кодека (MP4 или WebM). Можно добавить отдельный аудиофайл и настроить его громкость и начало. Серверное продолжение после закрытия приложения, синхронизация проектов между устройствами, платный доступ в этом локальном редакторе и гарантированное воспроизведение HDR требуют отдельной интеграции.
@@ -578,7 +580,7 @@ index 0000000..25ab6e3
 +await copyFile(join(built, "assets", decoders[0]), join(assets, decoders[0]));
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..47a5637 100644
+index e3563c9..ca0f742 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,4 +1,4 @@
@@ -587,7 +589,14 @@ index e3563c9..47a5637 100644
  import {
    ArrowLeft,
    ArrowRight,
-@@ -15,6 +15,7 @@ import {
+@@ -9,12 +9,14 @@ import {
+   Pause,
+   Scissors,
+   Type,
++  Trash2,
+   Volume2,
+   VolumeX,
+ } from "lucide-react";
  import { Sheet, ReviewCard } from "./components";
  import {
    clamp,
@@ -595,15 +604,32 @@ index e3563c9..47a5637 100644
    length,
    locate,
    moveClip,
-@@ -44,6 +45,7 @@ import {
+@@ -44,6 +46,8 @@ import {
    Range,
    useLibraryFonts,
  } from "./LayerPanels";
++import { useSequencePreview } from "./useSequencePreview";
 +import { useTelegram } from "./useTelegram";
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
-@@ -108,32 +110,25 @@ export function Editor({
+@@ -67,6 +71,7 @@ import { StyleChooser } from "./StyleChooser";
+ import { QualityReview } from "./QualityReview";
+ import type { Correction } from "./quality";
+ type Panel =
++  | "transcript"
+   | "styles"
+   | "quality"
+   | "clip"
+@@ -79,6 +84,7 @@ type Panel =
+   | "audio"
+   | null;
+ const names = {
++  transcript: "Правка реплик",
+   clip: "Монтаж",
+   styles: "Оформление субтитров",
+   quality: "Разбор монтажа",
+@@ -108,32 +114,26 @@ export function Editor({
    exit,
    initial = null,
    runningJob = null,
@@ -635,6 +661,7 @@ index e3563c9..47a5637 100644
 +    [pos, setPos] = useState(
 +      () => sequence(p.edit.clips).find((s) => s.clip.id === initialId)?.start ?? 0,
 +    );
++  const [cueTools, setCueTools] = useState(false);
    const [selected, select] = useState<string>(initialId ?? ""),
      [layerId, setLayerId] = useState(""),
      [playing, setPlaying] = useState(false),
@@ -642,7 +669,7 @@ index e3563c9..47a5637 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +138,14 @@ export function Editor({
+@@ -143,6 +143,14 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -657,7 +684,7 @@ index e3563c9..47a5637 100644
    const [progress, setProgress] = useState<number | null>(null),
      [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -155,8 +158,8 @@ export function Editor({
+@@ -155,8 +163,8 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -668,7 +695,31 @@ index e3563c9..47a5637 100644
    const [assets] = useState(() => new LayerMedia()),
      [colors] = useState(() => new ColorRenderer()),
      fonts = useLibraryFonts();
-@@ -183,13 +186,133 @@ export function Editor({
+@@ -168,8 +176,23 @@ export function Editor({
+     clips = edit.clips,
+     limit = total(clips),
+     at = locate(clips, clamp(pos, 0, limit));
++  const sequencePreview = useSequencePreview(p.file ?? source, p.duration, p.edit.clips, converting);
++  const [unreadableSequence, rejectSequence] = useState("");
++  const joined = sequencePreview.url && sequencePreview.url !== unreadableSequence && clips === p.edit.clips
++    ? sequencePreview.url : "";
++  const monitorSource = joined || source;
++  const sequenceFailed = sequencePreview.failed || (!!sequencePreview.url && unreadableSequence === sequencePreview.url);
+   const chosen = clips.find((c) => c.id === selected) ?? at.clip,
+     layer = layers.find((l) => l.id === layerId);
++  const focusedCue = cueTools && layer?.kind === "caption" ? layer : undefined;
++  const cueTime = layer?.anchor ? (layer.anchor === at.clip.id ? at.source : -1) : pos;
++  const transcript = useMemo(() => {
++    const seq = sequence(clips);
++    return layers.flatMap(cue => {
++      const range = cue.kind === "caption" && layerRange(cue, seq, limit);
++      return range ? [{ cue, start: range[0], end: range[1] }] : [];
++    }).sort((a,b) => a.start - b.start);
++  }, [clips, layers, limit]);
+   const nextCue =
+     layer?.kind === "caption"
+       ? layers
+@@ -183,13 +206,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -686,6 +737,7 @@ index e3563c9..47a5637 100644
 +  // The end of a retained interval is exclusive. A paused preview at the very
 +  // end must still show a retained frame, even when the source continues.
 +  function pausedSource(t: number) {
++    if (joined) return t >= limit ? Math.max(0, limit - 1 / 30) : t;
 +    const target = locate(clips, t);
 +    return t >= limit
 +      ? target.clip.end - Math.min(1 / 30, length(target.clip) / 2)
@@ -700,8 +752,7 @@ index e3563c9..47a5637 100644
    }
    function seek(t: number) {
 +    const target = clamp(t, 0, limit);
-     pause();
--    setPos(clamp(t, 0, limit));
++    pause();
 +    setPos(target);
 +    positionVideo(pausedSource(target));
 +  }
@@ -724,13 +775,13 @@ index e3563c9..47a5637 100644
 +  }
 +  function playFrom(t: number, until: number | null = null) {
 +    const video = cam.current;
-+    if (!video || !source) return;
++    if (!video || !monitorSource || sequencePreview.preparing) return;
 +    const target = locate(clips, t);
 +    transport.current = { index: target.index, offset: target.offset, until, begun: false };
 +    setError("");
 +    setMediaIssue("");
 +    setPos(t);
-+    positionVideo(target.source);
++    positionVideo(joined ? t : target.source);
 +    setStarting(true);
 +    // Keep this call inside the trusted Play gesture on iOS.
 +    startMedia(video);
@@ -738,6 +789,14 @@ index e3563c9..47a5637 100644
 +  function followMedia() {
 +    const run = transport.current, v = cam.current;
 +    if (!run || !v || v.readyState < 1 || v.seeking) return;
++    if (joined) {
++      const t = clamp(v.currentTime, 0, limit);
++      const end = run.until ?? limit;
++      if (v.ended || t >= end) { seek(end); return; }
++      if (!v.paused && v.readyState >= 2) started();
++      setPos(t);
++      return;
++    }
 +    const clip = clips[run.index];
 +    const end = run.offset + length(clip);
 +    const t = run.offset + clamp(v.currentTime - clip.start, 0, length(clip));
@@ -766,7 +825,8 @@ index e3563c9..47a5637 100644
 +  }
 +  async function repairPreview() {
 +    if (!p.file || conversion.current) return;
-+    pause();
+     pause();
+-    setPos(clamp(t, 0, limit));
 +    const ctrl = new AbortController();
 +    conversion.current = ctrl;
 +    setMediaIssue("");
@@ -804,8 +864,19 @@ index e3563c9..47a5637 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -241,46 +364,34 @@ export function Editor({
+@@ -225,6 +377,7 @@ export function Editor({
+     setPanel(s);
+   }
+   function closePanel() {
++    if (panel === "transcript") setDraft(null);
+     controller.current?.abort();
+     setPanel(null);
+     setError("");
+@@ -239,48 +392,37 @@ export function Editor({
+       setExpanded(false);
+       return;
      }
++    if (focusedCue) { setCueTools(false); return; }
      exit();
    }
 -  useEffect(() => {
@@ -833,7 +904,7 @@ index e3563c9..47a5637 100644
 -      b.hide();
 -    };
 -  }, [panel, expanded, exit]);
-+  useTelegram(panel || expanded ? back : undefined);
++  useTelegram(panel || expanded || focusedCue ? back : undefined);
    useEffect(() => {
      active.current = true;
      return () => {
@@ -864,11 +935,11 @@ index e3563c9..47a5637 100644
 +      video.removeAttribute("src");
 +      video.load();
 +    };
-+  }, [source]);
++  }, [monitorSource]);
    useEffect(() => {
      let on = true;
      void assets
-@@ -344,6 +455,7 @@ export function Editor({
+@@ -344,6 +486,7 @@ export function Editor({
      const ctx = c.getContext("2d");
      if (!ctx) return;
      void assets.position(layers, at.clip, at.source, pos, playing);
@@ -876,7 +947,7 @@ index e3563c9..47a5637 100644
      hit.current = paintScene(
        ctx,
        { ...p, edit },
-@@ -354,6 +466,7 @@ export function Editor({
+@@ -354,6 +497,7 @@ export function Editor({
        colors,
        at.source,
        pos,
@@ -884,7 +955,7 @@ index e3563c9..47a5637 100644
      );
    };
    useEffect(() => {
-@@ -369,71 +482,33 @@ export function Editor({
+@@ -369,81 +513,45 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -934,7 +1005,7 @@ index e3563c9..47a5637 100644
 -      setPos(t);
 -      id = requestAnimationFrame(step);
 +    if (!transport.current) positionVideo(pausedSource(pos));
-+  }, [source, ready, clips, pos]);
++  }, [monitorSource, ready, clips, pos]);
 +  const tick = useRef(followMedia);
 +  tick.current = followMedia;
 +  const running = starting || playing;
@@ -948,7 +1019,7 @@ index e3563c9..47a5637 100644
 +      const run = transport.current, v = cam.current;
 +      if (!run || !v) return;
 +      const clip = clips[run.index];
-+      const until = Math.min(clip.end, clip.start + (run.until ?? Infinity) - run.offset);
++      const until = joined ? run.until ?? limit : Math.min(clip.end, clip.start + (run.until ?? Infinity) - run.offset);
 +      timer = window.setTimeout(boundary, clamp((until - v.currentTime) * 1000, 8, 1000 / 30));
      }
 -    id = requestAnimationFrame(step);
@@ -968,18 +1039,32 @@ index e3563c9..47a5637 100644
 -  function choose(id: string, details = false) {
 +    boundary();
 +    return () => clearTimeout(timer);
-+  }, [running, clips]);
++  }, [running, clips, joined, limit]);
 +  function choose(id: string, details = false, cursor?: number) {
      const seg = sequence(clips).find((s) => s.clip.id === id);
      if (!seg) return;
      select(id);
 -    if (pos < seg.start || pos >= seg.end) seek(seg.start + 0.001);
++    setCueTools(false);
 +    if (cursor !== undefined) seek(cursor);
 +    else if (pos < seg.start || pos >= seg.end) seek(seg.start);
      else pause();
      if (details) open("clip");
    }
-@@ -751,13 +826,12 @@ export function Editor({
+-  function showLayer(l: Layer) {
++  function showLayer(l: Layer, inspect = true) {
+     const range = layerRange(l, sequence(clips), limit);
+     if (range && (pos < range[0] || pos >= range[1]))
+       seek(range[0] + Math.min(0.02, (range[1] - range[0]) / 2));
+     setLayerId(l.id);
+     if (l.anchor) select(l.anchor);
+-    open("layer");
++    if (inspect) open("layer");
++    else pause();
+   }
+   function addText(caption: boolean) {
+     const start = Math.min(pos, Math.max(0, limit - 0.15)),
+@@ -751,13 +859,12 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -995,7 +1080,7 @@ index e3563c9..47a5637 100644
    const errors = error && (
      <p role="alert" className="me-error">
        {error}
-@@ -769,7 +843,7 @@ export function Editor({
+@@ -769,7 +876,7 @@ export function Editor({
          <button aria-label="В студию" onClick={exit}>
            <SvgIcon src={closeIcon} />
          </button>
@@ -1004,19 +1089,19 @@ index e3563c9..47a5637 100644
            Экспорт
          </button>
        </header>
-@@ -778,6 +852,45 @@ export function Editor({
+@@ -778,6 +885,46 @@ export function Editor({
            className="me-frame"
            style={{ backgroundImage: 'url("' + p.poster + '")' }}
          >
 +          <video
-+            key={source}
++            key={monitorSource}
 +            ref={cam}
 +            className="me-video"
 +            playsInline
 +            preload="auto"
 +            muted={!!edit.muted}
 +            poster={p.poster || undefined}
-+            src={source || undefined}
++            src={monitorSource || undefined}
 +            style={{
 +              objectPosition: `${50 + edit.pan.x}% ${50 + edit.pan.y}%`,
 +              transformOrigin: `${50 + edit.pan.x}% ${50 + edit.pan.y}%`,
@@ -1026,7 +1111,7 @@ index e3563c9..47a5637 100644
 +            onLoadedMetadata={(e) => {
 +              const video = e.currentTarget;
 +              if (!video.videoWidth && p.file && !previewCopy) void repairPreview();
-+              else positionVideo(transport.current ? at.source : pausedSource(pos));
++              else positionVideo(transport.current && !joined ? at.source : pausedSource(pos));
 +            }}
 +            onLoadedData={() => { setReady((n) => n + 1); drawRef.current(); }}
 +            onPlaying={started}
@@ -1039,7 +1124,8 @@ index e3563c9..47a5637 100644
 +            onError={e => {
 +              if (e.currentTarget !== cam.current || !e.currentTarget.error) return;
 +              pause();
-+              if (p.file && !previewCopy) void repairPreview();
++              if (joined) rejectSequence(joined);
++              else if (p.file && !previewCopy) void repairPreview();
 +              else if (previewCopy && retriedCopy.current !== previewCopy) {
 +                // Release the failed native decoder before reopening the converted file.
 +                retriedCopy.current = previewCopy;
@@ -1050,15 +1136,16 @@ index e3563c9..47a5637 100644
            <canvas
              ref={canvas}
              width="540"
-@@ -789,21 +902,17 @@ export function Editor({
+@@ -789,21 +936,18 @@ export function Editor({
              onPointerCancel={(e) => canvasUp(e, true)}
            />
          </div>
-+        {(converting || mediaIssue) && (
++        {(converting || sequencePreview.preparing || mediaIssue || sequenceFailed) && (
 +          <div className="me-media-notice">
-+            <span role={converting ? "status" : "alert"}>
-+              {converting ? "Готовим совместимую копию MP4…" : mediaIssue}
++            <span role={converting || sequencePreview.preparing ? "status" : "alert"}>
++              {converting ? "Готовим совместимую копию MP4…" : sequencePreview.preparing ? "Готовим склейки…" : mediaIssue || "Превью играет по фрагментам."}
 +            </span>
++            {sequenceFailed && !converting && !mediaIssue && <button onClick={() => { pause(); sequencePreview.retry(); }}>Подготовить плавное превью</button>}
 +            {mediaIssue && p.file && (
 +              <button onClick={() => void repairPreview()}>Подготовить копию MP4</button>
 +            )}
@@ -1082,7 +1169,7 @@ index e3563c9..47a5637 100644
        <audio ref={bed} hidden preload="auto" />
        <div className="me-transport">
          <button
-@@ -814,14 +923,12 @@ export function Editor({
+@@ -814,14 +958,12 @@ export function Editor({
          </button>
          <button
            className="me-play"
@@ -1094,7 +1181,7 @@ index e3563c9..47a5637 100644
 -          }}
 +          aria-label={playing || starting ? "Пауза" : "Воспроизвести"}
 +          aria-busy={starting}
-+          disabled={!source || converting}
++          disabled={!monitorSource || converting || sequencePreview.preparing}
 +          onClick={togglePlay}
          >
 -          {playing ? (
@@ -1102,17 +1189,57 @@ index e3563c9..47a5637 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -848,7 +955,8 @@ export function Editor({
+@@ -847,8 +989,11 @@ export function Editor({
+             edit={edit}
              layers={layers}
              selected={selected}
++            selectedCue={focusedCue?.id ?? ""}
              pos={pos}
--            source={source}
-+            source={converting ? "" : source}
+             source={source}
++            deferFrames={converting || sequencePreview.preparing}
 +            file={previewFile}
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -1056,6 +1164,9 @@ export function Editor({
+@@ -861,7 +1006,10 @@ export function Editor({
+             audio={() => open("audio")}
+             selectLayer={(id) => {
+               const l = layers.find((x) => x.id === id);
+-              if (l) showLayer(l);
++              if (!l) return;
++              const inspect = l.kind !== "caption" || focusedCue?.id === id;
++              setCueTools(l.kind === "caption");
++              showLayer(l, inspect);
+             }}
+             begin={pause}
+             draft={(e, cursor) => {
+@@ -873,7 +1021,15 @@ export function Editor({
+               else setDraft(null);
+             }}
+           />
+-          <nav className="me-tools" aria-label="Инструменты монтажа">
++          {focusedCue ? <nav className="me-tools" aria-label="Инструменты реплики">
++            <button onClick={() => setCueTools(false)}><ArrowLeft /><span>Назад</span></button>
++            <button onClick={() => open("layer")}><Type /><span>Изменить</span></button>
++            <button disabled={!/\S\s+\S/.test(focusedCue.text?.trim() ?? "") || cueTime - focusedCue.start < .05 || focusedCue.end - cueTime < .05}
++              onClick={() => commit(splitCaption(edit, focusedCue.id, cueTime))}><Scissors /><span>Разделить</span></button>
++            <button onClick={() => { changeLayers(layers.filter(l => l.id !== focusedCue.id)); setCueTools(false); }}>
++              <Trash2 /><span>Удалить</span>
++            </button>
++          </nav> : <nav className="me-tools" aria-label="Инструменты монтажа">
+             <button
+               onClick={() => {
+                 if (!selected) select(at.clip.id);
+@@ -895,7 +1051,7 @@ export function Editor({
+               <SvgIcon src={captionsIcon} />
+               <span>Субтитры</span>
+             </button>
+-          </nav>
++          </nav>}
+         </div>
+       )}
+       {!panel && errors}
+@@ -1056,6 +1212,9 @@ export function Editor({
                <button className="me-secondary" onClick={() => open("quality")}>
                  Склейки и замечания
                </button>
@@ -1122,7 +1249,54 @@ index e3563c9..47a5637 100644
                {chosen.flag && (
                  <button className="me-secondary" onClick={() => open("review")}>
                    Проверить повтор
-@@ -1302,9 +1413,7 @@ export function Editor({
+@@ -1076,7 +1235,9 @@ export function Editor({
+                   Вернуть субтитры из расшифровки
+                 </button>
+               ) : null}
++              {transcript.length > 0 && <button className="me-secondary" onClick={() => open("transcript")}>Править списком</button>}
+               <CaptionsPanel
++                timeline={transcript}
+                 layers={layers}
+                 pick={showLayer}
+                 add={() => addText(true)}
+@@ -1097,6 +1258,18 @@ export function Editor({
+               />
+             </>
+           )}
++          {panel === "transcript" && (
++            <div className="me-transcript">
++              {transcript.map(({ cue, start, end }, i) => <label key={cue.id}>
++                <span>{time(start, true)} – {time(end, true)}</span>
++                <textarea rows={2} maxLength={1000} aria-label={"Текст реплики " + (i + 1)}
++                  value={cue.text ?? ""} onFocus={() => seek(start + Math.min(.02, (end - start) / 2))}
++                  onChange={e => setDraft({ ...edit, layers: layers.map(l => l.id === cue.id ? { ...l, text: e.target.value } : l) })}
++                />
++              </label>)}
++              <button className="me-primary" onClick={() => { if (draft) commit(draft); closePanel(); }}>Сохранить</button>
++            </div>
++          )}
+           {panel === "styles" && (
+             <StyleChooser edit={edit} change={commit} done={closePanel} />
+           )}
+@@ -1123,7 +1296,7 @@ export function Editor({
+               layer={layer}
+               clips={clips}
+               duration={limit}
+-              sourceTime={at.clip.id === layer.anchor ? at.source : -1}
++              sourceTime={cueTime}
+               fonts={fonts}
+               patch={changeLayer}
+               drop={removeLayer}
+@@ -1139,7 +1312,7 @@ export function Editor({
+                 )
+               }
+               split={() => {
+-                commit(splitCaption(edit, layer.id, at.source));
++                commit(splitCaption(edit, layer.id, cueTime));
+                 closePanel();
+               }}
+               canMerge={!!nextCue}
+@@ -1302,9 +1475,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -1133,7 +1307,7 @@ index e3563c9..47a5637 100644
                }}
              />
            )}
-@@ -1365,15 +1474,16 @@ export function Editor({
+@@ -1365,15 +1536,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -1160,10 +1334,81 @@ index e3563c9..47a5637 100644
                    <ImagePlus size={16} />
                    Сохранить кадр для обложки
 diff --git a/frontend/src/studio/LayerPanels.tsx b/frontend/src/studio/LayerPanels.tsx
-index f798018..ab7dfc0 100644
+index f798018..720be21 100644
 --- a/frontend/src/studio/LayerPanels.tsx
 +++ b/frontend/src/studio/LayerPanels.tsx
-@@ -498,7 +498,7 @@ export function CaptionsPanel({
+@@ -12,7 +12,7 @@ import {
+   Type,
+ } from "lucide-react";
+ import { parseSRT, time, type Edit } from "./model";
+-import type { Layer, TextStyle } from "./layers";
++import { sequence, type Layer, type TextStyle } from "./layers";
+ import type { Cue } from "./speech";
+ import * as materialStore from "./studio-materials";
+ export function useLibraryFonts() {
+@@ -78,7 +78,9 @@ export function LayerInspector({
+   done: () => void;
+ }) {
+   const isText = l.kind === "text" || l.kind === "caption",
+-    anchor = clips.find((c) => c.id === l.anchor),
++    slot = sequence(clips).find(s => s.clip.id === l.anchor),
++    anchor = slot?.clip,
++    shift = slot ? slot.start - slot.clip.start : 0,
+     lo = anchor?.start ?? 0,
+     hi = anchor?.end ?? duration;
+   const [tab, setTab] = useState<"content" | "style" | "layout">("content");
+@@ -124,25 +126,25 @@ export function LayerInspector({
+             <TimeField
+               key={l.id + "a"}
+               title="Начало, с"
+-              value={Math.max(lo, l.start)}
+-              min={lo}
+-              max={Math.min(hi, l.end) - 0.05}
+-              set={(start) => patch({ start })}
++              value={Math.max(lo, l.start) + shift}
++              min={lo + shift}
++              max={Math.min(hi, l.end) - 0.05 + shift}
++              set={value => patch({ start: value - shift })}
+             />
+             <TimeField
+               key={l.id + "b"}
+               title="Конец, с"
+-              value={Math.min(hi, l.end)}
+-              min={Math.max(lo, l.start) + 0.05}
+-              max={hi}
+-              set={(end) => patch({ end })}
++              value={Math.min(hi, l.end) + shift}
++              min={Math.max(lo, l.start) + 0.05 + shift}
++              max={hi + shift}
++              set={value => patch({ end: value - shift })}
+             />
+           </div>
+           {l.kind === "caption" && (
+             <div className="me-inline">
+               <button
+                 disabled={
+-                  sourceTime - l.start < 0.05 || l.end - sourceTime < 0.05
++                  !/\S\s+\S/.test(l.text?.trim() ?? "") || sourceTime - l.start < 0.05 || l.end - sourceTime < 0.05
+                 }
+                 onClick={split}
+               >
+@@ -455,6 +457,7 @@ export function LayerList({
+   );
+ }
+ export function CaptionsPanel({
++  timeline,
+   layers,
+   pick,
+   add,
+@@ -464,6 +467,7 @@ export function CaptionsPanel({
+   cancelStart = false,
+ }: {
+   layers: Layer[];
++  timeline: { cue: Layer; start: number }[];
+   pick: (l: Layer) => void;
+   add: () => void;
+   src: string;
+@@ -498,7 +502,7 @@ export function CaptionsPanel({
      setBusy("Читаем звук");
      try {
        const { transcribe } = await import("./speech");
@@ -1172,7 +1417,7 @@ index f798018..ab7dfc0 100644
        if (!c.signal.aborted) got(cues);
      } catch (e) {
        if (!c.signal.aborted) err((e as Error).message);
-@@ -552,7 +552,7 @@ export function CaptionsPanel({
+@@ -552,7 +556,7 @@ export function CaptionsPanel({
          <div className="me-box">
            <p>
              Whisper распознаёт звук на устройстве. При первом запуске
@@ -1181,26 +1426,41 @@ index f798018..ab7dfc0 100644
            </p>
            <label>
              Язык
+@@ -618,9 +622,9 @@ export function CaptionsPanel({
+         </div>
+       )}
+       {error && <p role="alert">{error}</p>}
+-      {list.map((l) => (
++      {timeline.map(({cue: l, start}) => (
+         <button className="me-caption-item" key={l.id} onClick={() => pick(l)}>
+-          <time>{time(l.start, true)}</time>
++          <time>{time(start, true)}</time>
+           <span>{l.text || "Пустая реплика"}</span>
+         </button>
+       ))}
 diff --git a/frontend/src/studio/MontageTimeline.tsx b/frontend/src/studio/MontageTimeline.tsx
-index 3c2a9ca..2f1603c 100644
+index 3c2a9ca..a7e5d5b 100644
 --- a/frontend/src/studio/MontageTimeline.tsx
 +++ b/frontend/src/studio/MontageTimeline.tsx
 @@ -1,4 +1,5 @@
 -import { useEffect, useRef, useState, type PointerEvent } from "react";
 +import { useFilmstrip } from "./useFilmstrip";
-+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
++import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
  import { CircleAlert, VolumeX } from "lucide-react";
  import {
    clamp,
-@@ -11,7 +12,6 @@ import {
+@@ -9,9 +10,8 @@ import {
+   type Clip,
+   type Edit,
  } from "./model";
- import { layerRange, sequence, trimClip, type Layer } from "./layers";
+-import { layerRange, sequence, trimClip, type Layer } from "./layers";
++import { layerRange, sequence, trimCaption, trimClip, type Layer } from "./layers";
  import playhead from "./assets/editor/line.svg";
 -import { eventAfter } from "./color-analysis";
  type Gesture = {
    id: string;
    edge?: "start" | "end";
-@@ -24,6 +24,8 @@ type Gesture = {
+@@ -24,16 +24,21 @@ type Gesture = {
    changed: boolean;
    next: Edit;
    client: number;
@@ -1209,11 +1469,13 @@ index 3c2a9ca..2f1603c 100644
  };
  type Props = {
    edit: Edit;
-@@ -31,9 +33,10 @@ type Props = {
+   layers: Layer[];
    pos: number;
    selected: string;
++  selectedCue: string;
    source: string;
 +  file?: Blob;
++  deferFrames: boolean;
    poster: string;
    duration: number;
 -  select: (id: string, details?: boolean) => void;
@@ -1221,7 +1483,7 @@ index 3c2a9ca..2f1603c 100644
    selectLayer: (id: string) => void;
    captions: () => void;
    audio: () => void;
-@@ -43,85 +46,23 @@ type Props = {
+@@ -43,85 +48,24 @@ type Props = {
    draft: (v: Edit, cursor?: number) => void;
    finish: (v: Edit | null) => void;
  };
@@ -1291,6 +1553,7 @@ index 3c2a9ca..2f1603c 100644
      g = useRef<Gesture | null>(null);
 -  const lastPosition = useRef(0),
 -    lastTap = useRef({ id: "", time: 0 }),
++  const cueDrag = useRef<{ pointer: number; x: number; base: Edit; next: Edit; cue: Layer; edge: "start" | "end" } | null>(null);
 +  const lastTap = useRef({ id: "", time: 0 }),
      startPos = useRef(pos),
      raf = useRef(0);
@@ -1308,11 +1571,11 @@ index 3c2a9ca..2f1603c 100644
      len = total(edit.clips),
 -    gutter = 59;
 +    gutter = 54;
-+  const { tiles, urls } = useFilmstrip(props.source, props.file, duration, edit.clips, scale);
++  const { tiles, urls } = useFilmstrip(props.source, props.file, duration, edit.clips, scale, props.deferFrames);
    const state = useRef(props);
    state.current = props;
    const extra = layers.filter(
-@@ -129,22 +70,33 @@ export function MontageTimeline(props: Props) {
+@@ -129,22 +73,33 @@ export function MontageTimeline(props: Props) {
    );
    const visibleRows = Math.min(2, extra.length),
      bottom = 179 + visibleRows * 33;
@@ -1328,7 +1591,7 @@ index 3c2a9ca..2f1603c 100644
 -      el.scrollLeft = x;
 -    }
 -  }, [pos, scale]);
-+    if (el && g.current?.mode !== "reorder" && g.current?.mode !== "trim"
++    if (el && !cueDrag.current && g.current?.mode !== "reorder" && g.current?.mode !== "trim"
 +        && Math.abs(el.scrollLeft - pos * scale) >= 0.5)
 +      el.scrollLeft = pos * scale;
 +  });
@@ -1356,7 +1619,7 @@ index 3c2a9ca..2f1603c 100644
      gesture.changed = true;
      gesture.client = client;
      if (gesture.edge) {
-@@ -192,7 +144,7 @@ export function MontageTimeline(props: Props) {
+@@ -192,7 +147,7 @@ export function MontageTimeline(props: Props) {
      const el = viewport.current,
        gesture = g.current;
      if (!el || !gesture) return;
@@ -1365,7 +1628,7 @@ index 3c2a9ca..2f1603c 100644
        const rect = el.getBoundingClientRect(),
          x = gesture.client - rect.left;
        const speed =
-@@ -217,7 +169,7 @@ export function MontageTimeline(props: Props) {
+@@ -217,7 +172,7 @@ export function MontageTimeline(props: Props) {
      c: Clip,
      edge?: "start" | "end",
    ) {
@@ -1374,7 +1637,7 @@ index 3c2a9ca..2f1603c 100644
      e.preventDefault();
      e.stopPropagation();
      const el = viewport.current!,
-@@ -233,6 +185,8 @@ export function MontageTimeline(props: Props) {
+@@ -233,6 +188,8 @@ export function MontageTimeline(props: Props) {
        pointer: e.pointerId,
        start: seq[from].start,
        changed: false,
@@ -1383,7 +1646,7 @@ index 3c2a9ca..2f1603c 100644
        next: edit,
      };
      startPos.current = pos;
-@@ -254,6 +208,7 @@ export function MontageTimeline(props: Props) {
+@@ -254,6 +211,7 @@ export function MontageTimeline(props: Props) {
        props.seek(startPos.current);
        return;
      }
@@ -1391,7 +1654,7 @@ index 3c2a9ca..2f1603c 100644
      if (gesture.changed) {
        props.finish(gesture.next);
        return;
-@@ -261,33 +216,38 @@ export function MontageTimeline(props: Props) {
+@@ -261,43 +219,63 @@ export function MontageTimeline(props: Props) {
      props.finish(null);
      if (gesture.edge) return;
      const c = gesture.base.clips[gesture.from];
@@ -1449,8 +1712,72 @@ index 3c2a9ca..2f1603c 100644
 +      props.seek(timeAt(e.clientX));
    }
    const tick = Math.max(1, Math.ceil(88 / scale));
++  function adjustCue(x: number) {
++    const drag = cueDrag.current;
++    if (!drag) return;
++    drag.next = trimCaption(drag.base, drag.cue, drag.edge, (x - drag.x) / scale);
++    const l = drag.next.layers?.find(layer => layer.id === drag.cue.id);
++    const range = l && layerRange(l, seq, len);
++    props.draft(drag.next, range && drag.edge === "start" ? range[0] : range ? Math.max(range[0], range[1] - .025) : undefined);
++  }
++  function finishCue(cancel: boolean) {
++    const drag = cueDrag.current;
++    if (!drag) return;
++    cueDrag.current = null;
++    props.finish(cancel || drag.next === drag.base ? null : drag.next);
++  }
    const timed = (l: Layer) => {
-@@ -322,20 +282,21 @@ export function MontageTimeline(props: Props) {
+     const r = layerRange(l, seq, len);
++    const focused = l.kind === "caption" && l.id === props.selectedCue;
+     return (
+-      r && (
++      r && (<Fragment key={l.id}>
+         <button
+           type="button"
+           className={"me-cue " + (l.kind === "caption" ? "" : "extra")}
+-          key={l.id}
++          aria-pressed={l.kind === "caption" ? focused : undefined}
+           style={{
+             left: gutter + r[0] * scale,
+             width: Math.max(3, (r[1] - r[0]) * scale - 2),
+@@ -307,7 +285,35 @@ export function MontageTimeline(props: Props) {
+         >
+           {l.text || l.name}
+         </button>
+-      )
++        {focused && (["start", "end"] as const).map(edge => (
++          <button key={edge} className={"me-cue-edge " + edge}
++            aria-label={edge === "start" ? "Начало реплики" : "Конец реплики"}
++            style={{ left: gutter + r[edge === "start" ? 0 : 1] * scale }}
++            onPointerDown={e => {
++              if (e.button !== 0 || cueDrag.current) return;
++              e.stopPropagation(); e.preventDefault();
++              props.begin();
++              cueDrag.current = { pointer: e.pointerId, x: e.clientX, base: edit, next: edit, cue: l, edge };
++              e.currentTarget.setPointerCapture(e.pointerId);
++            }}
++            onPointerMove={e => {
++              if (cueDrag.current?.pointer === e.pointerId) { e.stopPropagation(); adjustCue(e.clientX); }
++            }}
++            onPointerUp={e => {
++              if (cueDrag.current?.pointer !== e.pointerId) return;
++              e.stopPropagation();
++              if (e.clientX !== cueDrag.current.x) adjustCue(e.clientX);
++              finishCue(false);
++            }}
++            onLostPointerCapture={() => finishCue(true)}
++            onPointerCancel={() => finishCue(true)}
++            onKeyDown={e => {
++              if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
++              e.preventDefault(); props.finish(trimCaption(edit, l, edge, e.key === "ArrowLeft" ? -.05 : .05));
++            }}
++          />
++        ))}
++        </Fragment>)
+     );
+   };
+   return (
+@@ -322,20 +328,21 @@ export function MontageTimeline(props: Props) {
        <div
          className="me-scroll"
          ref={viewport}
@@ -1484,7 +1811,7 @@ index 3c2a9ca..2f1603c 100644
          }}
        >
          <div
-@@ -369,11 +330,6 @@ export function MontageTimeline(props: Props) {
+@@ -369,11 +376,6 @@ export function MontageTimeline(props: Props) {
                  );
                }
              }}
@@ -1496,7 +1823,7 @@ index 3c2a9ca..2f1603c 100644
            >
              {Array.from({ length: Math.ceil(len / tick) + 1 }, (_, i) => (
                <span key={i} style={{ left: gutter + i * tick * scale }}>
-@@ -384,7 +340,8 @@ export function MontageTimeline(props: Props) {
+@@ -384,7 +386,8 @@ export function MontageTimeline(props: Props) {
            {seq.map(({ clip: c, start }, i) => {
              const width = length(c) * scale,
                active = floating?.id === c.id;
@@ -1506,7 +1833,7 @@ index 3c2a9ca..2f1603c 100644
              return (
                <div
                  key={c.id}
-@@ -405,34 +362,24 @@ export function MontageTimeline(props: Props) {
+@@ -405,34 +408,24 @@ export function MontageTimeline(props: Props) {
                    aria-label={
                      "Фрагмент " + (i + 1) + (c.flag ? ", требует внимания" : "")
                    }
@@ -1709,10 +2036,10 @@ index 3b313aa..4766d8e 100644
            <button
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
 new file mode 100644
-index 0000000..8161833
+index 0000000..487ca43
 --- /dev/null
 +++ b/frontend/src/studio/audio-worker.js
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,214 @@
 +// The read-only mount lets FFmpeg seek in the original File without copying the
 +// movie into the WASM heap. Output buffers are transferred to the UI.
 +// A WebView without MediaRecorder supplies short batches of already composited
@@ -1739,8 +2066,13 @@ index 0000000..8161833
 +    } finally { fs.unmount("/batch"); }
 +    segments.push(path);
 +  }
++  muxSegments(core, data, segments, run);
++}
++
++function muxSegments(core, data, segments, run, durations) {
++  const fs = core.FS;
 +  if (!segments.length) throw Error("Missing frames");
-+  fs.writeFile("/segments.txt", segments.map((path) => "file '" + path + "'").join("\n"));
++  fs.writeFile("/segments.txt", segments.map((path, i) => "file '" + path + "'" + (durations ? "\nduration " + durations[i] : "")).join("\n"));
 +  // Trim the decoded source by sample position so repeated and reordered clips
 +  // have the same sound and timing as the timeline, including silent clips.
 +  const rate = 44100, stride = 4;
@@ -1790,6 +2122,33 @@ index 0000000..8161833
 +  self.postMessage({ video }, [video.buffer]);
 +}
 +
++// Bound peak memory to a decoder and one short encoder pass. Round cumulative
++// frame counts so a long sequence of sub-frame cuts cannot drift from the audio.
++function prepareSequence(core, data) {
++  const fps = 30, segments = [], durations = [];
++  let elapsed = 0, frames = 0;
++  const run = (...args) => {
++    core.reset();
++    if (core.exec("-v", "error", ...args) !== 0) throw Error("Preview encoding failed");
++  };
++  for (const [start, end] of data.clips) {
++    elapsed += end - start;
++    const next = Math.round(elapsed * fps);
++    if (next === frames) continue;
++    const path = "/preview-" + segments.length + ".mp4";
++    run("-ss", String(start), "-threads", "1", "-protocol_whitelist", "file",
++      "-i", "/input/video", "-map", "0:V:0", "-an", "-sn", "-dn",
++      "-vf", "fps=30,scale=w='min(iw,1280)':h='min(ih,1280)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,tpad=stop_mode=clone:stop_duration=0.1",
++      "-frames:v", String(next - frames), "-c:v", "libx264", "-threads", "1",
++      "-preset", "ultrafast", "-crf", "19", "-g", "30", "-pix_fmt", "yuv420p", path);
++    segments.push(path);
++    durations.push((next - frames) / fps);
++    frames = next;
++    self.postMessage({ step: "Готовим склейки…" });
++  }
++  muxSegments(core, { ...data, voiceVolume: 1 }, segments, run, durations);
++}
++
 +self.onmessage = async ({ data }) => {
 +  const script = URL.createObjectURL(new Blob([data.core], { type: "text/javascript" }));
 +  let stage = "load";
@@ -1812,6 +2171,10 @@ index 0000000..8161833
 +    const blobs = [{ name: "video", data: data.file }];
 +    if (data.sound) blobs.push({ name: "bed", data: data.sound.file });
 +    fs.mount(fs.filesystems.WORKERFS, { blobs }, "/input");
++    if (data.mode === "sequence") {
++      prepareSequence(core, data);
++      return;
++    }
 +    if (data.mode === "export") {
 +      await exportMontage(core, data);
 +      return;
@@ -2323,11 +2686,55 @@ index 9b0b1c5..5360ce2 100644
    for (const l of layers) {
      if (!activeLayer(l, clip, source, t)) continue;
      const x = (w * l.pos.x) / 100,
+diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
+index 897144b..b38df0b 100644
+--- a/frontend/src/studio/layers.ts
++++ b/frontend/src/studio/layers.ts
+@@ -231,18 +231,25 @@ export function importCaptions(
+     layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
+   };
+ }
++export function trimCaption(edit: Edit, cue: Layer, edge: "start" | "end", delta: number) {
++  const anchor = edit.clips.find(c => c.id === cue.anchor);
++  const lo = anchor?.start ?? 0, hi = anchor?.end ?? total(edit.clips);
++  const start = Math.max(cue.start, lo), end = Math.min(cue.end, hi);
++  if (end - start < 0.05) return edit;
++  const value = edge === "start" ? clamp(start + delta, lo, end - 0.05)
++    : clamp(end + delta, start + 0.05, hi);
++  return { ...edit, layers: readLayers(edit).map(l => l.id === cue.id ? { ...l, [edge]: value } : l) };
++}
++
+ export function splitCaption(edit: Edit, id: string, source: number): Edit {
+   const layers = readLayers(edit),
+     index = layers.findIndex((l) => l.id === id);
+   if (index < 0) return edit;
+   const l = layers[index];
+   if (source - l.start < 0.05 || l.end - source < 0.05) return edit;
+-  const words = (l.text || "").trim().split(/\s+/),
+-    point = clamp(
+-      Math.round((words.length * (source - l.start)) / (l.end - l.start)),
+-      1,
+-      Math.max(1, words.length - 1),
+-    );
++  const words = (l.text || "").trim().split(/\s+/);
++  if (words.length < 2) return edit;
++  const point = clamp(Math.round(words.length * (source - l.start) / (l.end - l.start)), 1, words.length - 1);
+   const next = [...layers];
+   next.splice(
+     index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..4f9acd8 100644
+index 7d7b963..3ad9a54 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -33,7 +33,9 @@ import {
+@@ -21,6 +21,7 @@ import {
+   type Tab,
+   type ToolKey,
+ } from "./components";
++import { TelegramProvider } from "./useTelegram";
+ import { Editor } from "./Editor";
+ import {
+   defaults,
+@@ -33,7 +34,9 @@ import {
    type Rules,
    type Look,
  } from "./model";
@@ -2338,7 +2745,7 @@ index 7d7b963..4f9acd8 100644
  import speaker from "./assets/speaker.webp";
  import demoURL from "./assets/demo.mp4";
  import "./studio.css";
-@@ -41,7 +43,7 @@ import { StudioHome, type StudioPage } from "./StudioHome";
+@@ -41,7 +44,7 @@ import { StudioHome, type StudioPage } from "./StudioHome";
  import designPoster from "../editor-kit/studio/assets/portrait.jpg";
  
  import * as api from "./service";
@@ -2347,7 +2754,7 @@ index 7d7b963..4f9acd8 100644
  import { applyStyle, builtins } from "./styles";
  import { setPartition } from "./media";
  import { setMaterialsPartition } from "./studio-materials";
-@@ -284,7 +286,7 @@ function App() {
+@@ -284,7 +287,7 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -2356,7 +2763,7 @@ index 7d7b963..4f9acd8 100644
      >(null);
    const [account, setAccount] = useState<api.Account | null>(null),
      [authError, setAuthError] = useState("");
-@@ -292,6 +294,8 @@ function App() {
+@@ -292,6 +295,8 @@ function App() {
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
    const uploadRetry = useRef<Project | null>(null);
@@ -2365,7 +2772,7 @@ index 7d7b963..4f9acd8 100644
    const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
      toSave = useRef<Project | null>(null);
    function flush() {
-@@ -459,6 +463,8 @@ function App() {
+@@ -459,6 +464,8 @@ function App() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -2374,7 +2781,7 @@ index 7d7b963..4f9acd8 100644
      try {
        const p = {
          ...pending,
-@@ -469,6 +475,7 @@ function App() {
+@@ -469,6 +476,7 @@ function App() {
        if (!p.demo && p.file) {
          if (p.remote) await save(p);
          let data;
@@ -2382,7 +2789,7 @@ index 7d7b963..4f9acd8 100644
          const speech =
            rules.captions || rules.takes || rules.fillers || rules.pauses;
          if (p.remote && speech) {
-@@ -477,29 +484,21 @@ function App() {
+@@ -477,29 +485,21 @@ function App() {
            data = run.data;
            p.mode = run.mode;
          } else if (!p.remote && speech) {
@@ -2427,7 +2834,7 @@ index 7d7b963..4f9acd8 100644
            }
          }
          if (data) {
-@@ -507,27 +506,20 @@ function App() {
+@@ -507,27 +507,20 @@ function App() {
            p.quiet = data.quiet;
            p.engine = data.engine + "/" + data.model + "/" + cutVersion;
            p.edit = assemble(p, data, p.mode === "trial");
@@ -2461,7 +2868,7 @@ index 7d7b963..4f9acd8 100644
        setBusy(false);
      }
    }
-@@ -645,6 +637,16 @@ function App() {
+@@ -645,6 +638,16 @@ function App() {
            key={project.id}
            p={project}
            update={persist}
@@ -2478,7 +2885,7 @@ index 7d7b963..4f9acd8 100644
            initial={initial}
            runningJob={remoteJob}
            exit={() => {
-@@ -759,6 +761,7 @@ function App() {
+@@ -759,6 +762,7 @@ function App() {
                    rules={rules}
                    set={setRules}
                    speechAvailable={true}
@@ -2486,7 +2893,7 @@ index 7d7b963..4f9acd8 100644
                    colorAtExport
                  />
                  <button
-@@ -771,6 +774,11 @@ function App() {
+@@ -771,6 +775,11 @@ function App() {
                      : "Открыть черновой монтаж"}
                    <ArrowRight size={17} />
                  </button>
@@ -2498,6 +2905,12 @@ index 7d7b963..4f9acd8 100644
                </>
              )
            )}
+@@ -787,4 +796,4 @@ function App() {
+ function PlaySample() {
+   return <Film size={16} />;
+ }
+-createRoot(document.getElementById("root")!).render(<App />);
++createRoot(document.getElementById("root")!).render(<TelegramProvider><App /></TelegramProvider>);
 diff --git a/frontend/src/studio/media-frames.ts b/frontend/src/studio/media-frames.ts
 new file mode 100644
 index 0000000..d4d81e2
@@ -2720,7 +3133,7 @@ index 2fdf456..7490e71 100644
    "minFalseStartConfidence": 0.9,
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
-index 5152c11..e7715f7 100644
+index 5152c11..19e9007 100644
 --- a/frontend/src/studio/montage.css
 +++ b/frontend/src/studio/montage.css
 @@ -9,15 +9,15 @@ body:has(.me-editor) {
@@ -3005,7 +3418,7 @@ index 5152c11..e7715f7 100644
    .me-editor .st-sheet .st-between {
      margin: 4px 0 8px;
    }
-@@ -831,6 +864,80 @@ body:has(.me-editor) {
+@@ -831,6 +864,113 @@ body:has(.me-editor) {
      transition: none;
    }
  }
@@ -3087,6 +3500,39 @@ index 5152c11..e7715f7 100644
 +.me-decision,.ms-job{display:flex;align-items:center;justify-content:space-between;gap:9px}.me-decision small,.ms-job small{display:block;color:#a8a9af;line-height:1.5}.me-decision button{display:flex;gap:5px;align-items:center;background:#29292d;color:white;border:0;border-radius:10px;padding:9px}.ms-job{width:100%;margin:12px 0;background:#19191d;color:#fff;text-align:left;border:0;border-radius:14px;padding:10px}.ms-job span{flex:1}.ms-job img{width:40px;height:40px;object-fit:cover;border-radius:8px}
  
  .me-tweak{color:#d9dadf;font:500 13px/1.4 Inter,sans-serif}.me-tweak summary{cursor:pointer;padding:9px 0}.me-tweak .me-range{margin-top:8px}
++
++.me-cue[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #fff; }
++.me-cue-edge {
++  position: absolute;
++  top: 126px;
++  height: 38px;
++  width: 18px;
++  border: 0;
++  background: transparent;
++  touch-action: none;
++  z-index: 3;
++}
++.me-cue-edge.start { transform: translateX(-82%); }
++.me-cue-edge.end { transform: translateX(-18%); }
++.me-cue-edge::after {
++  content: "";
++  position: absolute;
++  inset-block: 4px;
++  width: 5px;
++  background: #fff;
++  border-radius: 2px;
++}
++.me-cue-edge.start::after { right: 0; }
++.me-cue-edge.end::after { left: 0; }
++.me-tools button:disabled { opacity: .38; }
++.me-transcript, .me-transcript label { display: grid; gap: 6px; }
++.me-transcript { gap: 12px; }
++.me-transcript label span { font-size: 12px; color: #b6b9c9; font-variant-numeric: tabular-nums; }
++.me-transcript textarea {
++  width: 100%; padding: 8px 12px; border: 1px solid #44454a; border-radius: 10px;
++  color: #fff; background: #222; font: inherit; font-size: 16px; resize: vertical;
++}
++.me-transcript .me-primary { position: sticky; bottom: 0; }
 diff --git a/frontend/src/studio/project-files.ts b/frontend/src/studio/project-files.ts
 new file mode 100644
 index 0000000..a0440ce
@@ -3139,7 +3585,7 @@ index 0000000..a0440ce
 +  return { ...p, file: p.file && decode(p.file), edit: { ...p.edit, layers, sound } };
 +}
 diff --git a/frontend/src/studio/render.ts b/frontend/src/studio/render.ts
-index 1a72c9b..df3b6aa 100644
+index 1a72c9b..7dac6b3 100644
 --- a/frontend/src/studio/render.ts
 +++ b/frontend/src/studio/render.ts
 @@ -1,4 +1,5 @@
@@ -3208,7 +3654,7 @@ index 1a72c9b..df3b6aa 100644
  export async function renderFile(
    p: Project,
    src: string,
-@@ -24,11 +77,8 @@ export async function renderFile(
+@@ -24,11 +77,10 @@ export async function renderFile(
    signal: AbortSignal,
  ) {
    const mime = exportFormat();
@@ -3217,12 +3663,14 @@ index 1a72c9b..df3b6aa 100644
 -  const video = document.createElement("video");
 -  video.playsInline = true;
 -  video.preload = "auto";
-+  if (!mime) return renderWithoutRecorder(p, src, onProgress, signal);
++  // A wall-clock recorder can include decoder stalls at a join. Render cut
++  // sequences against the edit clock, with source audio trimmed by sample.
++  if (!mime || p.edit.clips.length > 1) return renderWithoutRecorder(p, src, onProgress, signal);
 +  const video = frameSource();
    const canvas = document.createElement("canvas");
    canvas.width = 720;
    canvas.height = 1280;
-@@ -75,31 +125,18 @@ export async function renderFile(
+@@ -75,31 +127,18 @@ export async function renderFile(
      if (!playing) bed.pause();
    }
    try {
@@ -3262,7 +3710,7 @@ index 1a72c9b..df3b6aa 100644
      recorder = new MediaRecorder(stream, {
        mimeType: mime,
        videoBitsPerSecond: 4800000,
-@@ -196,6 +233,7 @@ export async function renderFile(
+@@ -196,6 +235,7 @@ export async function renderFile(
          el.pause();
          el.removeAttribute("src");
          el.load();
@@ -3451,10 +3899,10 @@ index 0000000..200b6c1
 +}
 diff --git a/frontend/src/studio/speech-audio.ts b/frontend/src/studio/speech-audio.ts
 new file mode 100644
-index 0000000..7663b49
+index 0000000..4c84300
 --- /dev/null
 +++ b/frontend/src/studio/speech-audio.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,114 @@
 +import type { Project } from "./model";
 +import core from "@ffmpeg/core?raw";
 +import wasmUrl from "@ffmpeg/core/wasm?url&no-inline";
@@ -3470,13 +3918,14 @@ index 0000000..7663b49
 +  nextFrames: () => Promise<Blob | null>;
 +};
 +async function decode(
-+  mode: "audio" | "preview" | "export" | "metadata" | "filmstrip",
++  mode: "audio" | "preview" | "export" | "metadata" | "filmstrip" | "sequence",
 +  file: Blob,
 +  duration: number,
 +  report: (message: string) => void,
 +  signal: AbortSignal,
 +  render?: ExportInput,
 +  strip?: { times: number[]; frame: (time: number, blob: Blob) => void },
++  cuts?: number[][],
 +): Promise<DecoderResult> {
 +  signal.throwIfAborted();
 +  if (mode !== "metadata" && (!Number.isFinite(duration) || duration <= 0 || duration > 300))
@@ -3514,13 +3963,13 @@ index 0000000..7663b49
 +          } catch (e) { reject(e); }
 +          return;
 +        }
-+        if (data.step) report(data.step);
++        if (data.step) { resetTimeout(); report(data.step); }
 +        else if (data.error) reject(Error(data.error));
 +        else resolve(data);
 +      };
 +      decoder.onerror = () => reject(Error("Не удалось запустить обработку медиа. Открой мини-ап заново."));
 +      decoder.postMessage({ mode, file, duration, core, wasm: new URL(wasmUrl, document.baseURI).href,
-+        times: strip?.times, fps: render?.fps, clips: render?.clips, sound: render?.sound, voiceVolume: render?.voiceVolume });
++        times: strip?.times, fps: render?.fps, clips: cuts ?? render?.clips, sound: render?.sound, voiceVolume: render?.voiceVolume });
 +    });
 +  } finally {
 +    clearTimeout(timeout);
@@ -3560,6 +4009,13 @@ index 0000000..7663b49
 +export async function readFilmstrip(file: Blob, duration: number, times: number[],
 +  frame: (time: number, blob: Blob) => void, signal: AbortSignal) {
 +  await decode("filmstrip", file, duration, () => {}, signal, undefined, { times, frame });
++}
++
++
++export async function makeSequence(file: Blob, duration: number, cuts: number[][], signal: AbortSignal) {
++  const result = await decode("sequence", file, duration, () => {}, signal, undefined, undefined, cuts);
++  if (!("video" in result)) throw Error("Не удалось подготовить склейки.");
++  return new Blob([result.video], { type: "video/mp4" });
 +}
 diff --git a/frontend/src/studio/speech-model.json b/frontend/src/studio/speech-model.json
 new file mode 100644
@@ -3997,9 +4453,20 @@ index 6d1edcc..6d3f7ce 100644
    } finally {
      worker.terminate();
      URL.revokeObjectURL(url);
+diff --git a/frontend/src/studio/studio.css b/frontend/src/studio/studio.css
+index 5caa42e..ea85c31 100644
+--- a/frontend/src/studio/studio.css
++++ b/frontend/src/studio/studio.css
+@@ -1113,3 +1113,6 @@ h2 {
+     font-size: clamp(29px, 8.2vw, 36px);
+   }
+ }
++
++html.tg-studio, html.tg-studio body { overscroll-behavior-y: none; }
++.tg-studio .ms-scroll, .tg-studio .st-sheet { overscroll-behavior-y: contain; }
 diff --git a/frontend/src/studio/useFilmstrip.ts b/frontend/src/studio/useFilmstrip.ts
 new file mode 100644
-index 0000000..972c209
+index 0000000..f03e907
 --- /dev/null
 +++ b/frontend/src/studio/useFilmstrip.ts
 @@ -0,0 +1,80 @@
@@ -4033,7 +4500,7 @@ index 0000000..972c209
 +}
 +
 +export function useFilmstrip(source: string, file: Blob | undefined, duration: number,
-+  clips: Clip[], scale: number) {
++  clips: Clip[], scale: number, defer: boolean) {
 +  const tiles = useMemo(() => clips.map(clip => {
 +    const count = Math.max(1, Math.ceil(length(clip) * scale / 48));
 +    const samples = Math.min(48, count);
@@ -4049,7 +4516,7 @@ index 0000000..972c209
 +    return () => { for (const url of urls.values()) URL.revokeObjectURL(url); urls.clear(); };
 +  }, [source]);
 +  useEffect(() => {
-+    if (!source) return;
++    if (!source || defer) return;
 +    const ctrl = new AbortController();
 +    const urls = cache.current;
 +    const wanted = new Set([...tiles.map(row => row[Math.floor(row.length / 2)]), ...tiles.flat()]);
@@ -4080,16 +4547,65 @@ index 0000000..972c209
 +    }
 +    const timer = setTimeout(() => { void collect().catch(() => {}); }, 100);
 +    return () => { clearTimeout(timer); ctrl.abort(); };
-+  }, [source, file, duration, tiles]);
++  }, [source, file, duration, tiles, defer]);
 +  return { tiles, urls: cache.current };
++}
+diff --git a/frontend/src/studio/useSequencePreview.ts b/frontend/src/studio/useSequencePreview.ts
+new file mode 100644
+index 0000000..a7857f5
+--- /dev/null
++++ b/frontend/src/studio/useSequencePreview.ts
+@@ -0,0 +1,43 @@
++import { useEffect, useMemo, useState } from "react";
++import type { Clip } from "./model";
++
++function cutList(clips: Clip[]) {
++  const cuts: number[][] = [];
++  for (const { start, end } of clips) {
++    const last = cuts.at(-1);
++    if (last && Math.abs(last[1] - start) < 0.00001) last[1] = end;
++    else cuts.push([start, end]);
++  }
++  return cuts.length > 1 ? JSON.stringify(cuts) : "";
++}
++
++let recent = new WeakMap<Blob, { key: string; movie: Blob }>();
++
++export function useSequencePreview(media: Blob | string, duration: number, clips: Clip[], converting: boolean) {
++  const [attempt, setAttempt] = useState(0);
++  const key = useMemo(() => cutList(clips), [clips]);
++  const [result, setResult] = useState<{ media: Blob | string; key: string; url: string; attempt: number }>();
++  useEffect(() => {
++    if (!media || !key || converting) { setResult(undefined); return; }
++    const ctrl = new AbortController();
++    let url = "";
++    async function prepare() {
++      try {
++        const file = typeof media === "string" ? await (await fetch(media, { signal: ctrl.signal })).blob() : media;
++        const cached = recent.get(file);
++        const movie = cached?.key === key ? cached.movie :
++          await (await import("./speech-audio")).makeSequence(file, duration, JSON.parse(key), ctrl.signal);
++        ctrl.signal.throwIfAborted();
++        recent = new WeakMap([[file, { key, movie }]]);
++        url = URL.createObjectURL(movie);
++      } catch {
++        if (ctrl.signal.aborted) return;
++      }
++      setResult({ media, key, url, attempt });
++    }
++    const timer = setTimeout(() => { void prepare(); }, 120);
++    return () => { ctrl.abort(); clearTimeout(timer); if (url) URL.revokeObjectURL(url); };
++  }, [media, duration, key, converting, attempt]);
++  const current = !converting && result?.key === key && result.media === media && result.attempt === attempt ? result : undefined;
++  return { retry: () => setAttempt(n => n + 1), url: current?.url, preparing: !!media && !!key && !current, failed: !!current && !current.url };
 +}
 diff --git a/frontend/src/studio/useTelegram.ts b/frontend/src/studio/useTelegram.ts
 new file mode 100644
-index 0000000..b30f129
+index 0000000..7cef920
 --- /dev/null
 +++ b/frontend/src/studio/useTelegram.ts
-@@ -0,0 +1,112 @@
-+import { useEffect, useRef, useState } from "react";
+@@ -0,0 +1,138 @@
++import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 +
 +type WebApp = {
 +  initData?: string;
@@ -4098,6 +4614,11 @@ index 0000000..b30f129
 +  safeAreaInset?: { top: number; bottom: number };
 +  contentSafeAreaInset?: { top: number; bottom: number };
 +  ready?: () => void;
++  expand?: () => void;
++  disableVerticalSwipes?: () => void;
++  requestFullscreen?: () => void;
++  isVersionAtLeast?: (version: string) => boolean;
++  setHeaderColor?: (color: string) => void;
 +  onEvent?: (event: string, cb: () => void) => void;
 +  offEvent?: (event: string, cb: () => void) => void;
 +  BackButton?: {
@@ -4123,7 +4644,9 @@ index 0000000..b30f129
 +    return false;
 +  }
 +}
-+export function useTelegram(onBack: (() => void) | undefined) {
++const Telegram = createContext<{ host: boolean; api?: WebApp }>({ host: false });
++
++export function TelegramProvider({ children }: { children: ReactNode }) {
 +  const [host, setHost] = useState(isLaunch),
 +    [api, setApi] = useState<WebApp | undefined>(webApp);
 +  useEffect(() => {
@@ -4136,7 +4659,6 @@ index 0000000..b30f129
 +    setHost(true);
 +    const bind = () => {
 +      const t = webApp();
-+      t?.ready?.();
 +      setApi(t);
 +    };
 +    if (webApp()) {
@@ -4154,7 +4676,11 @@ index 0000000..b30f129
 +    return () => s.removeEventListener("load", bind);
 +  }, []);
 +  useEffect(() => {
-+    if (!api) return;
++    if (!host || !api) return;
++    const root = document.documentElement;
++    root.classList.add("tg-studio");
++    const fallback = () => api.expand?.();
++    api.onEvent?.("fullscreenFailed", fallback);
 +    const sync = () => {
 +      for (const side of ["top", "bottom"] as const) {
 +        document.documentElement.style.setProperty(
@@ -4165,6 +4691,13 @@ index 0000000..b30f129
 +        );
 +      }
 +    };
++    api.expand?.();
++    if (api.isVersionAtLeast?.("7.7") !== false) api.disableVerticalSwipes?.();
++    if (api.isVersionAtLeast?.("8.0") !== false && /^(ios|android|android_x)$/.test(api.platform ?? "")) {
++      api.setHeaderColor?.("#000000");
++      if (!api.isFullscreen) api.requestFullscreen?.();
++    }
++    api.ready?.();
 +    sync();
 +    for (const e of [
 +      "safeAreaChanged",
@@ -4173,6 +4706,10 @@ index 0000000..b30f129
 +    ])
 +      api.onEvent?.(e, sync);
 +    return () => {
++      root.classList.remove("tg-studio");
++      root.style.removeProperty("--ms-host-top");
++      root.style.removeProperty("--ms-host-bottom");
++      api.offEvent?.("fullscreenFailed", fallback);
 +      for (const e of [
 +        "safeAreaChanged",
 +        "contentSafeAreaChanged",
@@ -4180,7 +4717,12 @@ index 0000000..b30f129
 +      ])
 +        api.offEvent?.(e, sync);
 +    };
-+  }, [api]);
++  }, [api, host]);
++  return createElement(Telegram.Provider, { value: { host, api } }, children);
++}
++
++export function useTelegram(onBack: (() => void) | undefined) {
++  const { host, api } = useContext(Telegram);
 +  const callback = useRef(onBack);
 +  callback.current = onBack;
 +  const showBack = !!onBack;
@@ -4391,10 +4933,10 @@ index b85d64f..e6ffa31 100644
 +});
 diff --git a/frontend/tests/timeline-preview.py b/frontend/tests/timeline-preview.py
 new file mode 100644
-index 0000000..5000555
+index 0000000..00027f9
 --- /dev/null
 +++ b/frontend/tests/timeline-preview.py
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,217 @@
 +"""Check a saved multi-cut edit in WebKit. Requires Playwright and ffmpeg.
 +Run with: python tests/timeline-preview.py <studio URL> [webkit|chromium]
 +"""
@@ -4473,6 +5015,7 @@ index 0000000..5000555
 +            page.wait_for_function("""() => [...document.querySelectorAll('.me-clip')].length === 4 &&
 +              [...document.querySelectorAll('.me-clip')].every(c => [...c.querySelectorAll('i')].every(
 +                t=>t.querySelector('img')?.naturalWidth > 0))""", timeout=60000)
++            page.wait_for_function("() => !document.querySelector('.me-play').disabled && Math.abs(document.querySelector('.me-video').duration-3.15)<.08", timeout=60000)
 +            pixels = page.locator(".me-clip").evaluate_all("""async clips => Promise.all(clips.map(async clip=>{
 +                const img = clip.querySelector('img');
 +                await img.decode();
@@ -4491,11 +5034,20 @@ index 0000000..5000555
 +            head = page.locator(".me-playhead").bounding_box()["x"]
 +            row = track["y"] + 68
 +
-+            def settled(t, source, tolerance=0.075):
-+                page.wait_for_function("([t,s,tol]) => { const x=(" + state + ")(); return !x.seeking && " +
-+                                       "Math.abs(x.pos-t)<tol && Math.abs(x.src-s)<tol && " +
++            def settled(t, tolerance=0.075):
++                page.wait_for_function("([t,tol]) => { const x=(" + state + ")(); return !document.querySelector('.me-play').disabled && !x.seeking && " +
++                                       "Math.abs(x.pos-t)<tol && Math.abs(x.src-(t>=3.15?t-1/30:t))<tol && " +
 +                                       "Math.abs(x.scroll-60*t)<4.5 && x.paused }",
-+                                       arg=[t, source, tolerance], timeout=4000)
++                                       arg=[t, tolerance], timeout=4000)
++
++            def monitor_color(expected):
++                page.wait_for_function("""expected => {const v=document.querySelector('.me-video');
++                  if(v.seeking || v.readyState<2) return false;
++                  const ctx=document.createElement('canvas').getContext('2d');
++                  ctx.drawImage(v,0,0,1,1);
++                  const pixels=ctx.getImageData(0,0,1,1).data;
++                  return ['R','G','B'].filter((_,i)=>pixels[i]>180).join('')===expected;
++                }""",arg=expected,timeout=5000)
 +
 +            def drag(x1, x2):
 +                page.mouse.move(x1, row)
@@ -4504,18 +5056,21 @@ index 0000000..5000555
 +                page.mouse.up()
 +
 +            page.touchscreen.tap(head + 1.99 * sec, row)
-+            settled(1.99, 6.57)
++            settled(1.99)
++            monitor_color("RG")
 +            drag(head + 48, head + 48 + 72)  # scrub backward through a cut
-+            settled(.79, 1.14)
++            settled(.79)
++            monitor_color("G")
 +            drag(head + 44, head + 44 - 33)
-+            settled(1.34, 1.69)
++            settled(1.34)
 +            page.touchscreen.tap(head + 36, track["y"] + 20)
-+            settled(1.94, 6.52)
++            settled(1.94)
 +            slider.press("End")
-+            settled(3.15, 1.88 - 1/30)
++            settled(3.15)
 +            slider.press("Home")
-+            settled(0, 3.15)
-+            page.evaluate("window.paints=[]; window.throttle=true")
++            settled(0)
++            page.evaluate("""() => {window.paints=[]; window.throttle=true; window.seamSeeks=[];
++                const v=document.querySelector('.me-video'); v.addEventListener('seeking',()=>window.seamSeeks.push(v.currentTime));}""")
 +            page.get_by_role("button", name="Воспроизвести").tap()
 +            page.wait_for_function("""() => +document.querySelector('.me-ruler').ariaValueNow > 0.1""")
 +            samples = []
@@ -4530,31 +5085,68 @@ index 0000000..5000555
 +                t = x["pos"]
 +                if x["seeking"] or min(abs(t-k) for k in (0,.75,1.6,2.42,3.15)) < .07:
 +                    continue
-+                want = 3.15+t if t<.75 else 1.10+t-.75 if t<1.6 else 6.18+t-1.6 if t<2.42 else 1.15+t-2.42
 +                caption = "Синий" if t<.75 else "Зелёный" if t<1.6 else "Жёлтый" if t<2.42 else "Повтор"
 +                assert x["caption"] == caption, x
-+                assert abs(x["src"]-want) < .15 and abs(x["scroll"]-60*t) < 3, x
-+            settled(3.15, 1.88 - 1/30)
++                assert abs(x["src"]-t) < .15 and abs(x["scroll"]-60*t) < 3, x
++            settled(3.15)
++            assert not page.evaluate("window.seamSeeks.filter(t=>t>.1 && t<3.05)"), "Decoder sought during a join"
 +            seen = set(page.evaluate("window.paints"))
 +            assert {"Синий","Зелёный","Жёлтый","Повтор"} <= seen, seen
 +            page.evaluate("window.throttle=false")
 +            page.get_by_role("button", name="Воспроизвести").tap()
-+            page.wait_for_function("() => document.querySelector('.me-video').currentTime > 3.3")
++            page.wait_for_function("() => document.querySelector('.me-video').currentTime > .15")
 +            page.get_by_role("button", name="Пауза", exact=True).tap()
 +            assert page.evaluate(state)["pos"] < .75
 +            # A horizontal gesture on a clip leaves the saved clip order intact.
 +            assert page.locator(".me-clip").evaluate_all("a=>a.map(c=>c.dataset.clip)") == ["b","g","y","g2"]
 +            slider.press("Home")
-+            settled(0, 3.15)
++            settled(0)
 +            page.mouse.move(head + 18, row)
 +            page.mouse.down()
 +            page.wait_for_timeout(450)
 +            page.mouse.move(head + 82, row, steps=4)
 +            page.mouse.up()
 +            assert page.locator(".me-clip").evaluate_all("a=>a.map(c=>c.dataset.clip)") == ["g","b","y","g2"]
-+            settled(0, 1.10)
++            settled(0)
++            monitor_color("G")
 +            page.get_by_role("button", name="Отменить").tap()
-+            settled(0, 3.15)
++            settled(0)
++            # Batch corrections keep the edit order, use edit timecodes and undo together.
++            page.get_by_role("button", name="Субтитры", exact=True).tap()
++            page.get_by_role("button", name="Править списком").tap()
++            first = page.get_by_role("textbox", name="Текст реплики 1")
++            assert first.input_value() == "Синий"
++            first.fill("Синий цвет")
++            page.get_by_role("textbox", name="Текст реплики 2").fill("Зелёный цвет")
++            page.get_by_role("button", name="Сохранить", exact=True).tap()
++            slider.press("Home")
++            page.locator(".me-cue").first.tap()
++            nav = page.get_by_role("navigation", name="Инструменты реплики")
++            nav.wait_for()
++            grip = page.get_by_role("button", name="Начало реплики").bounding_box()
++            gx, gy = grip["x"]+grip["width"]/2, grip["y"]+grip["height"]/2
++            page.mouse.move(gx,gy)
++            page.mouse.down()
++            page.mouse.move(gx+12,gy,steps=4)
++            page.mouse.up()
++            settled(.2)
++            nav.get_by_role("button",name="Изменить").tap()
++            assert abs(float(page.get_by_label("Начало, с").input_value())-.2) < .02
++            assert page.get_by_label("Текст слоя").input_value() == "Синий цвет"
++            page.get_by_role("button",name="Готово",exact=True).tap()
++            slider.press("ArrowRight")
++            slider.press("ArrowRight")
++            nav.get_by_role("button",name="Разделить").tap()
++            assert page.locator(".me-cue").count() == 5
++            page.get_by_role("button",name="Отменить").tap()
++            assert page.locator(".me-cue").count() == 4
++            # Reopening restores the saved text plus the adjusted edge.
++            page.get_by_role("button", name="В студию").tap()
++            page.get_by_role("button", name="Открыть проект «Тест склеек»").tap()
++            page.locator(".me-cue").first.tap()
++            page.get_by_role("button",name="Изменить",exact=True).tap()
++            assert abs(float(page.get_by_label("Начало, с").input_value())-.2) < .02
++            assert page.get_by_label("Текст слоя").input_value() == "Синий цвет"
 +            assert not errors, errors
 +            print(engine, "four per-clip thumbnails", colors, "captions", sorted(seen),
 +                  "playback samples", len(samples), "all seek, playback and replay checks passed")
