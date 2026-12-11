@@ -654,8 +654,34 @@ index 0000000..25ab6e3
 +if (decoders.length !== 1) throw Error("Expected one FFmpeg decoder in the standalone build");
 +await copyFile(join(built, "assets", decoders[0]), join(assets, decoders[0]));
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
+diff --git a/frontend/src/editor-kit/studio/studio-tokens.css b/frontend/src/editor-kit/studio/studio-tokens.css
+index 25865b0..afb5f08 100644
+--- a/frontend/src/editor-kit/studio/studio-tokens.css
++++ b/frontend/src/editor-kit/studio/studio-tokens.css
+@@ -1,7 +1,10 @@
+ .ms-studio,
+-.ms-kit {
++.ms-kit,
++.me-editor {
+   --ms-page: #000;
+   --ms-text: #fff;
++  --ms-primary: #2c48ff;
++  --ms-action-text: #a4b2ff;
+   --ms-action: rgb(255 255 255/0.12);
+   --ms-material: rgb(255 255 255/0.08);
+   --ms-arrow: rgb(255 255 255/0.05);
+@@ -15,6 +18,9 @@
+   --ms-font:
+     Inter, "Kit Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+     sans-serif;
++}
++.ms-studio,
++.ms-kit {
+   font-family: var(--ms-font);
+   color: var(--ms-text);
+   color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..d006fb7 100644
+index e3563c9..f3cc408 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,6 +1,11 @@
@@ -1538,7 +1564,7 @@ index e3563c9..d006fb7 100644
 +              if (layer.kind === "text") clean.pos = { x: 50, y: 50 };
 +              commit(applyStyle(edit, clean, singleCaption || layer.kind === "text" ? layer.id : undefined));
 +            }}>Сброс</button>
-+            <button onClick={closePanel}>Сохранить</button>
++            <button className="me-export" onClick={closePanel}>Сохранить</button>
 +          </div>
 +        </> : <>
          <button aria-label="В студию" onClick={exit}>
@@ -3053,7 +3079,7 @@ index 8829538..0b158cf 100644
    return (
      <Button className="ms-back" onClick={onClick}>
 diff --git a/frontend/src/studio/StyleChooser.tsx b/frontend/src/studio/StyleChooser.tsx
-index 3b313aa..c687849 100644
+index 3b313aa..44223e7 100644
 --- a/frontend/src/studio/StyleChooser.tsx
 +++ b/frontend/src/studio/StyleChooser.tsx
 @@ -1,5 +1,8 @@
@@ -3061,7 +3087,7 @@ index 3b313aa..c687849 100644
 -import { Check, BookmarkPlus } from "lucide-react";
 +import { BookmarkPlus } from "lucide-react";
 +import { animations } from "./caption-motion";
-+import { TextSpecimen } from "./TextSpecimen";
++import { SpecimenToggle, TextSpecimen } from "./TextSpecimen";
 +import { captionAppearance } from "./layers";
  import { getPresets, putPreset } from "./service";
  import { applyStyle, builtins, captureStyle, type Preset } from "./styles";
@@ -3111,7 +3137,7 @@ index 3b313aa..c687849 100644
        setName("");
        setNaming(false);
        setError("");
-@@ -41,50 +55,48 @@ export function StyleChooser({
+@@ -41,50 +55,49 @@ export function StyleChooser({
        setError((e as Error).message);
      }
    }
@@ -3129,6 +3155,7 @@ index 3b313aa..c687849 100644
 +      <div className="me-library-filters" aria-label="Категории шаблонов">
 +        {["Все", "По речи", "Мои"].map(item => <button key={item} aria-pressed={filter === item}
 +          onClick={() => setFilter(item)}>{item}</button>)}
++        {list.some(p => p.animation !== "Без анимации") && <SpecimenToggle/>}
 +      </div>
 +      {!list.length && <p className="me-note">Здесь появятся сохранённые стили.</p>}
        <div className="me-style-grid">
@@ -3159,7 +3186,7 @@ index 3b313aa..c687849 100644
 -              {p.name}
 -              {edit.captionStyle === p.name && <Check size={14} />}
 -            </span>
-+            <TextSpecimen style={p.style} motion={p.animation} play={selected(p)}/>
++            <TextSpecimen style={p.style} motion={p.animation}/>
 +            <span>{p.name}</span>
            </button>
          ))}
@@ -3188,7 +3215,7 @@ index 3b313aa..c687849 100644
        {naming ? (
          <div className="me-inline">
            <input
-@@ -105,9 +117,9 @@ export function StyleChooser({
+@@ -105,9 +118,9 @@ export function StyleChooser({
          </button>
        )}
        {error && <p role="alert">{error}</p>}
@@ -3202,14 +3229,14 @@ index 3b313aa..c687849 100644
  }
 diff --git a/frontend/src/studio/TextLooks.tsx b/frontend/src/studio/TextLooks.tsx
 new file mode 100644
-index 0000000..e882607
+index 0000000..82c7e6f
 --- /dev/null
 +++ b/frontend/src/studio/TextLooks.tsx
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,70 @@
 +import { Ban } from "lucide-react";
 +import { animations, type TextAnimation } from "./caption-motion";
 +import { defaultStyle, type Appearance, type TextStyle } from "./layers";
-+import { TextSpecimen } from "./TextSpecimen";
++import { SpecimenToggle, TextSpecimen } from "./TextSpecimen";
 +
 +type Look = { name: string; color: string; stroke?: string; width?: number; shadow?: string; background?: string };
 +const basic: Look[] = [
@@ -3265,13 +3292,16 @@ index 0000000..e882607
 +  </div>;
 +}
 +export function MotionPicker({ style, animation, change }: Props & { animation: TextAnimation }) {
-+  return <div className="me-sample-grid me-motion-grid">
-+    {animations.map(motion => <button key={motion} aria-label={motion} aria-pressed={animation === motion}
-+      onClick={() => change({ animation: motion })}>
-+      {motion === "Без анимации" ? <Ban size={21}/> : <TextSpecimen style={style} motion={motion} play={motion === animation}/>}
-+      <span>{motion}</span>
-+    </button>)}
-+  </div>;
++  return <>
++    <div className="me-preview-bar"><SpecimenToggle/></div>
++    <div className="me-sample-grid me-motion-grid">
++      {animations.map(motion => <button key={motion} aria-label={motion} aria-pressed={animation === motion}
++        onClick={() => change({ animation: motion })}>
++        {motion === "Без анимации" ? <Ban size={21}/> : <TextSpecimen style={style} motion={motion}/>}
++        <span>{motion}</span>
++      </button>)}
++    </div>
++  </>;
 +}
 diff --git a/frontend/src/studio/TextPaint.tsx b/frontend/src/studio/TextPaint.tsx
 new file mode 100644
@@ -3381,44 +3411,102 @@ index 0000000..73fc166
 +}
 diff --git a/frontend/src/studio/TextSpecimen.tsx b/frontend/src/studio/TextSpecimen.tsx
 new file mode 100644
-index 0000000..8e91f95
+index 0000000..edf8ead
 --- /dev/null
 +++ b/frontend/src/studio/TextSpecimen.tsx
-@@ -0,0 +1,36 @@
-+import { useEffect, useRef } from "react";
+@@ -0,0 +1,94 @@
++import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
++import { Pause, Play } from "lucide-react";
 +import { makeLayer, type TextStyle } from "./layers";
 +import { textFrame, type TextAnimation } from "./caption-motion";
 +import { drawText } from "./layer-render";
 +
-+export function TextSpecimen({ style, motion = "Без анимации", play = false, text = "Всё в кадре" }: {
-+  style: TextStyle; motion?: TextAnimation; play?: boolean; text?: string;
++const Playback = createContext({ playing: false, toggle: () => {} });
++
++export function SpecimenPlayback({ children }: { children: ReactNode }) {
++  const [playing, setPlaying] = useState(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);
++  useEffect(() => {
++    const preference = matchMedia("(prefers-reduced-motion: reduce)");
++    const changed = () => setPlaying(!preference.matches);
++    preference.addEventListener("change", changed);
++    return () => preference.removeEventListener("change", changed);
++  }, []);
++  return <Playback.Provider value={{ playing, toggle: () => setPlaying(on => !on) }}>{children}</Playback.Provider>;
++}
++
++export function SpecimenToggle() {
++  const { playing, toggle } = useContext(Playback);
++  const title = playing ? "Приостановить миниатюры" : "Воспроизвести миниатюры";
++  const Icon = playing ? Pause : Play;
++  return <button className="me-preview-toggle" type="button" onClick={toggle} aria-label={title} title={title}>
++    <Icon size={15} aria-hidden="true"/>Превью
++  </button>;
++}
++
++// Galleries share one low-rate clock. Only visible animated specimens subscribe.
++const painters = new Set<(now: number) => void>();
++let timer: number | undefined;
++function updateClock() {
++  if (painters.size && !document.hidden) {
++    timer ??= window.setInterval(() => {
++      const now = performance.now();
++      for (const paint of painters) paint(now);
++    }, 1000 / 24);
++  } else {
++    window.clearInterval(timer);
++    timer = undefined;
++  }
++}
++function subscribe(paint: (now: number) => void) {
++  if (!painters.size) document.addEventListener("visibilitychange", updateClock);
++  painters.add(paint);
++  updateClock();
++  return () => {
++    painters.delete(paint);
++    if (!painters.size) document.removeEventListener("visibilitychange", updateClock);
++    updateClock();
++  };
++}
++
++export function TextSpecimen({ style, motion = "Без анимации", text = "Всё в кадре" }: {
++  style: TextStyle; motion?: TextAnimation; text?: string;
 +}) {
 +  const ref = useRef<HTMLCanvasElement>(null);
++  const lastTime = useRef(1.1);
++  const { playing } = useContext(Playback);
++  const animate = playing && motion !== "Без анимации";
 +  useEffect(() => {
 +    const canvas = ref.current;
-+    const ctx = canvas?.getContext("2d");
-+    if (!canvas || !ctx) return;
++    if (!canvas) return;
++    const ctx = canvas.getContext("2d");
++    if (!ctx) return;
 +    const layer = { ...makeLayer("text", 0, 1.65), text, style: { ...style, size: Math.min(20, style.size * 2.3) } };
-+    let request = 0;
-+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-+    const start = performance.now();
-+    function draw(now: number) {
-+      const t = play && motion !== "Без анимации" && !reduced.matches ? (now - start) / 1000 % 2.1 : 1.1;
++    const draw = (t: number) => {
++      lastTime.current = t;
 +      const frame = textFrame(layer, motion, t);
-+      ctx!.clearRect(0, 0, canvas!.width, canvas!.height);
-+      ctx!.save();
-+      ctx!.translate(canvas!.width / 2, canvas!.height / 2 + frame.rise * canvas!.width);
-+      ctx!.scale(frame.scale, frame.scale);
-+      ctx!.globalAlpha = frame.opacity;
-+      drawText(ctx!, layer, canvas!.width * .93, frame);
-+      ctx!.restore();
-+      if (play && motion !== "Без анимации" && !reduced.matches) request = requestAnimationFrame(draw);
-+    }
-+    function restart() { cancelAnimationFrame(request); draw(performance.now()); }
-+    restart();
-+    reduced.addEventListener("change", restart);
-+    return () => { cancelAnimationFrame(request); reduced.removeEventListener("change", restart); };
-+  }, [style, motion, play, text]);
++      ctx.clearRect(0, 0, canvas.width, canvas.height);
++      ctx.save();
++      ctx.translate(canvas.width / 2, canvas.height / 2 + frame.rise * canvas.width);
++      ctx.scale(frame.scale, frame.scale);
++      ctx.globalAlpha = frame.opacity;
++      drawText(ctx, layer, canvas.width * .93, frame);
++      ctx.restore();
++    };
++    draw(lastTime.current);
++    if (!animate) return;
++    let stop: (() => void) | undefined;
++    const observer = new IntersectionObserver(([entry]) => {
++      if (entry.isIntersecting && !stop) {
++        const start = performance.now();
++        stop = subscribe(now => draw(((now - start) / 1000) % 2.2));
++      } else if (!entry.isIntersecting && stop) {
++        stop();
++        stop = undefined;
++      }
++    });
++    observer.observe(canvas);
++    return () => { observer.disconnect(); stop?.(); };
++  }, [style, motion, animate, text]);
 +  return <canvas aria-hidden="true" ref={ref} width={220} height={116} className="me-specimen"/>;
 +}
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
@@ -4133,17 +4221,17 @@ index e5c6450..d25229a 100644
    );
 diff --git a/frontend/src/studio/editor-panels.css b/frontend/src/studio/editor-panels.css
 new file mode 100644
-index 0000000..f838f6b
+index 0000000..b78279b
 --- /dev/null
 +++ b/frontend/src/studio/editor-panels.css
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,202 @@
 +/* Shared instrument surfaces: fixed header, independent content scroll, safe-area footer. */
 +.me-editor {
-+  --panel-surface: #232325;
-+  --panel-field: #363638;
-+  --panel-rule: #3a3a3c;
-+  --panel-muted: #b7b7ba;
-+  --panel-active: #82dbe5;
++  --panel-surface: var(--me-dock);
++  --panel-field: var(--ms-action);
++  --panel-rule: var(--ms-edge);
++  --panel-muted: var(--me-dim);
++  --panel-active: var(--me-primary);
 +}
 +.me-editor .me-sheet[open] {
 +  display: flex;
@@ -4152,7 +4240,7 @@ index 0000000..f838f6b
 +  padding: 0 0 max(6px, var(--me-bottom));
 +  border: 0;
 +  border-top: 1px solid var(--panel-rule);
-+  border-radius: 12px 12px 0 0;
++  border-radius: var(--me-panel-radius) var(--me-panel-radius) 0 0;
 +  box-shadow: none;
 +  background: var(--panel-surface);
 +  max-height: min(67dvh, calc(100% - var(--me-top) - 48px));
@@ -4166,15 +4254,15 @@ index 0000000..f838f6b
 +  border-bottom: 1px solid var(--panel-rule);
 +}
 +.me-editor .me-sheet h2 { font-size: 15px; font-weight: 600; letter-spacing: 0; }
-+.me-editor .me-sheet .st-ib { background: transparent; color: #eee; border-radius: 4px; }
++.me-editor .me-sheet .st-ib { background: transparent; color: #eee; border-radius: var(--ms-tile-radius); }
 +.me-sheet-body {
 +  min-height: 0;
 +  overflow: auto;
 +  overscroll-behavior: contain;
-+  padding: 4px 14px 10px;
++  padding: 4px var(--ms-gutter) 10px;
 +}
 +.me-sheet-body .me-inline button, .me-sheet-body .me-secondary, .me-sheet-body .me-primary {
-+  border-radius: 6px;
++  border-radius: var(--ms-tile-radius);
 +  min-height: 42px;
 +}
 +.me-sheet-body .me-secondary, .me-sheet-body .me-inline > button { background: var(--panel-field); }
@@ -4200,7 +4288,7 @@ index 0000000..f838f6b
 +.me-audio-switch { position: relative; width: 34px; height: 20px; background: #505053; border-radius: 10px; }
 +.me-audio-switch::before { content: ""; position: absolute; width: 14px; height: 14px; top: 3px; left: 3px; background: white; border-radius: 50%; }
 +.me-option-row[aria-checked="true"] .me-audio-switch { background: var(--panel-active); }
-+.me-option-row[aria-checked="true"] .me-audio-switch::before { left: 17px; background: #171719; }
++.me-option-row[aria-checked="true"] .me-audio-switch::before { left: 17px; }
 +.me-sheet-body > .me-range { display: grid; padding: 10px 0 0; }
 +.me-sheet-body > .me-range output { top: 10px; }
 +.me-editor .me-sheet input[type="range"], .me-editor .me-text-dock input[type="range"] {
@@ -4214,103 +4302,107 @@ index 0000000..f838f6b
 +  display: flex; flex-direction: column; justify-content: center; align-items: center;
 +  gap: 3px; min-height: 48px; border: 0; background: transparent; color: #e9e9eb; font-size: 12px;
 +}
-+.me-caption-actions button[aria-pressed="true"], .me-caption-item time { color: var(--panel-active); }
++.me-caption-actions button[aria-pressed="true"], .me-caption-item time { color: var(--ms-action-text); }
 +.me-sheet-body .me-caption-item { min-height: 44px; margin: 0; }
 +.me-sheet-body .me-caption-item time { flex: 0 0 44px; }
 +.me-sheet-body .me-caption-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 +
-+.me-editor.editing-text { grid-template-rows: auto minmax(0,1fr) 40px minmax(0,min(45%,375px)); }
-+.me-editor.editing-text .me-monitor { border-radius: 0; background: #111; }
-+.me-editor.editing-text .me-frame { border-radius: 0; }
-+.me-text-top-actions { display: flex; gap: 6px; align-items: center; }
-+.me-text-top-actions button {
-+  min-height: 32px; min-width: 62px; padding: 0 10px; border-radius: 3px;
-+  border: 1px solid #838385; color: white; font-size: 12px;
-+}
-+.me-text-top-actions button:last-child { background: var(--panel-active); color: #10191a; border-color: transparent; font-weight: 650; }
++.me-editor.editing-text { grid-template-rows: auto minmax(0,1fr) var(--me-transport-height) minmax(0,min(45%,375px)); }
++.me-text-top-actions { display: flex; gap: 4px; align-items: center; }
++.me-text-top-actions button:first-child { color: var(--panel-muted); font-size: 14px; }
 +.me-text-dock {
 +  background: var(--panel-surface);
-+  border-radius: 0;
-+  padding: 0 0 max(2px,var(--me-bottom));
-+  border-top: 1px solid #38383a;
++  border: 0;
++  border-radius: var(--me-panel-radius);
++  overflow: hidden;
++  padding: 0;
 +}
++.me-text-dock .me-inspector:not(:has(.me-cue-footer)) { padding-bottom: max(2px,var(--me-bottom)); }
 +.me-text-dock:focus { outline: none; }
 +.me-phrase-bar {
-+  padding: 7px 8px 3px 14px;
++  padding: 10px var(--ms-gutter) 4px;
 +  display: grid;
-+  grid-template-columns: minmax(0,1fr) 38px;
++  grid-template-columns: minmax(0,1fr) 40px;
 +  gap: 4px;
 +  align-items: center;
 +}
 +.me-text-dock .me-phrase-bar textarea {
 +  display: block; min-height: 34px; max-height: 68px; resize: none; border: 0;
-+  color: white; caret-color: var(--panel-active); padding: 7px 10px; border-radius: 6px;
++  color: var(--ms-text); caret-color: var(--ms-action-text); padding: 9px 12px; border-radius: var(--ms-tile-radius);
 +  background: var(--panel-field); font-size: 16px; line-height: 20px;
 +}
 +.me-phrase-bar button, .me-cue-nav button {
 +  display: grid; place-items: center; min-height: 36px;
 +  background: transparent; border: 0; color: #eee;
 +}
-+.me-text-dock .me-segments { gap: 17px; padding: 0 14px; }
++.me-text-dock .me-segments { gap: 18px; padding: 0 var(--ms-gutter); border-color: var(--panel-rule); }
 +.me-text-dock .me-segments > button { min-height: 36px; border-radius: 0; color: var(--panel-muted); }
-+.me-text-dock .me-segments > button[aria-pressed="true"] { border-color: var(--panel-active); color: white; }
-+.me-text-dock .me-inspector-body { padding: 8px 14px 12px; }
++.me-text-dock .me-segments > button[aria-pressed="true"] { border-color: var(--panel-active); color: var(--ms-text); }
++.me-text-dock .me-inspector-body { padding: 10px var(--ms-gutter) 12px; }
 +.me-cue-footer {
 +  display: flex; align-items: center; justify-content: space-between;
-+  flex: none; gap: 4px; border-top: 1px solid var(--panel-rule); padding: 0 8px 0 14px;
++  flex: none; gap: 4px; border-top: 1px solid var(--panel-rule); padding: 1px 8px max(2px,var(--me-bottom)) var(--ms-gutter);
++  background: var(--me-tools);
 +}
 +.me-cue-footer .me-scope-row > span { display: none; }
-+.me-cue-footer .me-caption-scope { font-size: 12px; min-height: 36px; }
++.me-cue-footer .me-caption-scope { font-size: 12px; min-height: 40px; }
 +.me-cue-footer input { accent-color: var(--panel-active); }
 +.me-cue-nav button { width: 34px; }
 +.me-cue-nav span { white-space: nowrap; }
 +.me-text-dock .me-inspector-body label.me-font-search {
 +  display: flex; flex-direction: row; align-items: center; gap: 8px;
 +  padding-inline: 8px; width: 100%; margin-bottom: 6px; color: var(--panel-muted);
-+  background: #2b2b2d; border-radius: 4px;
++  background: var(--ms-material); border-radius: var(--ms-tile-radius);
 +}
 +.me-font-search input { min-width: 0; flex: 1; background: transparent; padding: 7px 0; color: white; border: 0; font-size: 16px; }
-+.me-font-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
-+.me-font-grid button, .me-type-tools button, .me-paint-tabs button { border-radius: 4px; }
++.me-font-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
++.me-font-grid button, .me-type-tools button, .me-paint-tabs button { border-radius: var(--ms-tile-radius); background: var(--panel-field); }
 +.me-font-grid button { background: var(--panel-field); padding: 5px 3px; min-height: 42px; }
-+.me-font-grid button[aria-pressed="true"], .me-type-tools button[aria-pressed="true"] { background: var(--panel-field); border-color: #f1f1f1; }
++.me-font-grid button[aria-pressed="true"], .me-type-tools button[aria-pressed="true"] { background: var(--panel-field); border-color: var(--panel-active); }
 +.me-text-dock .me-paint-tabs { gap: 14px; flex-wrap: nowrap; overflow-x: auto; }
-+.me-text-dock .me-paint-tabs button, .me-library-filters button { background: transparent; color: #bfbfc1; border: 0; padding: 0; min-height: 34px; white-space: nowrap; }
-+.me-text-dock .me-paint-tabs button[aria-pressed="true"], .me-library-filters button[aria-pressed="true"] { color: white; font-weight: 600; background: transparent; }
-+.me-library-filters { display: flex; align-items: center; gap: 18px; border-bottom: 1px solid var(--panel-rule); }
++.me-text-dock .me-paint-tabs button, .me-library-filters button { background: transparent; color: var(--panel-muted); border: 0; padding: 0; min-height: 34px; white-space: nowrap; }
++.me-text-dock .me-paint-tabs button[aria-pressed="true"], .me-library-filters button[aria-pressed="true"] { color: var(--ms-action-text); font-weight: 600; background: transparent; }
++.me-library-filters, .me-preview-bar { display: flex; align-items: center; gap: 14px; }
++.me-preview-bar { justify-content: flex-end; margin-bottom: 4px; }
++.me-editor .me-preview-toggle {
++  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
++  margin-left: auto; padding: 0 8px; min-height: 36px;
++  border: 0; border-radius: var(--ms-tile-radius); background: transparent;
++  color: var(--ms-action-text); font-size: 12px; cursor: pointer;
++}
 +.me-look-strip { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-bottom: 3px; }
 +.me-look-strip button, .me-sample-grid button, .me-style-grid button {
 +  min-width: 0; padding: 0; background: var(--panel-field); color: white; border: 1px solid transparent;
-+  display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 5px; box-shadow: none;
++  display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: var(--ms-tile-radius); box-shadow: none;
 +}
 +.me-look-strip button { width: 38px; min-height: 38px; flex: none; }
 +.me-look-strip .me-specimen { height: 34px; object-fit: cover; }
 +.me-sample-grid, .me-style-grid {
-+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px;
++  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px;
 +}
 +@media (min-width: 350px) {
 +  .me-effect-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 +}
 +.me-sample-grid button, .me-style-grid button { min-height: 64px; gap: 0; padding: 2px; overflow: hidden; }
 +.me-sample-grid button[aria-pressed="true"], .me-style-grid button[aria-pressed="true"], .me-look-strip button[aria-pressed="true"] {
-+  border-color: white; box-shadow: inset 0 0 0 1px #fff3;
++  border-color: var(--panel-active); box-shadow: inset 0 0 0 1px var(--panel-active);
 +}
 +.me-specimen { display: block; width: 100%; height: 42px; object-fit: contain; }
 +.me-sample-grid button > span, .me-style-grid button > span:last-child {
 +  display: block; width: 100%; font-size: 11px; line-height: 16px; padding: 0 2px 3px;
-+  text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #dedee0;
++  text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ms-text);
 +}
 +.me-sample-grid button > svg { margin-block: auto; }
 +.me-caption-styles { gap: 7px; }
-+.me-editor .me-text-dock button:focus-visible, .me-editor .me-sheet button:focus-visible { outline: 2px solid var(--panel-active); outline-offset: -2px; }
-+.me-editor .me-text-dock textarea:focus-visible { outline: 1px solid var(--panel-active); }
++.me-editor .me-text-dock button:focus-visible, .me-editor .me-sheet button:focus-visible { outline: 2px solid var(--ms-action-text); outline-offset: -2px; }
++.me-editor .me-text-dock textarea:focus-visible { outline: 1px solid var(--ms-action-text); }
 +@media (max-height: 550px) {
 +  .me-editor.editing-text { grid-template-rows: auto minmax(0,1fr) 36px minmax(0,48%); }
 +  .me-phrase-bar { padding-top: 3px; }
 +}
 +.me-font-controls { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 +.me-text-dock .me-font-controls .me-font-search { min-width: 0; margin-bottom: 0; }
-+.me-font-add { min-height: 36px; display: flex; align-items: center; gap: 3px; padding: 0 7px; color: #eee; background: var(--panel-field); border: 0; border-radius: 4px; }
++.me-font-add { min-height: 36px; display: flex; align-items: center; gap: 3px; padding: 0 7px; color: var(--ms-text); background: var(--panel-field); border: 0; border-radius: var(--ms-tile-radius); }
 +.me-delete-grip {
 +  position: absolute; top: 0; left: 0; transform: translate(-50%,-50%); pointer-events: auto;
 +  display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; background: transparent;
@@ -4334,7 +4426,7 @@ index 0000000..f838f6b
 +.me-editor .me-range input[type="range"]::-moz-range-track { height: 2px; background: #56565a; }
 +.me-editor .me-range input[type="range"]::-moz-range-progress { height: 2px; background: var(--panel-active); }
 +.me-editor .me-range input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #f7f7f8; }
-+.me-editor .me-range input[type="range"]:focus-visible { outline: 1px solid var(--panel-active); outline-offset: -2px; }
++.me-editor .me-range input[type="range"]:focus-visible { outline: 1px solid var(--ms-action-text); outline-offset: -2px; }
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
 index 9b0b1c5..57c18a1 100644
 --- a/frontend/src/studio/layer-render.ts
@@ -4709,18 +4801,20 @@ index 897144b..79566c5 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..3ad9a54 100644
+index 7d7b963..d1d888e 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -21,6 +21,7 @@ import {
+@@ -21,7 +21,9 @@ import {
    type Tab,
    type ToolKey,
  } from "./components";
 +import { TelegramProvider } from "./useTelegram";
  import { Editor } from "./Editor";
++import { SpecimenPlayback } from "./TextSpecimen";
  import {
    defaults,
-@@ -33,7 +34,9 @@ import {
+   length,
+@@ -33,7 +35,9 @@ import {
    type Rules,
    type Look,
  } from "./model";
@@ -4731,7 +4825,7 @@ index 7d7b963..3ad9a54 100644
  import speaker from "./assets/speaker.webp";
  import demoURL from "./assets/demo.mp4";
  import "./studio.css";
-@@ -41,7 +44,7 @@ import { StudioHome, type StudioPage } from "./StudioHome";
+@@ -41,7 +45,7 @@ import { StudioHome, type StudioPage } from "./StudioHome";
  import designPoster from "../editor-kit/studio/assets/portrait.jpg";
  
  import * as api from "./service";
@@ -4740,7 +4834,7 @@ index 7d7b963..3ad9a54 100644
  import { applyStyle, builtins } from "./styles";
  import { setPartition } from "./media";
  import { setMaterialsPartition } from "./studio-materials";
-@@ -284,7 +287,7 @@ function App() {
+@@ -284,7 +288,7 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -4749,7 +4843,7 @@ index 7d7b963..3ad9a54 100644
      >(null);
    const [account, setAccount] = useState<api.Account | null>(null),
      [authError, setAuthError] = useState("");
-@@ -292,6 +295,8 @@ function App() {
+@@ -292,6 +296,8 @@ function App() {
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
    const uploadRetry = useRef<Project | null>(null);
@@ -4758,7 +4852,7 @@ index 7d7b963..3ad9a54 100644
    const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
      toSave = useRef<Project | null>(null);
    function flush() {
-@@ -459,6 +464,8 @@ function App() {
+@@ -459,6 +465,8 @@ function App() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -4767,7 +4861,7 @@ index 7d7b963..3ad9a54 100644
      try {
        const p = {
          ...pending,
-@@ -469,6 +476,7 @@ function App() {
+@@ -469,6 +477,7 @@ function App() {
        if (!p.demo && p.file) {
          if (p.remote) await save(p);
          let data;
@@ -4775,7 +4869,7 @@ index 7d7b963..3ad9a54 100644
          const speech =
            rules.captions || rules.takes || rules.fillers || rules.pauses;
          if (p.remote && speech) {
-@@ -477,29 +485,21 @@ function App() {
+@@ -477,29 +486,21 @@ function App() {
            data = run.data;
            p.mode = run.mode;
          } else if (!p.remote && speech) {
@@ -4820,7 +4914,7 @@ index 7d7b963..3ad9a54 100644
            }
          }
          if (data) {
-@@ -507,27 +507,20 @@ function App() {
+@@ -507,27 +508,20 @@ function App() {
            p.quiet = data.quiet;
            p.engine = data.engine + "/" + data.model + "/" + cutVersion;
            p.edit = assemble(p, data, p.mode === "trial");
@@ -4854,7 +4948,13 @@ index 7d7b963..3ad9a54 100644
        setBusy(false);
      }
    }
-@@ -645,6 +638,16 @@ function App() {
+@@ -640,11 +634,21 @@ function App() {
+     );
+   if (stage === "editor")
+     return (
+-      <>
++      <SpecimenPlayback>
+         <Editor
            key={project.id}
            p={project}
            update={persist}
@@ -4871,7 +4971,16 @@ index 7d7b963..3ad9a54 100644
            initial={initial}
            runningJob={remoteJob}
            exit={() => {
-@@ -759,6 +762,7 @@ function App() {
+@@ -657,7 +661,7 @@ function App() {
+             {message} ×
+           </button>
+         )}
+-      </>
++      </SpecimenPlayback>
+     );
+   if (stage === "home")
+     return (
+@@ -759,6 +763,7 @@ function App() {
                    rules={rules}
                    set={setRules}
                    speechAvailable={true}
@@ -4879,7 +4988,7 @@ index 7d7b963..3ad9a54 100644
                    colorAtExport
                  />
                  <button
-@@ -771,6 +775,11 @@ function App() {
+@@ -771,6 +776,11 @@ function App() {
                      : "Открыть черновой монтаж"}
                    <ArrowRight size={17} />
                  </button>
@@ -4891,7 +5000,7 @@ index 7d7b963..3ad9a54 100644
                </>
              )
            )}
-@@ -787,4 +796,4 @@ function App() {
+@@ -787,4 +797,4 @@ function App() {
  function PlaySample() {
    return <Film size={16} />;
  }
@@ -5145,10 +5254,22 @@ index 2fdf456..7490e71 100644
    "minFalseStartConfidence": 0.9,
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
-index 5152c11..8560d99 100644
+index 5152c11..041cd43 100644
 --- a/frontend/src/studio/montage.css
 +++ b/frontend/src/studio/montage.css
-@@ -9,15 +9,15 @@ body:has(.me-editor) {
+@@ -2,26 +2,30 @@ body:has(.me-editor) {
+   background: #000;
+ }
+ .me-editor {
+-  --me-primary: #2c48ff;
++  --me-primary: var(--ms-primary);
++  --me-dock: #0a0a0a;
++  --me-panel-radius: 24px;
++  --me-tools: #222;
++  --me-transport-height: clamp(46px, 7.53dvh, 72px);
+   --me-cue: #1635ff;
+   --me-dim: #a6a6ab;
+   --me-light: #fff;
    --me-line: #363638;
    --me-top: max(
      env(safe-area-inset-top, 0px),
@@ -5167,7 +5288,12 @@ index 5152c11..8560d99 100644
    min-height: 390px;
    margin: 0 auto;
    display: grid;
-@@ -53,37 +53,25 @@ body:has(.me-editor) {
+-  grid-template-rows: auto minmax(0, 1fr) clamp(46px, 7.53dvh, 72px) auto;
++  grid-template-rows: auto minmax(0, 1fr) var(--me-transport-height) auto;
+   background: #000;
+   color: white;
+   font:
+@@ -53,68 +57,95 @@ body:has(.me-editor) {
  }
  .me-head {
    display: flex;
@@ -5214,13 +5340,17 @@ index 5152c11..8560d99 100644
 -    400 12px/15px Inter,
 -    sans-serif;
 -  border-radius: 12px;
-+  color: #a4b2ff;
++  color: var(--ms-action-text);
 +  font-size: 15px;
 +  font-weight: 600;
  }
  .me-monitor {
    background: #171717;
-@@ -94,27 +82,66 @@ body:has(.me-editor) {
+-  border-radius: 24px;
++  border-radius: var(--me-panel-radius);
+   container-type: size;
+   position: relative;
+   min-height: 0;
    overflow: hidden;
  }
  .me-frame {
@@ -5237,7 +5367,7 @@ index 5152c11..8560d99 100644
 +  max-width: calc(100% - 24px);
 +  height: calc(100% - 20px);
 +  aspect-ratio: 9 / 16;
-+  border-radius: 12px;
++  border-radius: var(--ms-tile-radius);
    background-position: center;
 +  background-size: cover;
    overflow: hidden;
@@ -5294,7 +5424,7 @@ index 5152c11..8560d99 100644
  .me-transport {
    display: flex;
    align-items: center;
-@@ -123,8 +150,8 @@ body:has(.me-editor) {
+@@ -123,8 +154,8 @@ body:has(.me-editor) {
    padding: 0 15px;
  }
  .me-transport button {
@@ -5305,7 +5435,7 @@ index 5152c11..8560d99 100644
    display: grid;
    place-items: center;
    color: #fff;
-@@ -136,7 +163,7 @@ body:has(.me-editor) {
+@@ -136,7 +167,7 @@ body:has(.me-editor) {
  }
  .me-transport .me-play {
    position: absolute;
@@ -5314,7 +5444,19 @@ index 5152c11..8560d99 100644
    transform: translateX(-50%);
  }
  .me-transport .me-redo img {
-@@ -156,8 +183,8 @@ body:has(.me-editor) {
+@@ -146,9 +177,9 @@ body:has(.me-editor) {
+   opacity: 0.3;
+ }
+ .me-dock {
+-  border-radius: 24px;
++  border-radius: var(--me-panel-radius);
+   overflow: hidden;
+-  background: #0a0a0a;
++  background: var(--me-dock);
+ }
+ .me-timeline {
+   position: relative;
+@@ -156,8 +187,8 @@ body:has(.me-editor) {
  .me-scroll {
    width: 100%;
    height: 100%;
@@ -5325,7 +5467,7 @@ index 5152c11..8560d99 100644
    scrollbar-width: none;
    overscroll-behavior-x: contain;
  }
-@@ -267,11 +294,15 @@ body:has(.me-editor) {
+@@ -267,11 +298,15 @@ body:has(.me-editor) {
  .me-clip-body i {
    flex: 1;
    min-width: 0;
@@ -5344,7 +5486,7 @@ index 5152c11..8560d99 100644
  .me-clip.flagged:after,
  .me-clip.selected:after {
    content: "";
-@@ -284,10 +315,13 @@ body:has(.me-editor) {
+@@ -284,10 +319,13 @@ body:has(.me-editor) {
  .me-clip.flagged:after {
    border: 2px solid #e8ad53;
  }
@@ -5359,7 +5501,7 @@ index 5152c11..8560d99 100644
    background: #281a0b;
    color: #ffd98e;
    border-radius: 100%;
-@@ -369,11 +403,12 @@ body:has(.me-editor) {
+@@ -369,12 +407,13 @@ body:has(.me-editor) {
    padding-left: 10px;
  }
  .me-tools {
@@ -5369,12 +5511,14 @@ index 5152c11..8560d99 100644
    grid-template-columns: repeat(4, minmax(0, 1fr));
    align-content: start;
 -  padding: clamp(13px, 3.14dvh, 30px) 24px 0;
+-  background: #222;
 +  padding: 8px 12px max(8px, var(--me-bottom));
 +  align-content: center;
-   background: #222;
++  background: var(--me-tools);
  }
  .me-tools button {
-@@ -423,7 +458,10 @@ body:has(.me-editor) {
+   border: 0;
+@@ -423,7 +462,10 @@ body:has(.me-editor) {
    margin: 0 auto;
    padding: 8px 16px max(16px, var(--me-bottom));
    width: min(440px, 100%);
@@ -5386,7 +5530,7 @@ index 5152c11..8560d99 100644
    border-radius: 24px 24px 0 0;
  }
  .me-editor .st-sheet::backdrop {
-@@ -680,7 +718,7 @@ body:has(.me-editor) {
+@@ -680,7 +722,7 @@ body:has(.me-editor) {
    background: #27272a;
    color: #ccc;
  }
@@ -5395,7 +5539,7 @@ index 5152c11..8560d99 100644
    display: grid;
    grid-auto-columns: minmax(0, 1fr);
    grid-auto-flow: column;
-@@ -699,13 +737,13 @@ body:has(.me-editor) {
+@@ -699,13 +741,13 @@ body:has(.me-editor) {
    border-color: #697aff;
    color: white;
  }
@@ -5411,7 +5555,7 @@ index 5152c11..8560d99 100644
    font-size: 11px;
    line-height: 14px;
    padding: 4px 2px;
-@@ -812,16 +850,11 @@ body:has(.me-editor) {
+@@ -812,16 +854,11 @@ body:has(.me-editor) {
    background: #393733;
  }
  @media (max-height: 680px) {
@@ -5430,7 +5574,7 @@ index 5152c11..8560d99 100644
    .me-editor .st-sheet .st-between {
      margin: 4px 0 8px;
    }
-@@ -831,6 +864,310 @@ body:has(.me-editor) {
+@@ -831,6 +868,310 @@ body:has(.me-editor) {
      transition: none;
    }
  }
@@ -7285,10 +7429,10 @@ index b85d64f..6bf4ef3 100644
 +});
 diff --git a/frontend/tests/text-templates.py b/frontend/tests/text-templates.py
 new file mode 100644
-index 0000000..db8be44
+index 0000000..43f8ec3
 --- /dev/null
 +++ b/frontend/tests/text-templates.py
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,170 @@
 +"""Mobile UI, source-word clocks and encoded caption animation. Requires Playwright and FFmpeg.
 +Run with: python tests/text-templates.py <studio URL> [webkit|chromium]
 +"""
@@ -7307,6 +7451,53 @@ index 0000000..db8be44
 +    data = subprocess.check_output(["ffmpeg","-v","error","-ss",str(second),"-i",str(path),
 +        "-frames:v","1","-vf","scale=270:480","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
 +    return sum(1 for r,g,b in zip(data[::3],data[1::3],data[2::3]) if r>155 and g>150 and b>95)
++
++
++def sample_miniatures(dock, names, samples=8):
++    # Compare pixels rather than relying on a class name or an active timer.
++    return dock.evaluate("""async (root, {names, samples}) => {
++      const canvases = names.map(name => [...root.querySelectorAll('button')]
++        .find(b => (b.getAttribute('aria-label') || b.textContent).trim() === name)
++        .querySelector('canvas'));
++      const frames = canvases.map(() => new Set());
++      for (let i = 0; i < samples; i++) {
++        canvases.forEach((canvas, k) => frames[k].add(canvas.toDataURL()));
++        await new Promise(resolve => setTimeout(resolve, 210));
++      }
++      return frames.map(f => f.size);
++    }""", {"names": names, "samples": samples})
++
++
++def check_miniatures(page, dock):
++    def button(name): return dock.get_by_role("button", name=name, exact=True)
++    names = ["По словам", "Соло", "Караоке"]
++    assert all(button(name).get_attribute("aria-pressed") == "false" for name in names)
++    assert min(sample_miniatures(dock, names)) >= 2
++    assert page.locator(".me-video").evaluate("v => v.paused")
++    body = dock.locator(".me-inspector-body")
++    body.evaluate("e => { e.scrollTop = e.scrollHeight; }")
++    page.wait_for_function("""() => {
++      const area = document.querySelector('.me-inspector-body');
++      return area.querySelector('.me-specimen').getBoundingClientRect().bottom <= area.getBoundingClientRect().top;
++    }""")
++    page.wait_for_timeout(120)
++    assert sample_miniatures(dock, names, 4) == [1, 1, 1]
++    body.evaluate("e => { e.scrollTop = 0; }")
++    assert min(sample_miniatures(dock, names)) >= 2
++
++    button("Приостановить миниатюры").tap()
++    assert sample_miniatures(dock, names, 4) == [1, 1, 1]
++    button("Анимация").tap()
++    assert button("Воспроизвести миниатюры").is_visible()
++    button("Воспроизвести миниатюры").tap()
++    assert min(sample_miniatures(dock, ["По словам", "Одно слово"])) >= 2
++    page.emulate_media(reduced_motion="reduce")
++    button("Воспроизвести миниатюры").wait_for()
++    assert sample_miniatures(dock, ["По словам", "Одно слово"], 4) == [1, 1]
++    page.emulate_media(reduced_motion="no-preference")
++    button("Приостановить миниатюры").wait_for()
++    button("Шаблоны").tap()
++    assert all(button(name).get_attribute("aria-pressed") == "false" for name in names)
 +
 +
 +def check(url, engine):
@@ -7345,11 +7536,23 @@ index 0000000..db8be44
 +                button("Открыть проект «Анимация»").tap()
 +                p.wait_for_function("() => document.querySelector('.me-video')?.readyState >= 2 && !document.querySelector('.me-play').disabled")
 +            open_project()
++            def geometry():
++                return p.evaluate("""() => ['.me-monitor','.me-frame','.me-head','.me-transport'].map(s=>{
++                   const e=document.querySelector(s), css=getComputedStyle(e);
++                   return [css.borderRadius,css.backgroundColor,
++                           s==='.me-head' || s==='.me-transport' ? e.getBoundingClientRect().height : null];
++                })""")
++            ordinary = geometry()
++            export_color = button("Экспорт").evaluate("e => getComputedStyle(e).color")
 +            button("Субтитры").tap()
 +            button("Оформление субтитров").tap()
 +            dock=p.get_by_role("region",name="Редактор текста")
 +            assert dock.get_by_role("textbox",name="Текст слоя").input_value()=="Мой новый кадр"
 +            assert dock.locator(".me-style-grid button").count()==9
++            assert geometry() == ordinary
++            assert button("Сохранить").evaluate("e => getComputedStyle(e).color") == export_color
++            check_miniatures(p, dock)
++            print(engine, "unselected miniatures animate, pause offscreen and obey motion controls", flush=True)
 +            p.evaluate("window.captionPaints=[]")
 +            button("По словам").tap()
 +            p.wait_for_function("() => window.captionPaints.includes('Мой новый') && window.captionPaints.includes('Мой')")
