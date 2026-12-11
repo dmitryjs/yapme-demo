@@ -3202,7 +3202,7 @@ index 3b313aa..c687849 100644
  }
 diff --git a/frontend/src/studio/TextLooks.tsx b/frontend/src/studio/TextLooks.tsx
 new file mode 100644
-index 0000000..3dab7d6
+index 0000000..e882607
 --- /dev/null
 +++ b/frontend/src/studio/TextLooks.tsx
 @@ -0,0 +1,67 @@
@@ -3235,7 +3235,7 @@ index 0000000..3dab7d6
 +type Props = { style: TextStyle; change: (patch: Appearance) => void };
 +export function LookPicker({ style, change, compact = false }: Props & { compact?: boolean }) {
 +  const looks = compact ? basic : effects;
-+  return <div className={compact ? "me-look-strip" : "me-sample-grid"} aria-label={compact ? "Быстрые стили" : "Текстовые эффекты"}>
++  return <div className={compact ? "me-look-strip" : "me-sample-grid me-effect-grid"} aria-label={compact ? "Быстрые стили" : "Текстовые эффекты"}>
 +    <button aria-label="Без эффекта" onClick={() => change({ style: paint(basic[0]) })}><Ban size={19}/></button>
 +    {looks.map(look => {
 +      const next = paint(look);
@@ -4133,10 +4133,10 @@ index e5c6450..d25229a 100644
    );
 diff --git a/frontend/src/studio/editor-panels.css b/frontend/src/studio/editor-panels.css
 new file mode 100644
-index 0000000..5827b18
+index 0000000..f838f6b
 --- /dev/null
 +++ b/frontend/src/studio/editor-panels.css
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,198 @@
 +/* Shared instrument surfaces: fixed header, independent content scroll, safe-area footer. */
 +.me-editor {
 +  --panel-surface: #232325;
@@ -4287,6 +4287,9 @@ index 0000000..5827b18
 +.me-look-strip .me-specimen { height: 34px; object-fit: cover; }
 +.me-sample-grid, .me-style-grid {
 +  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px;
++}
++@media (min-width: 350px) {
++  .me-effect-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 +}
 +.me-sample-grid button, .me-style-grid button { min-height: 64px; gap: 0; padding: 2px; overflow: hidden; }
 +.me-sample-grid button[aria-pressed="true"], .me-style-grid button[aria-pressed="true"], .me-look-strip button[aria-pressed="true"] {
