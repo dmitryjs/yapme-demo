@@ -67,6 +67,61 @@ index fc946d0..6b33c6e 100644
          "window": seconds,
          "engine": ENGINE,
          "model": model_dir.name,
+diff --git a/app/studio_schema.py b/app/studio_schema.py
+index eaaef42..583538b 100644
+--- a/app/studio_schema.py
++++ b/app/studio_schema.py
+@@ -43,6 +43,9 @@ class Style(BaseModel):
+     color: Color
+     background: Color
+     outline: bool
++    strokeColor: Color | None = None
++    strokeWidth: Num | None = Field(default=None, ge=1, le=25)
++    shadowColor: Color | None = None
+     align: Literal["left", "center", "right"]
+     bold: bool
+     italic: bool
+@@ -58,6 +61,7 @@ class Layer(Span):
+     angle: Num = Field(ge=-360, le=360)
+     opacity: Unit
+     hidden: bool
++    animation: Literal["Без анимации", "Появление", "Подъём"] | None = None
+     style: Style
+     text: str | None = Field(default=None, max_length=6000)
+     assetId: Asset | None = None
+@@ -144,6 +148,15 @@ class Decision(Span):
+     text: str = Field(default="", max_length=1200)
+ 
+ 
++class CaptionAppearance(BaseModel):
++    pos: Point
++    width: Num = Field(gt=0, le=200)
++    angle: Num = Field(ge=-360, le=360)
++    opacity: Unit
++    style: Style
++    animation: Literal["Без анимации", "Появление", "Подъём"] | None = None
++
++
+ class Edit(BaseModel):
+     clips: list[Clip] = Field(min_length=1, max_length=1000)
+     layers: list[Layer] = Field(default_factory=list, max_length=2000)
+@@ -156,6 +169,7 @@ class Edit(BaseModel):
+     pan: Point
+     look: Literal["Оригинал", "Нейтральный", "Светлее", "Теплее"]
+     animation: Literal["Без анимации", "Появление", "Подъём"]
++    captionAppearance: CaptionAppearance | None = None
+     captionStyle: str | None = Field(default=None, max_length=90)
+     decisions: list[Decision] = Field(default_factory=list, max_length=1200)
+ 
+@@ -177,6 +191,8 @@ class Correction(BaseModel):
+ 
+ 
+ class StylePreset(BaseModel):
++    angle: Num | None = Field(default=None, ge=-360, le=360)
++    opacity: Unit | None = None
+     name: str = Field(min_length=1, max_length=40)
+     style: Style
+     pos: Point
 diff --git a/frontend/README.md b/frontend/README.md
 index 8e59700..84e7823 100644
 --- a/frontend/README.md
@@ -580,16 +635,19 @@ index 0000000..25ab6e3
 +await copyFile(join(built, "assets", decoders[0]), join(assets, decoders[0]));
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..ca0f742 100644
+index e3563c9..279867a 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
-@@ -1,4 +1,4 @@
+@@ -1,6 +1,7 @@
 -import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 +import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
  import {
    ArrowLeft,
++  Maximize2,
    ArrowRight,
-@@ -9,12 +9,14 @@ import {
+   Copy,
+   Download,
+@@ -9,12 +10,14 @@ import {
    Pause,
    Scissors,
    Type,
@@ -604,7 +662,28 @@ index e3563c9..ca0f742 100644
    length,
    locate,
    moveClip,
-@@ -44,6 +46,8 @@ import {
+@@ -25,6 +28,8 @@ import {
+   type Project,
+ } from "./model";
+ import {
++  applyAppearance,
++  captionAppearance,
+   duplicateClip,
+   importCaptions,
+   layerRange,
+@@ -35,15 +40,20 @@ import {
+   splitCaption,
+   splitWithLayers,
+   trimClip,
++  type Appearance,
+   type Layer,
+ } from "./layers";
+ import {
+   CaptionsPanel,
+   LayerInspector,
++  CaptionScope,
++  type InspectorTab,
+   LayerList,
    Range,
    useLibraryFonts,
  } from "./LayerPanels";
@@ -613,7 +692,12 @@ index e3563c9..ca0f742 100644
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
-@@ -67,6 +71,7 @@ import { StyleChooser } from "./StyleChooser";
+@@ -63,10 +73,12 @@ import captionsIcon from "./assets/editor/captions.svg";
+ import "./montage.css";
+ 
+ import * as api from "./service";
++import { paintColor, type PaintChannel } from "./TextPaint";
+ import { StyleChooser } from "./StyleChooser";
  import { QualityReview } from "./QualityReview";
  import type { Correction } from "./quality";
  type Panel =
@@ -621,7 +705,7 @@ index e3563c9..ca0f742 100644
    | "styles"
    | "quality"
    | "clip"
-@@ -79,6 +84,7 @@ type Panel =
+@@ -79,6 +91,7 @@ type Panel =
    | "audio"
    | null;
  const names = {
@@ -629,7 +713,15 @@ index e3563c9..ca0f742 100644
    clip: "Монтаж",
    styles: "Оформление субтитров",
    quality: "Разбор монтажа",
-@@ -108,32 +114,26 @@ export function Editor({
+@@ -96,6 +109,7 @@ function SvgIcon({ src }: { src: string }) {
+ type Gesture = {
+   x: number;
+   y: number;
++  transform?: Bounds;
+   base: Edit;
+   id: string | null;
+   pointer: number;
+@@ -108,32 +122,31 @@ export function Editor({
    exit,
    initial = null,
    runningJob = null,
@@ -662,6 +754,11 @@ index e3563c9..ca0f742 100644
 +      () => sequence(p.edit.clips).find((s) => s.clip.id === initialId)?.start ?? 0,
 +    );
 +  const [cueTools, setCueTools] = useState(false);
++  const [singleCaption, setSingleCaption] = useState(false);
++  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("content");
++  const [sampleTarget, setSampleTarget] = useState<PaintChannel | null>(null);
++  const selectionBox = useRef<HTMLDivElement>(null);
++  const rangeGesture = useRef<{ next?: Edit } | null>(null);
    const [selected, select] = useState<string>(initialId ?? ""),
      [layerId, setLayerId] = useState(""),
      [playing, setPlaying] = useState(false),
@@ -669,7 +766,7 @@ index e3563c9..ca0f742 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +143,14 @@ export function Editor({
+@@ -143,6 +156,14 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -684,7 +781,7 @@ index e3563c9..ca0f742 100644
    const [progress, setProgress] = useState<number | null>(null),
      [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -155,8 +163,8 @@ export function Editor({
+@@ -155,8 +176,8 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -695,7 +792,7 @@ index e3563c9..ca0f742 100644
    const [assets] = useState(() => new LayerMedia()),
      [colors] = useState(() => new ColorRenderer()),
      fonts = useLibraryFonts();
-@@ -168,8 +176,23 @@ export function Editor({
+@@ -168,8 +189,25 @@ export function Editor({
      clips = edit.clips,
      limit = total(clips),
      at = locate(clips, clamp(pos, 0, limit));
@@ -708,6 +805,8 @@ index e3563c9..ca0f742 100644
    const chosen = clips.find((c) => c.id === selected) ?? at.clip,
      layer = layers.find((l) => l.id === layerId);
 +  const focusedCue = cueTools && layer?.kind === "caption" ? layer : undefined;
++  const textDock = panel === "layer" && (layer?.kind === "caption" || layer?.kind === "text");
++  const selectionId = !sampleTarget && !playing && !starting && (textDock || (!panel && focusedCue)) ? layerId : "";
 +  const cueTime = layer?.anchor ? (layer.anchor === at.clip.id ? at.source : -1) : pos;
 +  const transcript = useMemo(() => {
 +    const seq = sequence(clips);
@@ -719,7 +818,7 @@ index e3563c9..ca0f742 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +206,142 @@ export function Editor({
+@@ -183,13 +221,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -752,7 +851,8 @@ index e3563c9..ca0f742 100644
    }
    function seek(t: number) {
 +    const target = clamp(t, 0, limit);
-+    pause();
+     pause();
+-    setPos(clamp(t, 0, limit));
 +    setPos(target);
 +    positionVideo(pausedSource(target));
 +  }
@@ -825,8 +925,7 @@ index e3563c9..ca0f742 100644
 +  }
 +  async function repairPreview() {
 +    if (!p.file || conversion.current) return;
-     pause();
--    setPos(clamp(t, 0, limit));
++    pause();
 +    const ctrl = new AbortController();
 +    conversion.current = ctrl;
 +    setMediaIssue("");
@@ -864,15 +963,29 @@ index e3563c9..ca0f742 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -225,6 +377,7 @@ export function Editor({
+@@ -220,17 +387,21 @@ export function Editor({
+     pause();
+   }
+   function open(s: Panel) {
++    setSampleTarget(null);
+     pause();
+     setError("");
      setPanel(s);
    }
    function closePanel() {
++    setSampleTarget(null);
 +    if (panel === "transcript") setDraft(null);
      controller.current?.abort();
      setPanel(null);
      setError("");
-@@ -239,48 +392,37 @@ export function Editor({
+     setSpeechStart(false);
+   }
+   function back() {
++    if (sampleTarget) { setSampleTarget(null); return; }
+     if (panel) {
+       closePanel();
+       return;
+@@ -239,48 +410,37 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -939,7 +1052,16 @@ index e3563c9..ca0f742 100644
    useEffect(() => {
      let on = true;
      void assets
-@@ -344,6 +486,7 @@ export function Editor({
+@@ -340,10 +500,15 @@ export function Editor({
+   drawRef.current = () => {
+     const v = cam.current,
+       c = canvas.current;
+-    if (!v || !c || v.readyState < 2) return;
++    const box = selectionBox.current;
++    if (!v || !c || v.readyState < 2) {
++      if (box) box.hidden = true;
++      return;
++    }
      const ctx = c.getContext("2d");
      if (!ctx) return;
      void assets.position(layers, at.clip, at.source, pos, playing);
@@ -947,15 +1069,33 @@ index e3563c9..ca0f742 100644
      hit.current = paintScene(
        ctx,
        { ...p, edit },
-@@ -354,6 +497,7 @@ export function Editor({
+@@ -354,11 +519,24 @@ export function Editor({
        colors,
        at.source,
        pos,
 +      !!edit.gradePlan,
++      selectionId,
      );
++    if (box) {
++      const bound = hit.current.find(b => b.id === selectionId);
++      box.hidden = !bound;
++      if (bound) {
++        box.style.left = 100 * bound.x / c.width + "%";
++        box.style.top = 100 * bound.y / c.height + "%";
++        box.style.width = 100 * bound.w / c.width + "%";
++        box.style.height = 100 * bound.h / c.height + "%";
++        box.style.transform = "translate(-50%, -50%) rotate(" + bound.angle + "deg)";
++      }
++    }
    };
    useEffect(() => {
-@@ -369,81 +513,45 @@ export function Editor({
+     drawRef.current();
+-  }, [p, edit, layers, pos, playing, assetVersion, ready, fonts]);
++  }, [p, edit, layers, pos, playing, assetVersion, ready, fonts, selectionId]);
+   // Draw the decoded overlay frame after a paused seek completes.
+   useEffect(() => {
+     const nodes = layers
+@@ -369,81 +547,49 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -1052,19 +1192,210 @@ index e3563c9..ca0f742 100644
      if (details) open("clip");
    }
 -  function showLayer(l: Layer) {
-+  function showLayer(l: Layer, inspect = true) {
++  function showLayer(l: Layer, inspect = true, tab: InspectorTab = "content") {
      const range = layerRange(l, sequence(clips), limit);
      if (range && (pos < range[0] || pos >= range[1]))
        seek(range[0] + Math.min(0.02, (range[1] - range[0]) / 2));
      setLayerId(l.id);
      if (l.anchor) select(l.anchor);
 -    open("layer");
-+    if (inspect) open("layer");
++    if (l.kind === "caption") setCueTools(true);
++    if (inspect) {
++      setInspectorTab(tab);
++      open("layer");
++    }
 +    else pause();
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -751,13 +859,12 @@ export function Editor({
+@@ -451,6 +597,7 @@ export function Editor({
+     const l = caption
+       ? {
+           ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
++          ...captionAppearance(edit),
+           anchor: a.clip.id,
+           text: "Новая реплика",
+         }
+@@ -467,6 +614,40 @@ export function Editor({
+         layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
+       );
+   }
++  function changeAppearance(changes: Appearance) {
++    if (!layer) return;
++    const next = applyAppearance(edit, layer, changes, singleCaption);
++    if (rangeGesture.current) {
++      rangeGesture.current.next = next;
++      setDraft(next);
++    } else commit(next);
++  }
++  function sampleFrame(x: number, y: number) {
++    const video = cam.current, view = canvas.current;
++    if (!sampleTarget || !video || !view || video.readyState < 2) return;
++    const frame = document.createElement("canvas");
++    frame.width = view.width;
++    frame.height = view.height;
++    const ctx = frame.getContext("2d");
++    if (!ctx) return;
++    try {
++      paintScene(ctx, { ...p, edit }, layers, at.clip, video, assets, colors, at.source, pos, true, layerId);
++      const pixel = ctx.getImageData(clamp(Math.floor(x * frame.width), 0, frame.width - 1),
++        clamp(Math.floor(y * frame.height), 0, frame.height - 1), 1, 1).data;
++      const hex = "#" + Array.from(pixel.subarray(0, 3), channel => channel.toString(16).padStart(2, "0")).join("");
++      changeAppearance(paintColor(sampleTarget, hex));
++    } catch {
++      setError("Не удалось взять цвет из кадра. Выбери цвет на палитре.");
++    }
++    setSampleTarget(null);
++  }
++  function finishRange(cancel = false) {
++    const run = rangeGesture.current;
++    rangeGesture.current = null;
++    if (!run?.next) return;
++    if (cancel) setDraft(null);
++    else commit(run.next);
++  }
+   function copyLayer() {
+     if (!layer) return;
+     const l = {
+@@ -571,79 +752,65 @@ export function Editor({
+       URL.revokeObjectURL(url);
+     }
+   }
+-  function coords(e: PointerEvent<HTMLCanvasElement>) {
++  function coords(e: PointerEvent<HTMLDivElement>) {
+     const r = e.currentTarget.getBoundingClientRect();
+-    return {
+-      x: ((e.clientX - r.left) * 100) / r.width,
+-      y: ((e.clientY - r.top) * 100) / r.height,
+-    };
++    return { x: (e.clientX - r.left) * 100 / r.width, y: (e.clientY - r.top) * 100 / r.height };
+   }
+-  function canvasDown(e: PointerEvent<HTMLCanvasElement>) {
+-    if (gesture.current || e.button !== 0) return;
+-    const xy = coords(e),
+-      c = e.currentTarget,
+-      id = hitLayer(
+-        hit.current,
+-        (xy.x * c.width) / 100,
+-        (xy.y * c.height) / 100,
+-        c.width,
+-        c.height,
+-      );
+-    gesture.current = {
+-      ...xy,
+-      base: edit,
+-      id,
+-      pointer: e.pointerId,
+-      moved: false,
+-      next: edit,
+-    };
++  function canvasDown(e: PointerEvent<HTMLDivElement>) {
++    if (gesture.current || e.button !== 0 || !canvas.current) return;
++    const xy = coords(e), c = canvas.current;
++    const transform = (e.target as Element).closest(".me-transform-grip")
++      ? hit.current.find(b => b.id === selectionId) : undefined;
++    const id = transform?.id ?? hitLayer(hit.current, xy.x * c.width / 100, xy.y * c.height / 100, c.width, c.height);
++    gesture.current = { ...xy, transform, base: edit, id, pointer: e.pointerId, moved: false, next: edit };
+     e.currentTarget.setPointerCapture(e.pointerId);
+     pause();
+     if (id) setLayerId(id);
+   }
+-  function canvasMove(e: PointerEvent<HTMLCanvasElement>) {
+-    const g = gesture.current;
+-    if (!g || g.pointer !== e.pointerId) return;
+-    const xy = coords(e),
+-      dx = xy.x - g.x,
+-      dy = xy.y - g.y;
++  function canvasMove(e: PointerEvent<HTMLDivElement>) {
++    const g = gesture.current, c = canvas.current;
++    if (!g || g.pointer !== e.pointerId || !c) return;
++    const xy = coords(e), dx = xy.x - g.x, dy = xy.y - g.y;
+     if (Math.abs(dx) + Math.abs(dy) < 0.7 && !g.moved) return;
+     g.moved = true;
+-    const base = g.base;
+-    if (g.id)
+-      g.next = {
+-        ...base,
+-        layers: readLayers(base).map((l) =>
+-          l.id === g.id
+-            ? {
+-                ...l,
+-                pos: {
+-                  x: clamp(l.pos.x + dx, 0, 100),
+-                  y: clamp(l.pos.y + dy, 0, 100),
+-                },
+-              }
+-            : l,
+-        ),
+-      };
+-    else if (base.zoom > 1)
+-      g.next = {
+-        ...base,
+-        pan: {
+-          x: clamp(base.pan.x - dx / (base.zoom - 1), -50, 50),
+-          y: clamp(base.pan.y - dy / (base.zoom - 1), -50, 50),
+-        },
+-      };
++    const base = g.base, selected = readLayers(base).find(l => l.id === g.id);
++    if (selected) {
++      if (g.transform) {
++        const { x, y } = g.transform;
++        const ax = g.x * c.width / 100 - x, ay = g.y * c.height / 100 - y;
++        const bx = xy.x * c.width / 100 - x, by = xy.y * c.height / 100 - y;
++        const scale = Math.hypot(bx, by) / Math.max(1, Math.hypot(ax, ay));
++        const degrees = selected.angle + (Math.atan2(by, bx) - Math.atan2(ay, ax)) * 180 / Math.PI;
++        const angle = (degrees + 540) % 360 - 180;
++        g.next = applyAppearance(base, selected, {
++          style: { size: clamp(selected.style.size * scale, 2, 18) },
++          width: clamp(selected.width * scale, 8, 140),
++          angle: Math.abs(angle) < 3 ? 0 : angle,
++        }, singleCaption);
++      } else {
++        const text = selected.kind === "text" || selected.kind === "caption";
++        const snap = (value: number) => text && Math.abs(value - 50) < 1.5 ? 50 : clamp(value, 0, 100);
++        g.next = applyAppearance(base, selected, {
++          pos: { x: snap(selected.pos.x + dx), y: snap(selected.pos.y + dy) },
++        }, singleCaption);
++      }
++    } else if (base.zoom > 1) {
++      g.next = { ...base, pan: { x: clamp(base.pan.x - dx / (base.zoom - 1), -50, 50),
++        y: clamp(base.pan.y - dy / (base.zoom - 1), -50, 50) } };
++    }
+     setDraft(g.next);
+   }
+-  function canvasUp(e: PointerEvent<HTMLCanvasElement>, cancel = false) {
++  function canvasUp(e: PointerEvent<HTMLDivElement>, cancel = false) {
+     const g = gesture.current;
+     if (!g || g.pointer !== e.pointerId) return;
+     gesture.current = null;
+-    if (cancel) setDraft(null);
+-    else if (g.moved) commit(g.next);
+-    else if (g.id) {
+-      const l = layers.find((x) => x.id === g.id);
+-      if (l) showLayer(l);
++    if (cancel) { setDraft(null); return; }
++    const selected = readLayers(g.base).find(l => l.id === g.id);
++    if (g.moved) {
++      commit(g.next);
++      if (selected?.kind === "caption") setCueTools(true);
++    } else if (selected && !g.transform && !(textDock && selected.id === layerId)) {
++      showLayer(selected);
+     }
+   }
+   function recordCase(n: Correction, next?: Edit) {
+@@ -738,6 +905,11 @@ export function Editor({
+   }
+   useEffect(() => {
+     function keyboard(e: KeyboardEvent) {
++      if (e.key === "Escape" && textDock) {
++        e.preventDefault();
++        back();
++        return;
++      }
+       if (
+         panel ||
+         /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
+@@ -751,77 +923,185 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -1076,11 +1407,69 @@ index e3563c9..ca0f742 100644
      window.addEventListener("keydown", keyboard);
      return () => window.removeEventListener("keydown", keyboard);
 -  }, [panel, past, future, p, limit, pos]);
-+  }, [panel, past, future, p, limit, pos, starting, playing, source]);
++  }, [panel, past, future, p, limit, pos, starting, playing, source, textDock, sampleTarget]);
    const errors = error && (
      <p role="alert" className="me-error">
        {error}
-@@ -769,7 +876,7 @@ export function Editor({
+     </p>
+   );
++  const cueIndex = transcript.findIndex(entry => entry.cue.id === layerId);
++  const inspector = panel === "layer" && layer && (
++    <LayerInspector
++      key={layer.kind}
++      layer={layer}
++      edit={edit}
++      duration={limit}
++      sourceTime={cueTime}
++      fonts={fonts}
++      patch={changeLayer}
++      drop={removeLayer}
++      copy={copyLayer}
++      done={closePanel}
++      appearance={changeAppearance}
++      pickFrame={channel => { pause(); setError(""); setSampleTarget(channel); }}
++      changeEdit={commit}
++      single={singleCaption}
++      setSingle={setSingleCaption}
++      tab={inspectorTab}
++      setTab={setInspectorTab}
++      ordinal={cueIndex >= 0 ? (cueIndex + 1) + " / " + transcript.length : undefined}
++      previous={cueIndex > 0 ? () => showLayer(transcript[cueIndex - 1].cue, true, inspectorTab) : undefined}
++      next={cueIndex >= 0 && cueIndex + 1 < transcript.length ? () => showLayer(transcript[cueIndex + 1].cue, true, inspectorTab) : undefined}
++      split={() => {
++        commit(splitCaption(edit, layer.id, cueTime));
++        closePanel();
++      }}
++      canMerge={!!nextCue}
++      merge={() => {
++        if (nextCue)
++          changeLayers(
++            layers
++              .filter((x) => x.id !== nextCue.id)
++              .map((x) =>
++                x.id === layer.id
++                  ? {
++                      ...x,
++                      end: nextCue.end,
++                      text: [x.text, nextCue.text]
++                        .filter(Boolean)
++                        .join(" "),
++                    }
++                  : x,
++              ),
++          );
++      }}
++    />
++  );
++  function openCaptionStyles() {
++    const current = transcript.find(entry => entry.start <= pos && pos < entry.end) ?? transcript[0];
++    if (current) showLayer(current.cue, true, "presets");
++    else open("styles");
++  }
+   return (
+-    <div className={"me-editor" + (expanded ? " expanded" : "")}>
++    <div className={"me-editor" + (textDock ? " editing-text" : expanded ? " expanded" : "")}>
+       <header className="me-head">
          <button aria-label="В студию" onClick={exit}>
            <SvgIcon src={closeIcon} />
          </button>
@@ -1089,8 +1478,12 @@ index e3563c9..ca0f742 100644
            Экспорт
          </button>
        </header>
-@@ -778,6 +885,46 @@ export function Editor({
+       <div className="me-monitor">
+         <div
            className="me-frame"
++          onPointerDown={canvasDown} onPointerMove={canvasMove}
++          onPointerUp={e => canvasUp(e)} onPointerCancel={e => canvasUp(e, true)}
++          onLostPointerCapture={e => canvasUp(e, true)}
            style={{ backgroundImage: 'url("' + p.poster + '")' }}
          >
 +          <video
@@ -1136,9 +1529,32 @@ index e3563c9..ca0f742 100644
            <canvas
              ref={canvas}
              width="540"
-@@ -789,21 +936,18 @@ export function Editor({
-             onPointerCancel={(e) => canvasUp(e, true)}
+             height="960"
+             aria-label="Превью ролика с перетаскиваемыми слоями"
+-            onPointerDown={canvasDown}
+-            onPointerMove={canvasMove}
+-            onPointerUp={(e) => canvasUp(e)}
+-            onPointerCancel={(e) => canvasUp(e, true)}
            />
++          {sampleTarget && <button className="me-eyedropper" aria-label="Выбрать цвет на кадре"
++            onPointerDown={event => event.stopPropagation()}
++            onClick={event => {
++              const r = event.currentTarget.getBoundingClientRect();
++              sampleFrame(event.detail ? (event.clientX - r.left) / r.width : .5,
++                event.detail ? (event.clientY - r.top) / r.height : .5);
++            }}/>}
++          <div className="me-selection" ref={selectionBox} hidden>
++            <button type="button" className="me-transform-grip" aria-label="Масштаб и поворот"
++              onClick={event => {
++                if (event.detail === 0 && layer) showLayer(layer, true, "layout");
++              }}><Maximize2 size={12}/></button>
++          </div>
++          {gesture.current?.moved && !gesture.current.transform && layer && (
++            <>
++              {layer.pos.x === 50 && <i className="me-guide vertical" />}
++              {layer.pos.y === 50 && <i className="me-guide horizontal" />}
++            </>
++          )}
          </div>
 +        {(converting || sequencePreview.preparing || mediaIssue || sequenceFailed) && (
 +          <div className="me-media-notice">
@@ -1167,9 +1583,17 @@ index e3563c9..ca0f742 100644
 -        onError={() => setError("Браузер не смог открыть видео.")}
 -      />
        <audio ref={bed} hidden preload="auto" />
-       <div className="me-transport">
+-      <div className="me-transport">
++      {sampleTarget ? <div className="me-picker-bar">
++        <span role="status">Коснись нужного цвета в кадре</span>
++        <button onClick={() => setSampleTarget(null)}>Отмена</button>
++      </div> : <div className="me-transport">
          <button
-@@ -814,14 +958,12 @@ export function Editor({
+           aria-label="Изменить размер превью"
+-          onClick={() => setExpanded(!expanded)}
++          onClick={() => { if (textDock) closePanel(); setExpanded(textDock || !expanded); }}
+         >
+           <SvgIcon src={expandIcon} />
          </button>
          <button
            className="me-play"
@@ -1189,7 +1613,26 @@ index e3563c9..ca0f742 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -847,8 +989,11 @@ export function Editor({
+@@ -840,15 +1120,28 @@ export function Editor({
+             <SvgIcon src={undoIcon} />
+           </button>
+         </div>
+-      </div>
+-      {!expanded && (
++      </div>}
++      {textDock && <section className="me-text-dock" aria-label="Редактор текста"
++        onPointerDownCapture={e => { if (sampleTarget) setSampleTarget(null);
++          if ((e.target as Element).matches('input[type="range"]')) {
++          rangeGesture.current = {}; (e.target as Element).setPointerCapture(e.pointerId);
++        } }}
++        onPointerUp={() => finishRange()} onPointerCancel={() => finishRange(true)}
++        onLostPointerCapture={() => finishRange()}>
++        {errors}
++        {inspector}
++      </section>}
++      {!expanded && !textDock && (
+         <div className="me-dock">
+           <MontageTimeline
              edit={edit}
              layers={layers}
              selected={selected}
@@ -1201,7 +1644,7 @@ index e3563c9..ca0f742 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1006,10 @@ export function Editor({
+@@ -861,7 +1154,10 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -1213,14 +1656,15 @@ index e3563c9..ca0f742 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,7 +1021,15 @@ export function Editor({
+@@ -873,7 +1169,16 @@ export function Editor({
                else setDraft(null);
              }}
            />
 -          <nav className="me-tools" aria-label="Инструменты монтажа">
++          {focusedCue && <CaptionScope single={singleCaption} change={setSingleCaption}/>}
 +          {focusedCue ? <nav className="me-tools" aria-label="Инструменты реплики">
 +            <button onClick={() => setCueTools(false)}><ArrowLeft /><span>Назад</span></button>
-+            <button onClick={() => open("layer")}><Type /><span>Изменить</span></button>
++            <button onClick={() => showLayer(focusedCue)}><Type /><span>Изменить</span></button>
 +            <button disabled={!/\S\s+\S/.test(focusedCue.text?.trim() ?? "") || cueTime - focusedCue.start < .05 || focusedCue.end - cueTime < .05}
 +              onClick={() => commit(splitCaption(edit, focusedCue.id, cueTime))}><Scissors /><span>Разделить</span></button>
 +            <button onClick={() => { changeLayers(layers.filter(l => l.id !== focusedCue.id)); setCueTools(false); }}>
@@ -1230,7 +1674,7 @@ index e3563c9..ca0f742 100644
              <button
                onClick={() => {
                  if (!selected) select(at.clip.id);
-@@ -895,7 +1051,7 @@ export function Editor({
+@@ -895,7 +1200,7 @@ export function Editor({
                <SvgIcon src={captionsIcon} />
                <span>Субтитры</span>
              </button>
@@ -1239,7 +1683,16 @@ index e3563c9..ca0f742 100644
          </div>
        )}
        {!panel && errors}
-@@ -1056,6 +1212,9 @@ export function Editor({
+@@ -923,7 +1228,7 @@ export function Editor({
+           if (f) void importSound(f);
+         }}
+       />
+-      {panel && (
++      {panel && !textDock && (
+         <Sheet
+           title={
+             panel === "layer" && layer
+@@ -1056,6 +1361,9 @@ export function Editor({
                <button className="me-secondary" onClick={() => open("quality")}>
                  Склейки и замечания
                </button>
@@ -1249,7 +1702,16 @@ index e3563c9..ca0f742 100644
                {chosen.flag && (
                  <button className="me-secondary" onClick={() => open("review")}>
                    Проверить повтор
-@@ -1076,7 +1235,9 @@ export function Editor({
+@@ -1065,7 +1373,7 @@ export function Editor({
+           )}
+           {panel === "text" && (
+             <>
+-              <button className="me-primary" onClick={() => open("styles")}>
++              <button className="me-primary" onClick={openCaptionStyles}>
+                 Оформление субтитров
+               </button>
+               {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
+@@ -1076,7 +1384,9 @@ export function Editor({
                    Вернуть субтитры из расшифровки
                  </button>
                ) : null}
@@ -1259,7 +1721,7 @@ index e3563c9..ca0f742 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,6 +1258,18 @@ export function Editor({
+@@ -1097,6 +1407,18 @@ export function Editor({
                />
              </>
            )}
@@ -1278,25 +1740,61 @@ index e3563c9..ca0f742 100644
            {panel === "styles" && (
              <StyleChooser edit={edit} change={commit} done={closePanel} />
            )}
-@@ -1123,7 +1296,7 @@ export function Editor({
-               layer={layer}
-               clips={clips}
-               duration={limit}
+@@ -1117,52 +1439,7 @@ export function Editor({
+               addMedia={() => overlayInput.current?.click()}
+             />
+           )}
+-          {panel === "layer" && layer && (
+-            <LayerInspector
+-              key={layer.id}
+-              layer={layer}
+-              clips={clips}
+-              duration={limit}
 -              sourceTime={at.clip.id === layer.anchor ? at.source : -1}
-+              sourceTime={cueTime}
-               fonts={fonts}
-               patch={changeLayer}
-               drop={removeLayer}
-@@ -1139,7 +1312,7 @@ export function Editor({
-                 )
-               }
-               split={() => {
+-              fonts={fonts}
+-              patch={changeLayer}
+-              drop={removeLayer}
+-              copy={copyLayer}
+-              done={closePanel}
+-              applyAll={() =>
+-                changeLayers(
+-                  layers.map((l) =>
+-                    l.kind === "caption"
+-                      ? { ...l, style: { ...layer.style } }
+-                      : l,
+-                  ),
+-                )
+-              }
+-              split={() => {
 -                commit(splitCaption(edit, layer.id, at.source));
-+                commit(splitCaption(edit, layer.id, cueTime));
-                 closePanel();
-               }}
-               canMerge={!!nextCue}
-@@ -1302,9 +1475,7 @@ export function Editor({
+-                closePanel();
+-              }}
+-              canMerge={!!nextCue}
+-              merge={() => {
+-                if (nextCue)
+-                  changeLayers(
+-                    layers
+-                      .filter((x) => x.id !== nextCue.id)
+-                      .map((x) =>
+-                        x.id === layer.id
+-                          ? {
+-                              ...x,
+-                              end: nextCue.end,
+-                              text: [x.text, nextCue.text]
+-                                .filter(Boolean)
+-                                .join(" "),
+-                            }
+-                          : x,
+-                      ),
+-                  );
+-              }}
+-            />
+-          )}
++          {panel === "layer" && inspector}
+           {panel === "audio" && (
+             <>
+               <button
+@@ -1302,9 +1579,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -1307,7 +1805,7 @@ index e3563c9..ca0f742 100644
                }}
              />
            )}
-@@ -1365,15 +1536,16 @@ export function Editor({
+@@ -1365,15 +1640,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -1334,30 +1832,144 @@ index e3563c9..ca0f742 100644
                    <ImagePlus size={16} />
                    Сохранить кадр для обложки
 diff --git a/frontend/src/studio/LayerPanels.tsx b/frontend/src/studio/LayerPanels.tsx
-index f798018..720be21 100644
+index f798018..b65bb1b 100644
 --- a/frontend/src/studio/LayerPanels.tsx
 +++ b/frontend/src/studio/LayerPanels.tsx
-@@ -12,7 +12,7 @@ import {
+@@ -1,6 +1,8 @@
+ import { useEffect, useRef, useState } from "react";
+ import {
+   ArrowDown,
++  ChevronLeft,
++  ChevronRight,
+   ArrowUp,
+   Copy,
+   Eye,
+@@ -12,9 +14,26 @@ import {
    Type,
  } from "lucide-react";
  import { parseSRT, time, type Edit } from "./model";
 -import type { Layer, TextStyle } from "./layers";
-+import { sequence, type Layer, type TextStyle } from "./layers";
++import { sequence, type Layer, type Appearance } from "./layers";
  import type { Cue } from "./speech";
  import * as materialStore from "./studio-materials";
++import { Range } from "./Range";
++import { FontPicker, TextPaint, type PaintChannel } from "./TextPaint";
++import { StyleChooser } from "./StyleChooser";
++export { Range } from "./Range";
++
++export type InspectorTab = "content" | "font" | "style" | "layout" | "presets";
++
++export function CaptionScope({ single, change }: { single: boolean; change: (value: boolean) => void }) {
++  return <div className="me-scope-row">
++    <span>Оформление</span>
++    <label className="me-caption-scope">
++    <input type="checkbox" checked={single} onChange={event => change(event.target.checked)} />
++    Только выбранный блок
++    </label>
++  </div>;
++}
++
  export function useLibraryFonts() {
-@@ -78,7 +78,9 @@ export function LayerInspector({
+   const [fonts, setFonts] = useState<{ name: string; family: string }[]>([]);
+   useEffect(() => {
+@@ -50,61 +69,70 @@ export function useLibraryFonts() {
+ }
+ export function LayerInspector({
+   layer: l,
+-  clips,
++  edit,
+   duration,
+   sourceTime,
+   fonts,
+   patch,
+   copy,
+   drop,
+-  applyAll,
++  appearance, pickFrame, changeEdit, single, setSingle, tab, setTab, previous, next, ordinal,
+   split,
+   merge,
+   canMerge,
+   done,
+ }: {
+   layer: Layer;
+-  clips: Edit["clips"];
++  edit: Edit;
+   duration: number;
+   sourceTime: number;
+   fonts: ReturnType<typeof useLibraryFonts>;
+   patch: (p: Partial<Layer>) => void;
+   copy: () => void;
+   drop: () => void;
+-  applyAll: () => void;
++  appearance: (patch: Appearance) => void;
++  pickFrame: (channel: PaintChannel) => void;
++  changeEdit: (edit: Edit) => void;
++  single: boolean;
++  setSingle: (single: boolean) => void;
++  tab: InspectorTab;
++  setTab: (tab: InspectorTab) => void;
++  previous?: () => void;
++  next?: () => void;
++  ordinal?: string;
+   split: () => void;
+   merge: () => void;
+   canMerge: boolean;
    done: () => void;
  }) {
    const isText = l.kind === "text" || l.kind === "caption",
 -    anchor = clips.find((c) => c.id === l.anchor),
-+    slot = sequence(clips).find(s => s.clip.id === l.anchor),
++    slot = sequence(edit.clips).find(s => s.clip.id === l.anchor),
 +    anchor = slot?.clip,
 +    shift = slot ? slot.start - slot.clip.start : 0,
      lo = anchor?.start ?? 0,
      hi = anchor?.end ?? duration;
-   const [tab, setTab] = useState<"content" | "style" | "layout">("content");
-@@ -124,25 +126,25 @@ export function LayerInspector({
+-  const [tab, setTab] = useState<"content" | "style" | "layout">("content");
+-  const style = (p: Partial<TextStyle>) =>
+-    patch({ style: { ...l.style, ...p } });
++  const caption = l.kind === "caption";
++  const tabs: [InspectorTab, string][] = [["content", isText ? "Текст" : "Файл"]];
++  if (isText) tabs.push(["font", "Шрифт"], ["style", "Стиль"]);
++  tabs.push(["layout", "Положение"]);
++  if (caption) tabs.push(["presets", "Шаблоны"]);
+   return (
+     <div className="me-inspector">
+-      <div className="me-segments">
+-        {(["content", ...(isText ? ["style"] : []), "layout"] as const).map(
+-          (s) => (
+-            <button
+-              key={s}
+-              aria-pressed={tab === s}
+-              onClick={() => setTab(s as typeof tab)}
+-            >
+-              {
+-                {
+-                  content: isText ? "Текст" : "Файл",
+-                  style: "Стиль",
+-                  layout: "Положение",
+-                }[s]
+-              }
+-            </button>
+-          ),
+-        )}
++      {isText && <header className="me-text-head">
++        <strong>{caption ? "Субтитры" : "Текст"}</strong>
++        {caption && <div className="me-cue-nav">
++          <button aria-label="Предыдущая реплика" disabled={!previous} onClick={previous}><ChevronLeft size={18}/></button>
++          <span>{ordinal}</span>
++          <button aria-label="Следующая реплика" disabled={!next} onClick={next}><ChevronRight size={18}/></button>
++        </div>}
++        <button className="me-text-done" onClick={done}>Готово</button>
++      </header>}
++      {caption && <CaptionScope single={single} change={setSingle}/>}
++      <div className="me-segments" aria-label="Инструменты текста">
++        {tabs.map(([id, label]) => <button key={id} aria-pressed={tab === id}
++          onClick={() => setTab(id)}>{label}</button>)}
+       </div>
++      <div className="me-inspector-body" key={tab}>
+       {tab === "content" && (
+         <>
+           {isText ? (
+@@ -124,25 +152,25 @@ export function LayerInspector({
              <TimeField
                key={l.id + "a"}
                title="Начало, с"
@@ -1392,7 +2004,216 @@ index f798018..720be21 100644
                  }
                  onClick={split}
                >
-@@ -455,6 +457,7 @@ export function LayerList({
+@@ -155,109 +183,9 @@ export function LayerInspector({
+           )}
+         </>
+       )}
+-      {tab === "style" && (
+-        <>
+-          <label>
+-            Шрифт
+-            <select
+-              value={l.style.font}
+-              onChange={(e) => style({ font: e.target.value })}
+-            >
+-              {["Inter", "Georgia", "Arial", "Courier New"].map((s) => (
+-                <option key={s}>{s}</option>
+-              ))}
+-              {fonts.map((f) => (
+-                <option key={f.family} value={f.family}>
+-                  {f.name}
+-                </option>
+-              ))}
+-            </select>
+-          </label>
+-          <Range
+-            title="Размер текста"
+-            value={l.style.size}
+-            min={2}
+-            max={18}
+-            step={0.25}
+-            set={(size) => style({ size })}
+-          />
+-          <div className="me-inline">
+-            <button
+-              aria-pressed={l.style.bold}
+-              onClick={() => style({ bold: !l.style.bold })}
+-            >
+-              <b>Жирный</b>
+-            </button>
+-            <button
+-              aria-pressed={l.style.italic}
+-              onClick={() => style({ italic: !l.style.italic })}
+-            >
+-              <em>Курсив</em>
+-            </button>
+-            <button
+-              aria-pressed={l.style.outline}
+-              onClick={() => style({ outline: !l.style.outline })}
+-            >
+-              Обводка
+-            </button>
+-          </div>
+-          <div className="me-pair">
+-            <label>
+-              Цвет текста
+-              <input
+-                aria-label="Цвет текста"
+-                type="color"
+-                value={l.style.color}
+-                onChange={(e) => style({ color: e.target.value })}
+-              />
+-            </label>
+-            <label>
+-              Цвет подложки
+-              <input
+-                aria-label="Цвет подложки"
+-                type="color"
+-                value={
+-                  l.style.background === "transparent"
+-                    ? "#141414"
+-                    : l.style.background
+-                }
+-                onChange={(e) => style({ background: e.target.value })}
+-              />
+-            </label>
+-          </div>
+-          <div className="me-inline">
+-            <button
+-              aria-pressed={l.style.background !== "transparent"}
+-              onClick={() =>
+-                style({
+-                  background:
+-                    l.style.background === "transparent"
+-                      ? "#141414"
+-                      : "transparent",
+-                })
+-              }
+-            >
+-              Подложка
+-            </button>
+-            <select
+-              aria-label="Выравнивание текста"
+-              value={l.style.align}
+-              onChange={(e) =>
+-                style({ align: e.target.value as TextStyle["align"] })
+-              }
+-            >
+-              <option value="left">По левому краю</option>
+-              <option value="center">По центру</option>
+-              <option value="right">По правому краю</option>
+-            </select>
+-          </div>
+-          {l.kind === "caption" && (
+-            <button className="me-secondary" onClick={applyAll}>
+-              Применить стиль ко всем репликам
+-            </button>
+-          )}
+-        </>
+-      )}
++      {tab === "font" && <FontPicker layer={l} fonts={fonts} change={appearance}/>}
++      {tab === "style" && <TextPaint pickFrame={pickFrame} layer={l} animation={l.animation ?? edit.animation} change={appearance}/>}
++      {tab === "presets" && <StyleChooser edit={edit} selectedId={l.id} onlyId={single ? l.id : undefined} change={changeEdit}/>}
+       {tab === "layout" && (
+         <>
+           <Range
+@@ -265,39 +193,39 @@ export function LayerInspector({
+             min={0}
+             max={100}
+             value={l.pos.x}
+-            set={(x) => patch({ pos: { ...l.pos, x } })}
++            set={(x) => appearance({ pos: { x } })}
+           />
+           <Range
+             title="По вертикали"
+             min={0}
+             max={100}
+             value={l.pos.y}
+-            set={(y) => patch({ pos: { ...l.pos, y } })}
++            set={(y) => appearance({ pos: { y } })}
+           />
+           <Range
+             title="Ширина"
+             min={8}
+             max={140}
+             value={l.width}
+-            set={(width) => patch({ width })}
++            set={(width) => appearance({ width })}
+           />
+           <Range
+             title="Поворот"
+             min={-180}
+             max={180}
+             value={l.angle}
+-            set={(angle) => patch({ angle })}
++            set={(angle) => appearance({ angle })}
+           />
+           <Range
+             title="Непрозрачность"
+             min={0}
+             max={100}
+             value={Math.round(l.opacity * 100)}
+-            set={(v) => patch({ opacity: v / 100 })}
++            set={(v) => appearance({ opacity: v / 100 })}
+           />
+         </>
+       )}
+-      <div className="me-inline">
++      {(!isText || tab === "content") && <div className="me-inline">
+         <button onClick={copy}>
+           <Copy size={15} />
+           Копировать
+@@ -306,9 +234,8 @@ export function LayerInspector({
+           <Trash2 size={15} />
+           Удалить
+         </button>
+-        <button className="me-primary" onClick={done}>
+-          Готово
+-        </button>
++        {!isText && <button className="me-primary" onClick={done}>Готово</button>}
++      </div>}
+       </div>
+     </div>
+   );
+@@ -350,37 +277,6 @@ function TimeField({
+     </label>
+   );
+ }
+-export function Range({
+-  title,
+-  value,
+-  min,
+-  max,
+-  step = 1,
+-  set,
+-}: {
+-  title: string;
+-  value: number;
+-  min: number;
+-  max: number;
+-  step?: number;
+-  set: (v: number) => void;
+-}) {
+-  return (
+-    <label className="me-range">
+-      {title}
+-      <output>{+value.toFixed(2)}</output>
+-      <input
+-        aria-label={title}
+-        type="range"
+-        min={min}
+-        max={max}
+-        step={step}
+-        value={value}
+-        onChange={(e) => set(+e.target.value)}
+-      />
+-    </label>
+-  );
+-}
+ export function LayerList({
+   layers,
+   select,
+@@ -455,6 +351,7 @@ export function LayerList({
    );
  }
  export function CaptionsPanel({
@@ -1400,7 +2221,7 @@ index f798018..720be21 100644
    layers,
    pick,
    add,
-@@ -464,6 +467,7 @@ export function CaptionsPanel({
+@@ -464,6 +361,7 @@ export function CaptionsPanel({
    cancelStart = false,
  }: {
    layers: Layer[];
@@ -1408,7 +2229,7 @@ index f798018..720be21 100644
    pick: (l: Layer) => void;
    add: () => void;
    src: string;
-@@ -498,7 +502,7 @@ export function CaptionsPanel({
+@@ -498,7 +396,7 @@ export function CaptionsPanel({
      setBusy("Читаем звук");
      try {
        const { transcribe } = await import("./speech");
@@ -1417,7 +2238,7 @@ index f798018..720be21 100644
        if (!c.signal.aborted) got(cues);
      } catch (e) {
        if (!c.signal.aborted) err((e as Error).message);
-@@ -552,7 +556,7 @@ export function CaptionsPanel({
+@@ -552,7 +450,7 @@ export function CaptionsPanel({
          <div className="me-box">
            <p>
              Whisper распознаёт звук на устройстве. При первом запуске
@@ -1426,7 +2247,7 @@ index f798018..720be21 100644
            </p>
            <label>
              Язык
-@@ -618,9 +622,9 @@ export function CaptionsPanel({
+@@ -618,9 +516,9 @@ export function CaptionsPanel({
          </div>
        )}
        {error && <p role="alert">{error}</p>}
@@ -1900,6 +2721,43 @@ index 546fd6a..431ad09 100644
        {removed.map((d) => (
          <div key={d.id} className="me-decision">
            <span>
+diff --git a/frontend/src/studio/Range.tsx b/frontend/src/studio/Range.tsx
+new file mode 100644
+index 0000000..e4170e1
+--- /dev/null
++++ b/frontend/src/studio/Range.tsx
+@@ -0,0 +1,31 @@
++export function Range({
++  title,
++  value,
++  min,
++  max,
++  step = 1,
++  set,
++}: {
++  title: string;
++  value: number;
++  min: number;
++  max: number;
++  step?: number;
++  set: (v: number) => void;
++}) {
++  return (
++    <label className="me-range">
++      {title}
++      <output>{+value.toFixed(2)}</output>
++      <input
++        aria-label={title}
++        type="range"
++        min={min}
++        max={max}
++        step={step}
++        value={value}
++        onChange={(e) => set(+e.target.value)}
++      />
++    </label>
++  );
++}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
 index 8829538..0b158cf 100644
 --- a/frontend/src/studio/StudioHome.tsx
@@ -2022,18 +2880,203 @@ index 8829538..0b158cf 100644
    return (
      <Button className="ms-back" onClick={onClick}>
 diff --git a/frontend/src/studio/StyleChooser.tsx b/frontend/src/studio/StyleChooser.tsx
-index 3b313aa..4766d8e 100644
+index 3b313aa..a060f2c 100644
 --- a/frontend/src/studio/StyleChooser.tsx
 +++ b/frontend/src/studio/StyleChooser.tsx
-@@ -42,7 +42,7 @@ export function StyleChooser({
+@@ -1,5 +1,6 @@
+ import { useEffect, useState } from "react";
+ import { Check, BookmarkPlus } from "lucide-react";
++import { captionAppearance } from "./layers";
+ import { getPresets, putPreset } from "./service";
+ import { applyStyle, builtins, captureStyle, type Preset } from "./styles";
+ import type { Edit } from "./model";
+@@ -8,10 +9,14 @@ export function StyleChooser({
+   edit,
+   change,
+   done,
++  selectedId,
++  onlyId,
+ }: {
+   edit: Edit;
+   change: (e: Edit) => void;
+-  done: () => void;
++  done?: () => void;
++  selectedId?: string;
++  onlyId?: string;
+ }) {
+   const [custom, setCustom] = useState<Preset[]>([]),
+     [name, setName] = useState(""),
+@@ -30,10 +35,10 @@ export function StyleChooser({
+       return;
+     }
+     try {
+-      const p = captureStyle(edit, label);
++      const p = captureStyle(edit, label, selectedId);
+       await putPreset(p);
+       setCustom((old) => [...old.filter((x) => x.name !== label), p]);
+-      change({ ...edit, captionStyle: label });
++      if (!onlyId) change({ ...edit, captionStyle: label });
+       setName("");
+       setNaming(false);
+       setError("");
+@@ -41,14 +46,22 @@ export function StyleChooser({
+       setError((e as Error).message);
      }
    }
++  const sample = captureStyle(edit, "", selectedId);
++  function selected(p: Preset) {
++    return p.width === sample.width && p.pos.x === sample.pos.x && p.pos.y === sample.pos.y &&
++      (p.angle == null || p.angle === sample.angle) && (p.opacity == null || p.opacity === sample.opacity) &&
++      p.animation === sample.animation &&
++      Object.keys({...p.style, ...sample.style}).every(key =>
++        p.style[key as keyof Preset["style"]] === sample.style[key as keyof Preset["style"]]);
++  }
    return (
 -    <section className="me-styles">
 +    <section className="me-caption-styles">
        <div className="me-style-grid">
          {list.map((p) => (
            <button
+             key={p.name}
+-            aria-pressed={edit.captionStyle === p.name}
+-            onClick={() => change(applyStyle(edit, p))}
++            aria-pressed={selected(p)}
++            onClick={() => change(applyStyle(edit, p, onlyId))}
+           >
+             <span className="me-style-proof" aria-hidden="true">
+               <i
+@@ -67,24 +80,26 @@ export function StyleChooser({
+             </span>
+             <span>
+               {p.name}
+-              {edit.captionStyle === p.name && <Check size={14} />}
++              {selected(p) && <Check size={14} />}
+             </span>
+           </button>
+         ))}
+       </div>
+-      <label className="me-field">
++      {!selectedId && <label className="me-field">
+         Анимация
+         <select
+           value={edit.animation}
+-          onChange={(e) =>
+-            change({ ...edit, animation: e.target.value as Edit["animation"] })
+-          }
++          onChange={event => {
++            const animation = event.target.value as Edit["animation"];
++            change({ ...edit, animation, captionAppearance: { ...captionAppearance(edit), animation },
++              layers: edit.layers?.map(l => l.kind === "caption" ? { ...l, animation } : l) });
++          }}
+         >
+           {["Без анимации", "Появление", "Подъём"].map((v) => (
+             <option key={v}>{v}</option>
+           ))}
+         </select>
+-      </label>
++      </label>}
+       {naming ? (
+         <div className="me-inline">
+           <input
+@@ -105,9 +120,9 @@ export function StyleChooser({
+         </button>
+       )}
+       {error && <p role="alert">{error}</p>}
+-      <button className="me-primary" onClick={done}>
++      {done && <button className="me-primary" onClick={done}>
+         Готово
+-      </button>
++      </button>}
+     </section>
+   );
+ }
+diff --git a/frontend/src/studio/TextPaint.tsx b/frontend/src/studio/TextPaint.tsx
+new file mode 100644
+index 0000000..b26dbc2
+--- /dev/null
++++ b/frontend/src/studio/TextPaint.tsx
+@@ -0,0 +1,81 @@
++import { useState } from "react";
++import { AlignCenter, AlignLeft, AlignRight, Ban, Palette, Pipette } from "lucide-react";
++import { Range } from "./Range";
++import type { Appearance, Layer } from "./layers";
++import type { Edit } from "./model";
++
++type Props = { layer: Layer; change: (patch: Appearance) => void };
++
++export function FontPicker({ layer, change, fonts }: Props & { fonts: { name: string; family: string }[] }) {
++  const { style } = layer;
++  const families = ["Inter", "Georgia", "Arial", "Courier New"].map(family => ({ name: family, family }));
++  return <>
++    <div className="me-font-grid">
++      {[...families, ...fonts].map(f => <button key={f.family} style={{ fontFamily: f.family }}
++        aria-pressed={style.font === f.family} onClick={() => change({ style: { font: f.family } })}>{f.name}</button>)}
++    </div>
++    <div className="me-type-tools">
++      <button aria-pressed={style.bold} onClick={() => change({ style: { bold: !style.bold } })}><b>Жирный</b></button>
++      <button aria-pressed={style.italic} onClick={() => change({ style: { italic: !style.italic } })}><i>Курсив</i></button>
++      <div className="me-alignment">
++        {([["left", AlignLeft, "По левому краю"], ["center", AlignCenter, "По центру"], ["right", AlignRight, "По правому краю"]] as const)
++          .map(([align, Icon, label]) => <button key={align} aria-label={label} aria-pressed={style.align === align}
++            onClick={() => change({ style: { align } })}><Icon size={18}/></button>)}
++      </div>
++    </div>
++    <Range title="Размер текста" value={style.size} min={2} max={18} step={0.25}
++      set={size => change({ style: { size } })}/>
++  </>;
++}
++
++const channels = { color: "Текст", strokeColor: "Обводка", background: "Подложка", shadowColor: "Тень" };
++export type PaintChannel = keyof typeof channels;
++
++export function paintColor(channel: PaintChannel, color: string): Appearance {
++  if (channel === "strokeColor") {
++    return { style: color === "transparent" ? { outline: false } : { outline: true, strokeColor: color } };
++  }
++  return { style: { [channel]: color } };
++}
++const palette = [
++  ["#ffffff", "Белый"], ["#121212", "Чёрный"], ["#ffe46b", "Жёлтый"],
++  ["#ff887b", "Коралловый"], ["#c1afff", "Сиреневый"], ["#83d8ff", "Голубой"], ["#86e4aa", "Мятный"],
++];
++
++export function TextPaint({ layer, animation, change, pickFrame }: Props & {
++  animation: Edit["animation"];
++  pickFrame: (channel: PaintChannel) => void;
++}) {
++  const [channel, setChannel] = useState<PaintChannel>("color");
++  const { style } = layer;
++  const value = channel === "strokeColor"
++    ? style.outline ? style.strokeColor ?? "#121212" : "transparent"
++    : style[channel] ?? "transparent";
++  function paint(color: string) {
++    change(paintColor(channel, color));
++  }
++  return <>
++    <div className="me-paint-tabs" role="group" aria-label="Элемент оформления">
++      {(Object.keys(channels) as PaintChannel[]).map(id => <button key={id} aria-pressed={channel === id}
++        onClick={() => setChannel(id)}>{channels[id]}</button>)}
++    </div>
++    <div className="me-palette" role="group" aria-label={channels[channel]}>
++      {channel !== "color" && <button aria-label="Убрать цвет" aria-pressed={value === "transparent"}
++        onClick={() => paint("transparent")}><Ban size={18}/></button>}
++      <button aria-label="Взять цвет из кадра" title="Взять цвет из кадра" onClick={() => pickFrame(channel)}><Pipette size={17}/></button>
++      <label className="me-custom-color" title="Свой цвет"><Palette size={18}/>
++        <input type="color" aria-label={"Свой цвет · " + channels[channel]} value={value === "transparent" ? "#ffffff" : value}
++          onChange={event => paint(event.target.value)} />
++      </label>
++      {palette.map(([hex, name]) => <button key={hex} style={{ "--swatch": hex } as React.CSSProperties}
++        aria-label={name} aria-pressed={value.toLowerCase() === hex} onClick={() => paint(hex)}/>)}
++    </div>
++    {channel === "strokeColor" && <Range title="Толщина обводки" min={1} max={25} step={0.5}
++      value={style.strokeWidth ?? 9.5} set={strokeWidth => change({ style: { outline: true, strokeWidth } })}/>}
++    {layer.kind === "caption" && <label className="me-anim-field">Анимация
++      <select value={animation} onChange={event => change({ animation: event.target.value as Edit["animation"] })}>
++        {["Без анимации", "Появление", "Подъём"].map(item => <option key={item}>{item}</option>)}
++      </select>
++    </label>}
++  </>;
++}
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
 new file mode 100644
 index 0000000..487ca43
@@ -2255,9 +3298,16 @@ index 0000000..487ca43
 +  }
 +};
 diff --git a/frontend/src/studio/auto-edit.ts b/frontend/src/studio/auto-edit.ts
-index 9267a47..d5e2016 100644
+index 9267a47..b06da57 100644
 --- a/frontend/src/studio/auto-edit.ts
 +++ b/frontend/src/studio/auto-edit.ts
+@@ -1,5 +1,5 @@
+ import policy from "./montage-policy.json";
+-import { readLayers, makeLayer } from "./layers";
++import { captionAppearance, readLayers, makeLayer } from "./layers";
+ import { type Edit, type Project, type Rules, type Clip, uid } from "./model";
+ 
+ export type Word = {
 @@ -12,6 +12,8 @@ export type Recognition = {
    window: number;
    words: Word[];
@@ -2508,7 +3558,28 @@ index 9267a47..d5e2016 100644
      return groups.map((g) => ({
        ...makeLayer(
          "caption",
-@@ -291,26 +411,3 @@ export function restoreCut(
+@@ -269,18 +389,9 @@ export function restoreCut(
+     next.splice(index < 0 ? next.length : index, 0, c);
+   }
+   const old = readLayers(edit),
+-    template = old.find((l) => l.kind === "caption");
++    template = captionAppearance(edit);
+   const extra = withCaptions
+-    ? captions(words, added).map((l) =>
+-        template
+-          ? {
+-              ...l,
+-              pos: template.pos,
+-              width: template.width,
+-              style: template.style,
+-            }
+-          : l,
+-      )
++    ? captions(words, added).map(l => ({ ...l, ...template }))
+     : [];
+   return {
+     ...edit,
+@@ -291,26 +402,3 @@ export function restoreCut(
      ),
    };
  }
@@ -2603,7 +3674,7 @@ index e5c6450..9b3a154 100644
      </div>
    );
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..5360ce2 100644
+index 9b0b1c5..82a46eb 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,4 @@
@@ -2633,11 +3704,38 @@ index 9b0b1c5..5360ce2 100644
            task = eventAfter(
              el,
              "loadeddata",
-@@ -246,30 +246,33 @@ export function paintScene(
+@@ -204,14 +204,22 @@ function drawText(
+     style.align === "center"
+       ? 0
+       : (style.align === "left" ? -1 : 1) * (boxW / 2 - fs * 0.21);
+-  ctx.strokeStyle = "#121212";
+-  ctx.lineWidth = fs * 0.095;
++  ctx.strokeStyle = style.strokeColor ?? "#121212";
++  ctx.lineWidth = fs * (style.strokeWidth ?? 9.5) / 100;
+   ctx.lineJoin = "round";
+   ctx.fillStyle = style.color;
+   let firstWord = 0;
+   lines.forEach((s, i) => {
+     const y = (i - (lines.length - 1) / 2) * lineHeight;
+-    if (style.outline) ctx.strokeText(s, x, y);
++    if (style.shadowColor && style.shadowColor !== "transparent") {
++      ctx.save();
++      ctx.shadowColor = style.shadowColor;
++      ctx.shadowBlur = fs * 0.12;
++      ctx.shadowOffsetY = fs * 0.08;
++      ctx.fillText(s, x, y);
++      ctx.restore();
++    }
++    if (style.outline && ctx.lineWidth > 0) ctx.strokeText(s, x, y);
+     ctx.fillText(s, x, y);
+     const words = s.split(/\s+/);
+     const index = activeIndex - firstWord;
+@@ -246,47 +254,56 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
 +  drawBase = true,
++  editingId = "",
  ) {
    const { width: w, height: h } = ctx.canvas,
      e = p.edit;
@@ -2686,11 +3784,134 @@ index 9b0b1c5..5360ce2 100644
    for (const l of layers) {
      if (!activeLayer(l, clip, source, t)) continue;
      const x = (w * l.pos.x) / 100,
+       y = (h * l.pos.y) / 100,
+       width = (w * l.width) / 100;
+     let bw = width,
+-      bh = 0;
++      bh = 0,
++      rise = 0;
+     ctx.save();
+     ctx.translate(x, y);
+     ctx.rotate((l.angle * Math.PI) / 180);
+     ctx.globalAlpha = l.opacity;
+     if (l.kind === "caption" || l.kind === "text") {
+       // Older saved projects can carry an entrance animation.
+-      if (l.kind === "caption" && e.animation !== "Без анимации") {
+-        const f = Math.max(0, Math.min(1, (source - l.start) / 0.22));
++      const animation = l.animation ?? e.animation;
++      if (l.kind === "caption" && l.id !== editingId && animation !== "Без анимации") {
++        const f = Math.max(0, Math.min(1, ((l.anchor ? source : t) - l.start) / 0.22));
+         ctx.globalAlpha *= f;
+-        if (e.animation === "Подъём") ctx.translate(0, (1 - f) * w * 0.03);
++        if (animation === "Подъём") {
++          rise = (1 - f) * w * 0.03;
++          ctx.translate(0, rise);
++        }
+       }
+       const words =
+         l.kind === "caption" && l.style.highlight
+@@ -320,7 +337,10 @@ export function paintScene(
+       }
+     }
+     ctx.restore();
+-    if (bh) bounds.push({ id: l.id, x, y, w: bw, h: bh, angle: l.angle });
++    if (bh) {
++      const radians = l.angle * Math.PI / 180;
++      bounds.push({ id: l.id, x: x - rise * Math.sin(radians), y: y + rise * Math.cos(radians), w: bw, h: bh, angle: l.angle });
++    }
+   }
+   return bounds;
+ }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..b38df0b 100644
+index 897144b..f9a40e4 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
-@@ -231,18 +231,25 @@ export function importCaptions(
+@@ -16,6 +16,9 @@ export type TextStyle = {
+   color: string;
+   background: string;
+   outline: boolean;
++  strokeColor?: string;
++  strokeWidth?: number;
++  shadowColor?: string;
+   align: "left" | "center" | "right";
+   bold: boolean;
+   italic: boolean;
+@@ -33,6 +36,7 @@ export type Layer = {
+   angle: number;
+   opacity: number;
+   hidden: boolean;
++  animation?: Edit["animation"];
+   style: TextStyle;
+   text?: string;
+   src?: string;
+@@ -106,6 +110,46 @@ export function readLayers(edit: Edit): Layer[] {
+       });
+   return layers;
+ }
++export type Appearance = Partial<Pick<Layer, "width" | "angle" | "opacity" | "animation">> & {
++  pos?: Partial<Position>;
++  style?: Partial<TextStyle>;
++};
++
++export type CaptionAppearance = Pick<Layer, "style" | "pos" | "width" | "opacity" | "angle" | "animation">;
++
++export function captionAppearance(edit: Edit): CaptionAppearance {
++  if (edit.captionAppearance) return edit.captionAppearance;
++  const first = readLayers(edit).find(layer => layer.kind === "caption");
++  return {
++    style: first?.style ?? defaultStyle, pos: first?.pos ?? edit.caption,
++    width: first?.width ?? 84, angle: first?.angle ?? 0, opacity: first?.opacity ?? 1,
++    animation: first?.animation ?? edit.animation,
++  };
++}
++
++function withAppearance<T extends CaptionAppearance>(base: T, changes: Appearance): T {
++  const { pos, style, ...properties } = changes;
++  return {
++    ...base, ...properties,
++    ...(pos ? { pos: { ...base.pos, ...pos } } : {}),
++    ...(style ? { style: { ...base.style, ...style } } : {}),
++  };
++}
++
++export function applyAppearance(edit: Edit, selected: Layer, changes: Appearance, single: boolean): Edit {
++  const caption = selected.kind === "caption", shared = caption && !single;
++  const defaults = caption ? captionAppearance(edit) : undefined;
++  return {
++    ...edit,
++    ...(defaults ? { captionAppearance: shared ? withAppearance(defaults, changes) : defaults } : {}),
++    ...(shared && changes.pos ? { caption: { ...edit.caption, ...changes.pos } } : {}),
++    ...(shared && changes.animation ? { animation: changes.animation } : {}),
++    ...(shared ? { captionStyle: undefined } : {}),
++    layers: readLayers(edit).map(layer =>
++      layer.id === selected.id || (shared && layer.kind === "caption") ? withAppearance(layer, changes) : layer),
++  };
++}
++
+ export function sequence(clips: Clip[]) {
+   let offset = 0;
+   return clips.map((clip) => {
+@@ -209,7 +253,7 @@ export function importCaptions(
+   cues: { start: number; end: number; text: string }[],
+ ): Edit {
+   const old = readLayers(edit),
+-    template = old.find((l) => l.kind === "caption");
++    template = captionAppearance(edit);
+   const fresh = edit.clips.flatMap((c) =>
+     cues
+       .filter((q) => q.end > c.start && q.start < c.end)
+@@ -221,9 +265,7 @@ export function importCaptions(
+         ),
+         anchor: c.id,
+         text: q.text,
+-        ...(template
+-          ? { style: template.style, pos: template.pos, width: template.width }
+-          : {}),
++        ...template,
+       })),
+   );
+   return {
+@@ -231,18 +273,25 @@ export function importCaptions(
      layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
    };
  }
@@ -3103,9 +4324,17 @@ index bf10d8e..9ff36e1 100644
 -  }
 -}
 diff --git a/frontend/src/studio/model.ts b/frontend/src/studio/model.ts
-index b619ed9..9896b5b 100644
+index b619ed9..af56a0b 100644
 --- a/frontend/src/studio/model.ts
 +++ b/frontend/src/studio/model.ts
+@@ -1,6 +1,6 @@
+ import type { Decision, Word } from "./auto-edit";
+ import type { Correction } from "./quality";
+-import type { Layer, Sound } from "./layers";
++import type { CaptionAppearance, Layer, Sound } from "./layers";
+ import type { GradePlan } from "./grade-profile";
+ export type Rules = {
+   pauses: boolean;
 @@ -12,7 +12,7 @@ export type Rules = {
  };
  export const defaults: Rules = {
@@ -3115,6 +4344,14 @@ index b619ed9..9896b5b 100644
    takes: true,
    review: true,
    captions: true,
+@@ -32,6 +32,7 @@ export type Edit = {
+   layers?: Layer[];
+   decisions?: Decision[];
+   captionStyle?: string;
++  captionAppearance?: CaptionAppearance;
+   voiceVolume?: number;
+   gradePlan?: GradePlan;
+   sound?: Sound;
 diff --git a/frontend/src/studio/montage-policy.json b/frontend/src/studio/montage-policy.json
 index 2fdf456..7490e71 100644
 --- a/frontend/src/studio/montage-policy.json
@@ -3133,7 +4370,7 @@ index 2fdf456..7490e71 100644
    "minFalseStartConfidence": 0.9,
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
-index 5152c11..19e9007 100644
+index 5152c11..8560d99 100644
 --- a/frontend/src/studio/montage.css
 +++ b/frontend/src/studio/montage.css
 @@ -9,15 +9,15 @@ body:has(.me-editor) {
@@ -3418,7 +4655,7 @@ index 5152c11..19e9007 100644
    .me-editor .st-sheet .st-between {
      margin: 4px 0 8px;
    }
-@@ -831,6 +864,113 @@ body:has(.me-editor) {
+@@ -831,6 +864,310 @@ body:has(.me-editor) {
      transition: none;
    }
  }
@@ -3533,6 +4770,203 @@ index 5152c11..19e9007 100644
 +  color: #fff; background: #222; font: inherit; font-size: 16px; resize: vertical;
 +}
 +.me-transcript .me-primary { position: sticky; bottom: 0; }
++
++.me-editor.editing-text {
++  grid-template-rows: auto minmax(0, 1fr) 44px minmax(0, min(43%, 352px));
++}
++.me-frame { touch-action: none; }
++.me-selection {
++  position: absolute;
++  pointer-events: none;
++  border: 1px solid white;
++  border-radius: 2px;
++  box-shadow: 0 0 0 1px #0006;
++  box-sizing: content-box;
++  padding: 3px;
++}
++.me-selection[hidden] { display: none; }
++.me-transform-grip {
++  position: absolute;
++  bottom: 0;
++  right: 0;
++  transform: translate(50%, 50%);
++  display: grid;
++  place-items: center;
++  pointer-events: auto;
++  touch-action: none;
++  border: 0;
++  width: 36px;
++  height: 36px;
++  color: #141414;
++  background: transparent;
++  cursor: nwse-resize;
++}
++.me-transform-grip svg {
++  background: white;
++  border-radius: 50%;
++  box-sizing: content-box;
++  padding: 4px;
++  box-shadow: 0 1px 5px #0009;
++}
++.me-guide { position: absolute; background: #bac6ff; pointer-events: none; }
++.me-guide.vertical { left: 50%; inset-block: 0; width: 1px; }
++.me-guide.horizontal { top: 50%; inset-inline: 0; height: 1px; }
++.me-text-dock {
++  background: #1b1b1e;
++  border-top: 1px solid #343438;
++  border-radius: 18px 18px 0 0;
++  padding: 4px 14px max(6px, var(--me-bottom));
++  min-height: 0;
++  min-width: 0;
++}
++.me-text-dock .me-inspector {
++  display: flex;
++  flex-direction: column;
++  height: 100%;
++  min-width: 0;
++}
++.me-text-head, .me-cue-nav, .me-type-tools, .me-alignment, .me-paint-tabs, .me-palette {
++  display: flex;
++  align-items: center;
++}
++.me-text-head { justify-content: space-between; gap: 8px; }
++.me-text-head strong { font-size: 15px; }
++.me-text-head button {
++  min-height: 38px;
++  min-width: 36px;
++  border: 0;
++  background: transparent;
++  display: grid;
++  place-items: center;
++  color: white;
++}
++.me-text-head .me-text-done { color: #adbaff; font-weight: 650; }
++.me-cue-nav { color: #c4c4ca; font-size: 12px; font-variant-numeric: tabular-nums; }
++.me-cue-nav button:disabled { opacity: .3; }
++.me-caption-scope {
++  display: inline-flex;
++  align-items: center;
++  align-self: flex-start;
++  gap: 8px;
++  min-height: 34px;
++  font-size: 13px;
++  color: #ececf0;
++  cursor: pointer;
++}
++.me-caption-scope input { width: 17px; height: 17px; margin: 0; accent-color: #6981ff; }
++.me-scope-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
++.me-scope-row > span { color: #b7b7bf; font-size: 12px; }
++.me-dock > .me-scope-row { margin-inline: 16px; }
++.me-text-dock .me-segments {
++  margin: 0;
++  border-radius: 0;
++  border-bottom: 1px solid #36363a;
++  gap: 14px;
++  background: none;
++  padding: 0;
++  overflow-x: auto;
++  scrollbar-width: none;
++  flex-shrink: 0;
++}
++.me-text-dock .me-segments > button {
++  flex: none;
++  padding: 2px 0 0;
++  border-radius: 0;
++  border-bottom: 2px solid transparent;
++  font-size: 13px;
++  min-height: 38px;
++}
++.me-text-dock .me-segments > button[aria-pressed="true"] { border-color: #95a7ff; background: none; }
++.me-text-dock .me-inspector-body {
++  padding: 10px 0 8px;
++  flex: 1;
++  min-height: 0;
++  overflow-y: auto;
++  overscroll-behavior: contain;
++}
++.me-text-dock textarea, .me-text-dock select, .me-text-dock input[type="number"] {
++  width: 100%;
++  background: #28282d;
++  border: 1px solid #424249;
++  color: white;
++  border-radius: 9px;
++  font: inherit;
++  font-size: 16px;
++  padding: 7px 9px;
++}
++.me-text-dock textarea { min-height: 50px; resize: vertical; }
++.me-text-dock .me-inspector-body label:not(.me-custom-color) {
++  display: grid;
++  gap: 6px;
++  font-size: 12px;
++  color: #d3d3da;
++}
++.me-text-dock .me-range { margin: 6px 0 12px; }
++.me-text-dock .me-range input { width: 100%; accent-color: #869aff; min-height: 24px; }
++.me-font-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; }
++.me-font-grid button, .me-type-tools button, .me-paint-tabs button {
++  border: 1px solid transparent;
++  background: #2a2a2f;
++  border-radius: 8px;
++  min-height: 36px;
++  padding: 5px 8px;
++  color: #ebebf1;
++}
++.me-font-grid button { overflow-wrap: anywhere; font-size: 16px; }
++.me-type-tools { gap: 6px; margin: 10px 0; flex-wrap: wrap; }
++.me-alignment { gap: 2px; margin-left: auto; }
++.me-alignment button { display: grid; place-items: center; }
++.me-type-tools button, .me-paint-tabs button { font-size: 12px; }
++.me-paint-tabs { gap: 4px; flex-wrap: wrap; }
++.me-font-grid button[aria-pressed="true"], .me-type-tools button[aria-pressed="true"], .me-paint-tabs button[aria-pressed="true"] {
++  background: #343749;
++  border-color: #9babf7;
++  color: white;
++}
++.me-palette { gap: 3px; margin: 8px 0; overflow-x: auto; scrollbar-width: thin; }
++.me-palette button, .me-custom-color {
++  border: 1px solid transparent;
++  background: transparent;
++  color: white;
++  border-radius: 50%;
++  width: 34px;
++  height: 34px;
++  padding: 3px;
++  flex: none;
++  display: grid;
++  place-items: center;
++  position: relative;
++}
++.me-palette button[style]::before { content: ""; width: 24px; height: 24px; border-radius: 50%; background: var(--swatch); border: 1px solid #fff3; }
++.me-palette button[aria-pressed="true"] { border-color: white; }
++.me-custom-color input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
++.me-custom-color:focus-within { outline: 2px solid #aebeff; outline-offset: -2px; }
++.me-text-dock .me-inspector-body .me-anim-field { display: flex; align-items: center; justify-content: space-between; }
++.me-anim-field select { width: auto; }
++@media (max-height: 550px) {
++  .me-editor.editing-text { min-height: 0; grid-template-rows: auto minmax(0,1fr) 36px minmax(0,46%); }
++  .me-editor.editing-text .me-head { padding-bottom: 0; }
++  .me-text-dock { padding-top: 0; }
++  .me-text-head button, .me-caption-scope, .me-text-dock .me-segments > button { min-height: 30px; }
++}
++.me-eyedropper {
++  position: absolute;
++  inset: 0;
++  width: 100%;
++  height: 100%;
++  border: 0;
++  background: transparent;
++  cursor: crosshair;
++}
++.me-picker-bar {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  padding-inline: 16px;
++  color: #ebebf1;
++  font-size: 13px;
++}
++.me-picker-bar button { min-height: 36px; border: 0; background: transparent; color: #adbaff; }
 diff --git a/frontend/src/studio/project-files.ts b/frontend/src/studio/project-files.ts
 new file mode 100644
 index 0000000..a0440ce
@@ -4464,6 +5898,72 @@ index 5caa42e..ea85c31 100644
 +
 +html.tg-studio, html.tg-studio body { overscroll-behavior-y: none; }
 +.tg-studio .ms-scroll, .tg-studio .st-sheet { overscroll-behavior-y: contain; }
+diff --git a/frontend/src/studio/styles.ts b/frontend/src/studio/styles.ts
+index 7ed8f73..119ab03 100644
+--- a/frontend/src/studio/styles.ts
++++ b/frontend/src/studio/styles.ts
+@@ -1,10 +1,12 @@
+-import { defaultStyle, readLayers, type TextStyle } from "./layers";
++import { captionAppearance, defaultStyle, readLayers, type TextStyle } from "./layers";
+ import { type Edit, type Position } from "./model";
+ export type Preset = {
+   name: string;
+   style: TextStyle;
+   pos: Position;
+   width: number;
++  angle?: number;
++  opacity?: number;
+   animation: Edit["animation"];
+ };
+ export const builtins: Preset[] = [
+@@ -49,31 +51,30 @@ export const builtins: Preset[] = [
+     animation: "Появление",
+   },
+ ];
+-export function applyStyle(edit: Edit, preset: Preset): Edit {
++export function applyStyle(edit: Edit, preset: Preset, onlyId?: string): Edit {
++  const defaults = captionAppearance(edit);
++  const appearance = {
++    style: preset.style, pos: preset.pos, width: preset.width, animation: preset.animation,
++    ...(preset.angle != null ? { angle: preset.angle } : {}),
++    ...(preset.opacity != null ? { opacity: preset.opacity } : {}),
++  };
+   return {
+     ...edit,
+-    captionStyle: preset.name,
+-    caption: preset.pos,
+-    animation: preset.animation,
+-    layers: readLayers(edit).map((l) =>
+-      l.kind === "caption"
+-        ? {
+-            ...l,
+-            style: { ...preset.style },
+-            pos: { ...preset.pos },
+-            width: preset.width,
+-          }
+-        : l,
+-    ),
++    captionAppearance: onlyId ? defaults : { ...defaults, ...appearance },
++    ...(!onlyId ? { captionStyle: preset.name, caption: preset.pos, animation: preset.animation } : {}),
++    layers: readLayers(edit).map(layer =>
++      layer.kind === "caption" && (!onlyId || layer.id === onlyId) ? { ...layer, ...appearance } : layer),
+   };
+ }
+-export function captureStyle(edit: Edit, name: string): Preset {
+-  const sample = readLayers(edit).find((l) => l.kind === "caption");
++export function captureStyle(edit: Edit, name: string, selectedId?: string): Preset {
++  const sample = selectedId ? readLayers(edit).find(l => l.id === selectedId) : captionAppearance(edit);
+   return {
+     name,
+     style: { ...(sample?.style ?? defaultStyle) },
+     pos: { ...(sample?.pos ?? edit.caption) },
+     width: sample?.width ?? 84,
+-    animation: edit.animation,
++    angle: sample?.angle ?? 0,
++    opacity: sample?.opacity ?? 1,
++    animation: sample?.animation ?? edit.animation,
+   };
+ }
 diff --git a/frontend/src/studio/useFilmstrip.ts b/frontend/src/studio/useFilmstrip.ts
 new file mode 100644
 index 0000000..f03e907
@@ -4814,7 +6314,7 @@ index 0000000..fb90faa
 +if __name__ == "__main__":
 +    verify(sys.argv[1])
 diff --git a/frontend/tests/montage.test.mjs b/frontend/tests/montage.test.mjs
-index b85d64f..e6ffa31 100644
+index b85d64f..8838535 100644
 --- a/frontend/tests/montage.test.mjs
 +++ b/frontend/tests/montage.test.mjs
 @@ -24,8 +24,13 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
@@ -4840,7 +6340,7 @@ index b85d64f..e6ffa31 100644
    assert.ok(edit.clips.at(-1).end > 30);
  });
  
-@@ -230,3 +235,90 @@ test("a color correction is scoped to the source scene and zero strength is iden
+@@ -230,3 +235,119 @@ test("a color correction is scoped to the source scene and zero strength is iden
      sat: 1,
    });
  });
@@ -4931,17 +6431,47 @@ index b85d64f..e6ffa31 100644
 +  assert.ok(words.every(w=>w.end > w.start));
 +  assert.deepEqual(analysis.protectWords(voice,[word("не",1.5,1.7)]),[[.1,1.15],[1.5,1.7],[2.2,3]]);
 +});
++
++test("caption scope only changes requested visual properties and new captions inherit the shared style", async () => {
++  const { applyAppearance, makeLayer } = await server.ssrLoadModule("/src/studio/layers.ts");
++  const base = makeEdit(false, 8, {}, 0.4);
++  const old = { ...base, clips: [{ id: "c", start: 0, end: 4, text: "Раз" }, { id: "d", start: 4, end: 8, text: "Два" }] };
++  const shared = applyAppearance(old, readLayers(old)[0], { pos: { y: 58 }, style: { color: "#123456" } }, false);
++  const title = makeLayer("text", 0, 3);
++  const mixed = { ...shared, layers: [...shared.layers, title] };
++  const local = applyAppearance(mixed, mixed.layers[0], { pos: { x: 32 }, style: { color: "#abcdef" } }, true);
++  const changed = applyAppearance(local, local.layers[1], { style: { italic: true } }, false);
++  assert.deepEqual(changed.layers.map(l => [l.text, l.start, l.end]), mixed.layers.map(l => [l.text, l.start, l.end]));
++  assert.equal(changed.layers[0].pos.x, 32);
++  assert.equal(changed.layers[0].style.color, "#abcdef");
++  assert.equal(changed.layers[1].style.color, "#123456");
++  assert.equal(changed.layers[0].style.italic && changed.layers[1].style.italic, true);
++  assert.strictEqual(changed.layers[2], title);
++  const preset = styles.applyStyle(changed, styles.builtins[1], changed.layers[0].id);
++  assert.strictEqual(preset.layers[1], changed.layers[1]);
++  assert.equal(preset.layers[0].animation, styles.builtins[1].animation);
++  const rotated = applyAppearance(preset, preset.layers[0], { angle: 12, opacity: .8 }, true);
++  const saved = styles.captureStyle(rotated, "Мой стиль", rotated.layers[0].id);
++  const reapplied = styles.applyStyle(preset, saved, preset.layers[1].id);
++  assert.equal(reapplied.layers[1].angle, 12);
++  assert.equal(reapplied.layers[1].opacity, .8);
++  const fresh = importCaptions(preset, [{ start: 0, end: 1, text: "Новая" }]).layers.find(l => l.kind === "caption");
++  assert.equal(fresh.style.color, "#123456");
++  assert.equal(fresh.style.italic, true);
++  assert.deepEqual(fresh.pos, { x: shared.caption.x, y: 58 });
++});
 diff --git a/frontend/tests/timeline-preview.py b/frontend/tests/timeline-preview.py
 new file mode 100644
-index 0000000..00027f9
+index 0000000..22092d7
 --- /dev/null
 +++ b/frontend/tests/timeline-preview.py
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,338 @@
 +"""Check a saved multi-cut edit in WebKit. Requires Playwright and ffmpeg.
 +Run with: python tests/timeline-preview.py <studio URL> [webkit|chromium]
 +"""
 +import base64
 +import os
++import re
 +from pathlib import Path
 +import subprocess
 +import sys
@@ -4959,6 +6489,125 @@ index 0000000..00027f9
 +    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=96x160:r=30:d=7",
 +                    "-f", "lavfi", "-i", "sine=f=500:d=7", "-vf", overlay, "-c:v", "libx264",
 +                    "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True)
++
++
++def check_caption_tools(page, folder):
++    dock = page.get_by_role("region", name="Редактор текста")
++    scope = dock.get_by_role("checkbox", name="Только выбранный блок")
++    assert not scope.is_checked()
++    box = page.locator(".me-selection")
++    frame = page.locator(".me-frame")
++    box.wait_for()
++
++    def move_text(x, y):
++        selection, area = box.bounding_box(), frame.bounding_box()
++        start = (selection["x"] + selection["width"]/2, selection["y"] + selection["height"]/2)
++        page.mouse.move(*start)
++        page.mouse.down()
++        page.mouse.move(area["x"] + area["width"]*x, area["y"] + area["height"]*y, steps=7)
++        page.mouse.up()
++
++    def appearance():
++        dock.get_by_role("button", name="Положение", exact=True).tap()
++        return [float(dock.get_by_role("slider",name=field).input_value())
++                for field in ("По горизонтали", "По вертикали", "Ширина", "Поворот")]
++
++    def near(value, expected, tolerance=1.5):
++        assert abs(value - expected) < tolerance, (value, expected)
++
++    # A single canvas gesture changes all four legacy captions and has one undo entry.
++    move_text(.5, .45)
++    near(appearance()[1], 45)
++    page.get_by_role("button", name="Отменить", exact=True).tap()
++    near(appearance()[1], 76)
++    page.get_by_role("button", name="Повторить", exact=True).tap()
++    near(appearance()[1], 45)
++    dock.get_by_role("button", name="Шрифт", exact=True).tap()
++    dock.get_by_role("button", name="Georgia", exact=True).tap()
++    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    dock.get_by_role("button", name="Жёлтый", exact=True).tap()
++    dock.get_by_role("button", name="Следующая реплика").tap()
++    near(appearance()[1],45)
++    dock.get_by_role("button", name="Шрифт", exact=True).tap()
++    assert dock.get_by_role("button", name="Georgia").get_attribute("aria-pressed") == "true"
++
++    # A one-block exception retains its words, paint and geometry after a global change.
++    scope.check()
++    move_text(.5, .65)
++    transform = box.get_by_role("button", name="Масштаб и поворот").bounding_box()
++    corner = (transform["x"]+transform["width"]/2, transform["y"]+transform["height"]/2)
++    page.mouse.move(*corner)
++    page.mouse.down()
++    page.mouse.move(corner[0]+5, corner[1]+13, steps=6)
++    page.mouse.up()
++    x, y, width, angle = appearance()
++    near(y,65)
++    assert abs(angle)>4 and width>84, (width,angle)
++    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    dock.get_by_role("button", name="Коралловый").tap()
++    page.wait_for_function("() => !document.querySelector('.me-video').seeking")
++    dock.get_by_role("button", name="Взять цвет из кадра").tap()
++    picker = page.get_by_role("button", name="Выбрать цвет на кадре")
++    picker.tap(position={"x": 10, "y": 30})
++    sampled = dock.get_by_label("Свой цвет · Текст").input_value()
++    assert int(sampled[3:5],16)>220 and int(sampled[1:3],16)<45, sampled
++    page.get_by_role("button", name="Отменить", exact=True).tap()
++    assert dock.get_by_role("button", name="Коралловый").get_attribute("aria-pressed") == "true"
++    dock.get_by_role("button", name="Обводка", exact=True).tap()
++    dock.get_by_role("button", name="Чёрный").tap()
++    dock.get_by_role("slider", name="Толщина обводки").press("ArrowRight")
++    dock.get_by_role("button", name="Предыдущая реплика").tap()
++    x, y, width, angle = appearance()
++    near(y,45)
++    near(width,84)
++    near(angle,0)
++    dock.get_by_role("button", name="Текст", exact=True).tap()
++    assert dock.get_by_label("Текст слоя").input_value() == "Синий цвет"
++    scope.uncheck()
++    dock.get_by_role("button", name="Шрифт", exact=True).tap()
++    dock.get_by_role("button", name="Курсив").tap()
++    dock.get_by_role("button", name="Следующая реплика").tap()
++    assert dock.get_by_role("button", name="Курсив").get_attribute("aria-pressed") == "true"
++    dock.get_by_role("button", name="Текст", exact=True).tap()
++    assert dock.get_by_label("Текст слоя").input_value() == "Зелёный цвет"
++    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    assert dock.get_by_role("button", name="Коралловый").get_attribute("aria-pressed") == "true"
++    for w,h in [(320,560),(390,720)]:
++        page.set_viewport_size({"width":w,"height":h})
++        assert dock.evaluate("d => d.scrollWidth <= d.clientWidth + 1")
++        assert frame.bounding_box()["height"] > 100
++        assert frame.bounding_box()["y"]+frame.bounding_box()["height"] <= dock.bounding_box()["y"]
++    if os.getenv("CAPTION_SCREENSHOT"):
++        page.screenshot(path=os.environ["CAPTION_SCREENSHOT"])
++    dock.get_by_role("button", name="Готово", exact=True).tap()
++    page.get_by_role("button", name="В студию").tap()
++    page.reload()
++    page.get_by_role("button", name="Открыть проект «Тест склеек»").tap()
++    page.locator(".me-cue").nth(1).tap()
++    page.get_by_role("button", name="Изменить", exact=True).tap()
++    near(appearance()[1], 65)
++    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    assert dock.get_by_role("button", name="Коралловый").get_attribute("aria-pressed") == "true"
++    dock.get_by_role("button", name="Готово", exact=True).tap()
++
++    if os.getenv("CHECK_CAPTION_EXPORT"):
++        page.get_by_role("button", name="Экспорт", exact=True).tap()
++        page.get_by_role("button", name="Экспорт без цветокора", exact=True).tap()
++        download = page.get_by_role("button", name=re.compile("Скачать (MP4|WEBM)", re.I))
++        download.wait_for(timeout=120000)
++        with page.expect_download() as result:
++            download.tap()
++        path = Path(folder) / result.value.suggested_filename
++        result.value.save_as(path)
++        # Match the two text colours in decoded output frames, on different shots.
++        for t, rgb, cy in [(.5,(255,228,107),.45),(1.2,(255,136,123),.65)]:
++            pixels = subprocess.check_output(["ffmpeg","-v","error","-ss",str(t),"-i",str(path),
++                "-frames:v","1","-vf","scale=270:480","-f","rawvideo","-pix_fmt","rgb24","pipe:1"])
++            ys = [i//3//270 for i in range(0,len(pixels),3)
++                  if all(abs(a-b)<45 for a,b in zip(pixels[i:i+3],rgb))]
++            assert len(ys)>12, (t,len(ys))
++            near(sum(ys)/len(ys)/480, cy, .07)
++        print("Decoded both exported captions at their saved positions", flush=True)
 +
 +
 +def check(url, engine):
@@ -5147,6 +6796,7 @@ index 0000000..00027f9
 +            page.get_by_role("button",name="Изменить",exact=True).tap()
 +            assert abs(float(page.get_by_label("Начало, с").input_value())-.2) < .02
 +            assert page.get_by_label("Текст слоя").input_value() == "Синий цвет"
++            check_caption_tools(page, folder)
 +            assert not errors, errors
 +            print(engine, "four per-clip thumbnails", colors, "captions", sorted(seen),
 +                  "playback samples", len(samples), "all seek, playback and replay checks passed")
