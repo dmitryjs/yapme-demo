@@ -813,7 +813,7 @@ index 25865b0..afb5f08 100644
    color: var(--ms-text);
    color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..33b9ee0 100644
+index e3563c9..360f134 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,6 +1,11 @@
@@ -853,7 +853,7 @@ index e3563c9..33b9ee0 100644
    duplicateClip,
    importCaptions,
    layerRange,
-@@ -35,15 +44,19 @@ import {
+@@ -35,15 +44,20 @@ import {
    splitCaption,
    splitWithLayers,
    trimClip,
@@ -869,11 +869,12 @@ index e3563c9..33b9ee0 100644
    useLibraryFonts,
  } from "./LayerPanels";
 +import { useSequencePreview } from "./useSequencePreview";
++import { useFilmstrip } from "./useFilmstrip";
 +import { useTelegram } from "./useTelegram";
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
-@@ -61,12 +74,17 @@ import expandIcon from "./assets/editor/expand.svg";
+@@ -61,12 +75,17 @@ import expandIcon from "./assets/editor/expand.svg";
  import clipIcon from "./assets/editor/clip.svg";
  import captionsIcon from "./assets/editor/captions.svg";
  import "./montage.css";
@@ -891,7 +892,7 @@ index e3563c9..33b9ee0 100644
    | "styles"
    | "quality"
    | "clip"
-@@ -79,6 +97,7 @@ type Panel =
+@@ -79,6 +98,7 @@ type Panel =
    | "audio"
    | null;
  const names = {
@@ -899,7 +900,7 @@ index e3563c9..33b9ee0 100644
    clip: "Монтаж",
    styles: "Оформление субтитров",
    quality: "Разбор монтажа",
-@@ -96,6 +115,7 @@ function SvgIcon({ src }: { src: string }) {
+@@ -96,6 +116,7 @@ function SvgIcon({ src }: { src: string }) {
  type Gesture = {
    x: number;
    y: number;
@@ -907,7 +908,7 @@ index e3563c9..33b9ee0 100644
    base: Edit;
    id: string | null;
    pointer: number;
-@@ -105,35 +125,38 @@ type Gesture = {
+@@ -105,35 +126,38 @@ type Gesture = {
  export function Editor({
    p,
    update,
@@ -959,7 +960,7 @@ index e3563c9..33b9ee0 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +166,14 @@ export function Editor({
+@@ -143,6 +167,14 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -974,7 +975,7 @@ index e3563c9..33b9ee0 100644
    const [progress, setProgress] = useState<number | null>(null),
      [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -155,8 +186,8 @@ export function Editor({
+@@ -155,8 +187,8 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -985,11 +986,14 @@ index e3563c9..33b9ee0 100644
    const [assets] = useState(() => new LayerMedia()),
      [colors] = useState(() => new ColorRenderer()),
      fonts = useLibraryFonts();
-@@ -168,8 +199,25 @@ export function Editor({
+@@ -168,8 +200,28 @@ export function Editor({
      clips = edit.clips,
      limit = total(clips),
      at = locate(clips, clamp(pos, 0, limit));
 +  const sequencePreview = useSequencePreview(p.file ?? source, p.duration, p.edit.clips, converting);
++  // The text inspector temporarily replaces the timeline. Keep its thumbnails
++  // and decoder alive across that switch, until the source or cut list changes.
++  const filmstrip = useFilmstrip(source, previewFile, p.duration, clips, converting || sequencePreview.preparing);
 +  const [unreadableSequence, rejectSequence] = useState("");
 +  const joined = sequencePreview.url && sequencePreview.url !== unreadableSequence && clips === p.edit.clips
 +    ? sequencePreview.url : "";
@@ -1011,7 +1015,7 @@ index e3563c9..33b9ee0 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +231,142 @@ export function Editor({
+@@ -183,13 +235,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -1156,7 +1160,7 @@ index e3563c9..33b9ee0 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -220,17 +397,49 @@ export function Editor({
+@@ -220,17 +401,49 @@ export function Editor({
      pause();
    }
    function open(s: Panel) {
@@ -1206,7 +1210,7 @@ index e3563c9..33b9ee0 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,48 +448,37 @@ export function Editor({
+@@ -239,48 +452,37 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -1273,7 +1277,7 @@ index e3563c9..33b9ee0 100644
    useEffect(() => {
      let on = true;
      void assets
-@@ -340,10 +538,15 @@ export function Editor({
+@@ -340,10 +542,15 @@ export function Editor({
    drawRef.current = () => {
      const v = cam.current,
        c = canvas.current;
@@ -1290,7 +1294,7 @@ index e3563c9..33b9ee0 100644
      hit.current = paintScene(
        ctx,
        { ...p, edit },
-@@ -354,11 +557,29 @@ export function Editor({
+@@ -354,11 +561,29 @@ export function Editor({
        colors,
        at.source,
        pos,
@@ -1321,7 +1325,7 @@ index e3563c9..33b9ee0 100644
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +590,50 @@ export function Editor({
+@@ -369,81 +594,50 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -1435,7 +1439,7 @@ index e3563c9..33b9ee0 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +641,7 @@ export function Editor({
+@@ -451,6 +645,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -1443,7 +1447,7 @@ index e3563c9..33b9ee0 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +658,40 @@ export function Editor({
+@@ -467,6 +662,40 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
@@ -1484,7 +1488,7 @@ index e3563c9..33b9ee0 100644
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -571,79 +796,65 @@ export function Editor({
+@@ -571,79 +800,65 @@ export function Editor({
        URL.revokeObjectURL(url);
      }
    }
@@ -1610,7 +1614,7 @@ index e3563c9..33b9ee0 100644
      }
    }
    function recordCase(n: Correction, next?: Edit) {
-@@ -738,6 +949,11 @@ export function Editor({
+@@ -738,6 +953,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -1622,7 +1626,7 @@ index e3563c9..33b9ee0 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,77 +967,215 @@ export function Editor({
+@@ -751,77 +971,215 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -1870,7 +1874,7 @@ index e3563c9..33b9ee0 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -840,15 +1194,29 @@ export function Editor({
+@@ -840,15 +1198,27 @@ export function Editor({
              <SvgIcon src={undoIcon} />
            </button>
          </div>
@@ -1896,13 +1900,12 @@ index e3563c9..33b9ee0 100644
              selected={selected}
 +            selectedCue={focusedCue?.id ?? ""}
              pos={pos}
-             source={source}
-+            deferFrames={converting || sequencePreview.preparing}
-+            file={previewFile}
+-            source={source}
++            filmstrip={filmstrip}
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1229,10 @@ export function Editor({
+@@ -861,7 +1231,10 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -1914,7 +1917,7 @@ index e3563c9..33b9ee0 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,7 +1244,15 @@ export function Editor({
+@@ -873,7 +1246,15 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -1931,7 +1934,7 @@ index e3563c9..33b9ee0 100644
              <button
                onClick={() => {
                  if (!selected) select(at.clip.id);
-@@ -895,7 +1274,7 @@ export function Editor({
+@@ -895,7 +1276,7 @@ export function Editor({
                <SvgIcon src={captionsIcon} />
                <span>Субтитры</span>
              </button>
@@ -1940,7 +1943,7 @@ index e3563c9..33b9ee0 100644
          </div>
        )}
        {!panel && errors}
-@@ -923,8 +1302,8 @@ export function Editor({
+@@ -923,8 +1304,8 @@ export function Editor({
            if (f) void importSound(f);
          }}
        />
@@ -1951,7 +1954,7 @@ index e3563c9..33b9ee0 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -1056,6 +1435,9 @@ export function Editor({
+@@ -1056,6 +1437,9 @@ export function Editor({
                <button className="me-secondary" onClick={() => open("quality")}>
                  Склейки и замечания
                </button>
@@ -1961,7 +1964,7 @@ index e3563c9..33b9ee0 100644
                {chosen.flag && (
                  <button className="me-secondary" onClick={() => open("review")}>
                    Проверить повтор
-@@ -1065,8 +1447,8 @@ export function Editor({
+@@ -1065,8 +1449,8 @@ export function Editor({
            )}
            {panel === "text" && (
              <>
@@ -1972,7 +1975,7 @@ index e3563c9..33b9ee0 100644
                </button>
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
-@@ -1076,7 +1458,9 @@ export function Editor({
+@@ -1076,7 +1460,9 @@ export function Editor({
                    Вернуть субтитры из расшифровки
                  </button>
                ) : null}
@@ -1982,7 +1985,7 @@ index e3563c9..33b9ee0 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,6 +1481,18 @@ export function Editor({
+@@ -1097,6 +1483,18 @@ export function Editor({
                />
              </>
            )}
@@ -2001,7 +2004,7 @@ index e3563c9..33b9ee0 100644
            {panel === "styles" && (
              <StyleChooser edit={edit} change={commit} done={closePanel} />
            )}
-@@ -1117,61 +1513,16 @@ export function Editor({
+@@ -1117,61 +1515,16 @@ export function Editor({
                addMedia={() => overlayInput.current?.click()}
              />
            )}
@@ -2067,7 +2070,7 @@ index e3563c9..33b9ee0 100644
                </button>
                <Range
                  title="Громкость голоса"
-@@ -1181,10 +1532,10 @@ export function Editor({
+@@ -1181,10 +1534,10 @@ export function Editor({
                  set={(v) => commit({ ...edit, voiceVolume: v / 100 })}
                />
                <button
@@ -2080,7 +2083,7 @@ index e3563c9..33b9ee0 100644
                </button>
                {edit.sound && (
                  <>
-@@ -1302,9 +1653,7 @@ export function Editor({
+@@ -1302,9 +1655,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -2091,7 +2094,7 @@ index e3563c9..33b9ee0 100644
                }}
              />
            )}
-@@ -1365,15 +1714,16 @@ export function Editor({
+@@ -1365,15 +1716,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -2744,12 +2747,12 @@ index f798018..23bb0bd 100644
          </button>
        ))}
 diff --git a/frontend/src/studio/MontageTimeline.tsx b/frontend/src/studio/MontageTimeline.tsx
-index 3c2a9ca..a7e5d5b 100644
+index 3c2a9ca..a9534f4 100644
 --- a/frontend/src/studio/MontageTimeline.tsx
 +++ b/frontend/src/studio/MontageTimeline.tsx
 @@ -1,4 +1,5 @@
 -import { useEffect, useRef, useState, type PointerEvent } from "react";
-+import { useFilmstrip } from "./useFilmstrip";
++import type { useFilmstrip } from "./useFilmstrip";
 +import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
  import { CircleAlert, VolumeX } from "lucide-react";
  import {
@@ -2765,7 +2768,7 @@ index 3c2a9ca..a7e5d5b 100644
  type Gesture = {
    id: string;
    edge?: "start" | "end";
-@@ -24,16 +24,21 @@ type Gesture = {
+@@ -24,16 +24,19 @@ type Gesture = {
    changed: boolean;
    next: Edit;
    client: number;
@@ -2777,10 +2780,9 @@ index 3c2a9ca..a7e5d5b 100644
    layers: Layer[];
    pos: number;
    selected: string;
+-  source: string;
 +  selectedCue: string;
-   source: string;
-+  file?: Blob;
-+  deferFrames: boolean;
++  filmstrip: ReturnType<typeof useFilmstrip>;
    poster: string;
    duration: number;
 -  select: (id: string, details?: boolean) => void;
@@ -2788,7 +2790,7 @@ index 3c2a9ca..a7e5d5b 100644
    selectLayer: (id: string) => void;
    captions: () => void;
    audio: () => void;
-@@ -43,85 +48,24 @@ type Props = {
+@@ -43,85 +46,23 @@ type Props = {
    draft: (v: Edit, cursor?: number) => void;
    finish: (v: Edit | null) => void;
  };
@@ -2871,16 +2873,16 @@ index 3c2a9ca..a7e5d5b 100644
      null,
    );
 -  const frames = useFrames(props.source, duration);
-   const scale = clamp(420 / Math.max(duration, 1), 24, 64),
+-  const scale = clamp(420 / Math.max(duration, 1), 24, 64),
++  const { scale, tiles, urls } = props.filmstrip,
      seq = sequence(edit.clips),
      len = total(edit.clips),
 -    gutter = 59;
 +    gutter = 54;
-+  const { tiles, urls } = useFilmstrip(props.source, props.file, duration, edit.clips, scale, props.deferFrames);
    const state = useRef(props);
    state.current = props;
    const extra = layers.filter(
-@@ -129,22 +73,33 @@ export function MontageTimeline(props: Props) {
+@@ -129,22 +70,33 @@ export function MontageTimeline(props: Props) {
    );
    const visibleRows = Math.min(2, extra.length),
      bottom = 179 + visibleRows * 33;
@@ -2924,7 +2926,7 @@ index 3c2a9ca..a7e5d5b 100644
      gesture.changed = true;
      gesture.client = client;
      if (gesture.edge) {
-@@ -192,7 +147,7 @@ export function MontageTimeline(props: Props) {
+@@ -192,7 +144,7 @@ export function MontageTimeline(props: Props) {
      const el = viewport.current,
        gesture = g.current;
      if (!el || !gesture) return;
@@ -2933,7 +2935,7 @@ index 3c2a9ca..a7e5d5b 100644
        const rect = el.getBoundingClientRect(),
          x = gesture.client - rect.left;
        const speed =
-@@ -217,7 +172,7 @@ export function MontageTimeline(props: Props) {
+@@ -217,7 +169,7 @@ export function MontageTimeline(props: Props) {
      c: Clip,
      edge?: "start" | "end",
    ) {
@@ -2942,7 +2944,7 @@ index 3c2a9ca..a7e5d5b 100644
      e.preventDefault();
      e.stopPropagation();
      const el = viewport.current!,
-@@ -233,6 +188,8 @@ export function MontageTimeline(props: Props) {
+@@ -233,6 +185,8 @@ export function MontageTimeline(props: Props) {
        pointer: e.pointerId,
        start: seq[from].start,
        changed: false,
@@ -2951,7 +2953,7 @@ index 3c2a9ca..a7e5d5b 100644
        next: edit,
      };
      startPos.current = pos;
-@@ -254,6 +211,7 @@ export function MontageTimeline(props: Props) {
+@@ -254,6 +208,7 @@ export function MontageTimeline(props: Props) {
        props.seek(startPos.current);
        return;
      }
@@ -2959,7 +2961,7 @@ index 3c2a9ca..a7e5d5b 100644
      if (gesture.changed) {
        props.finish(gesture.next);
        return;
-@@ -261,43 +219,63 @@ export function MontageTimeline(props: Props) {
+@@ -261,43 +216,63 @@ export function MontageTimeline(props: Props) {
      props.finish(null);
      if (gesture.edge) return;
      const c = gesture.base.clips[gesture.from];
@@ -3045,7 +3047,7 @@ index 3c2a9ca..a7e5d5b 100644
            style={{
              left: gutter + r[0] * scale,
              width: Math.max(3, (r[1] - r[0]) * scale - 2),
-@@ -307,7 +285,35 @@ export function MontageTimeline(props: Props) {
+@@ -307,7 +282,35 @@ export function MontageTimeline(props: Props) {
          >
            {l.text || l.name}
          </button>
@@ -3082,7 +3084,7 @@ index 3c2a9ca..a7e5d5b 100644
      );
    };
    return (
-@@ -322,20 +328,21 @@ export function MontageTimeline(props: Props) {
+@@ -322,20 +325,21 @@ export function MontageTimeline(props: Props) {
        <div
          className="me-scroll"
          ref={viewport}
@@ -3116,7 +3118,7 @@ index 3c2a9ca..a7e5d5b 100644
          }}
        >
          <div
-@@ -369,11 +376,6 @@ export function MontageTimeline(props: Props) {
+@@ -369,11 +373,6 @@ export function MontageTimeline(props: Props) {
                  );
                }
              }}
@@ -3128,7 +3130,7 @@ index 3c2a9ca..a7e5d5b 100644
            >
              {Array.from({ length: Math.ceil(len / tick) + 1 }, (_, i) => (
                <span key={i} style={{ left: gutter + i * tick * scale }}>
-@@ -384,7 +386,8 @@ export function MontageTimeline(props: Props) {
+@@ -384,7 +383,8 @@ export function MontageTimeline(props: Props) {
            {seq.map(({ clip: c, start }, i) => {
              const width = length(c) * scale,
                active = floating?.id === c.id;
@@ -3138,7 +3140,7 @@ index 3c2a9ca..a7e5d5b 100644
              return (
                <div
                  key={c.id}
-@@ -405,34 +408,24 @@ export function MontageTimeline(props: Props) {
+@@ -405,34 +405,24 @@ export function MontageTimeline(props: Props) {
                    aria-label={
                      "Фрагмент " + (i + 1) + (c.flag ? ", требует внимания" : "")
                    }
@@ -8775,12 +8777,12 @@ index 0000000..69e01a0
 +}
 diff --git a/frontend/src/studio/useFilmstrip.ts b/frontend/src/studio/useFilmstrip.ts
 new file mode 100644
-index 0000000..f03e907
+index 0000000..8c8d663
 --- /dev/null
 +++ b/frontend/src/studio/useFilmstrip.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,81 @@
 +import { useEffect, useMemo, useRef, useState } from "react";
-+import { type Clip, length } from "./model";
++import { type Clip, clamp, length } from "./model";
 +import { frameSource } from "./media-frames";
 +import { eventAfter } from "./color-analysis";
 +
@@ -8809,7 +8811,8 @@ index 0000000..f03e907
 +}
 +
 +export function useFilmstrip(source: string, file: Blob | undefined, duration: number,
-+  clips: Clip[], scale: number, defer: boolean) {
++  clips: Clip[], defer: boolean) {
++  const scale = clamp(420 / Math.max(duration, 1), 24, 64);
 +  const tiles = useMemo(() => clips.map(clip => {
 +    const count = Math.max(1, Math.ceil(length(clip) * scale / 48));
 +    const samples = Math.min(48, count);
@@ -8857,7 +8860,7 @@ index 0000000..f03e907
 +    const timer = setTimeout(() => { void collect().catch(() => {}); }, 100);
 +    return () => { clearTimeout(timer); ctrl.abort(); };
 +  }, [source, file, duration, tiles, defer]);
-+  return { tiles, urls: cache.current };
++  return { tiles, urls: cache.current, scale };
 +}
 diff --git a/frontend/src/studio/useSequencePreview.ts b/frontend/src/studio/useSequencePreview.ts
 new file mode 100644
@@ -9671,10 +9674,10 @@ index 0000000..3ed2a78
 +    check(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else "webkit")
 diff --git a/frontend/tests/timeline-preview.py b/frontend/tests/timeline-preview.py
 new file mode 100644
-index 0000000..eda7632
+index 0000000..1a6011d
 --- /dev/null
 +++ b/frontend/tests/timeline-preview.py
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,358 @@
 +"""Check a saved multi-cut edit in WebKit. Requires Playwright and ffmpeg.
 +Run with: python tests/timeline-preview.py <studio URL> [webkit|chromium]
 +"""
@@ -9875,9 +9878,14 @@ index 0000000..eda7632
 +            }""", base64.b64encode(file.read_bytes()).decode())
 +            page.reload()
 +            page.get_by_role("button", name="Открыть проект «Тест склеек»").tap()
++            # The first decoded tile initially fills all its neighbours. Wait for
++            # each requested time so a replacement cannot interrupt img.decode().
 +            page.wait_for_function("""() => [...document.querySelectorAll('.me-clip')].length === 4 &&
-+              [...document.querySelectorAll('.me-clip')].every(c => [...c.querySelectorAll('i')].every(
-+                t=>t.querySelector('img')?.naturalWidth > 0))""", timeout=60000)
++              [...document.querySelectorAll('.me-clip')].every(c => {
++                const tiles = [...c.querySelectorAll('i')].map(t => t.querySelector('img'));
++                return tiles.length && tiles.every(t => t?.naturalWidth > 0) &&
++                  new Set(tiles.map(t => t.src)).size === tiles.length;
++              })""", timeout=60000)
 +            page.wait_for_function("() => !document.querySelector('.me-play').disabled && Math.abs(document.querySelector('.me-video').duration-3.15)<.08", timeout=60000)
 +            pixels = page.locator(".me-clip").evaluate_all("""async clips => Promise.all(clips.map(async clip=>{
 +                const img = clip.querySelector('img');
@@ -9995,11 +10003,17 @@ index 0000000..eda7632
 +            page.mouse.move(gx+12,gy,steps=4)
 +            page.mouse.up()
 +            settled(.2)
++            def thumbnail_urls():
++                return page.locator(".me-clip img").evaluate_all("images => images.map(i => i.src)")
++            thumbnails = thumbnail_urls()
++            assert thumbnails
 +            nav.get_by_role("button",name="Изменить").tap()
 +            select_tool(page, "Тайминг")
 +            assert abs(float(page.get_by_label("Начало, с").input_value())-.2) < .02
 +            assert page.get_by_label("Текст слоя").input_value() == "Синий цвет"
 +            page.get_by_role("button",name="Готово",exact=True).tap()
++            nav.wait_for()
++            assert thumbnail_urls() == thumbnails
 +            slider.press("ArrowRight")
 +            slider.press("ArrowRight")
 +            nav.get_by_role("button",name="Разделить").tap()
