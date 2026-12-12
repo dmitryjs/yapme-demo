@@ -1,6 +1,6 @@
 diff --git a/.agents/skills/yapme-montage/SKILL.md b/.agents/skills/yapme-montage/SKILL.md
 new file mode 100644
-index 0000000..f6b2598
+index 0000000..25f1b25
 --- /dev/null
 +++ b/.agents/skills/yapme-montage/SKILL.md
 @@ -0,0 +1,82 @@
@@ -29,7 +29,7 @@ index 0000000..f6b2598
 +| minimal | Минимал | Тезис на светлой перебивке |
 +| poster | Афиша | Сильная фраза на контрастном кадре |
 +| note | Заметки | Короткое пояснение на листке |
-+| mint | Акцент | Выделение последней строки курсивом |
++| mint | Акцент | Чередование белых строк, курсива, чисел и росчерков. Зелёный овал не чаще раза в 45 секунд |
 +| album | Альбом | Важный момент в стопке фотографий |
 +| headline | По слову | Реакция с крупным словом |
 +| glass | Стекло | Отъезд камеры в рамку телефона |
@@ -47,7 +47,7 @@ index 0000000..f6b2598
 +- `possibleCuts` содержит возможные склейки по смене изображения. Сверь их глазами, убери вспышки и быстрые движения камеры. Проверь первые секунды, середину и финал. Измерь повторяющиеся смысловые акценты отдельно от склеек.
 +- `internalSilences` содержит интервалы тихого звука. Подбери `--db` при необходимости. При музыке и шуме сверяй границы по речи вручную. `candidatePadding` даёт начальную оценку запаса по медиане минимум трёх пауз. Проверь её на слух. Порог вырезания исходной паузы можно надёжно оценить по паре из исходника и готовой версии.
 +- Просмотри несколько реплик на разных таймкодах. Замерь длину, положение текста по высоте и кегль относительно ширины кадра, цвет и фон. Определи, появляются ли слова последовательно, целой строкой или по одному. Сравни начало и конец одной реплики по кадрам. При нескольких примерах переноси повторяющиеся приёмы.
-+- Запиши 3–5 характерных моментов с таймкодами, длительностью движения, его направлением и привязкой к слову или событию. Отделяй графическую вставку от смены плана. Если один пин показывает несколько техник, разбери каждую отдельно. Не переноси таймкоды буквально на другую речь.
++- Запиши 3–5 характерных моментов с таймкодами, длительностью движения, его направлением и привязкой к слову или событию. Отделяй графическую вставку от смены плана. Посчитай, сколько раз каждый приём встречается за весь ролик. Проверь, какие слова выделены, что меняется между акцентами и сколько реплик остаются без графики. Если один пин показывает несколько техник, разбери каждую отдельно. Не переноси таймкоды буквально на другую речь.
 +- Отдели измерения от предположений. Если доступен только скриншот, по нему можно судить об оформлении. Для оценки темпа нужны видео или точные указания.
 +
 +## Обновление
@@ -79,7 +79,7 @@ index 0000000..f6b2598
 +python3 .agents/skills/yapme-montage/scripts/set_profile.py editorial '{"cameraZoom":6,"textScale":1.1,"accentInterval":8}'
 +```
 +
-+Файл правил задаёт ритм, приближение и оформление. Новые виды движения, композиции и гарнитуры требуют кода в `frontend/src/studio/motion-profiles.ts`, `motion-scene.ts`, `paper-scenes.ts` и `title-art.ts`. При расширении набора синхронизируй типы в `app/studio_schema.py` и проверку профилей в этом навыке.
++Файл правил задаёт ритм, приближение и оформление. Новые виды движения, композиции и гарнитуры требуют кода в `frontend/src/studio/motion-profiles.ts`, `accent-plan.ts`, `motion-scene.ts`, `paper-scenes.ts` и `title-art.ts`. При расширении набора синхронизируй типы в `app/studio_schema.py` и проверку профилей в этом навыке.
 +
 +## Проверка
 +
@@ -341,7 +341,7 @@ index 70fe023..ba73e04 100644
  
  
 diff --git a/app/studio_schema.py b/app/studio_schema.py
-index eaaef42..d31dcbf 100644
+index eaaef42..9953af8 100644
 --- a/app/studio_schema.py
 +++ b/app/studio_schema.py
 @@ -14,6 +14,14 @@ Asset = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -383,7 +383,7 @@ index eaaef42..d31dcbf 100644
      id: Key
      text: str = Field(default="", max_length=1500)
      flag: str | None = Field(default=None, max_length=600)
-@@ -42,13 +66,18 @@ class Style(BaseModel):
+@@ -42,13 +66,19 @@ class Style(BaseModel):
      size: Num = Field(ge=1, le=35)
      color: Color
      background: Color
@@ -398,11 +398,12 @@ index eaaef42..d31dcbf 100644
  
  
  class Layer(Span):
++    motif: Literal["signature", "stack", "focus", "underline", "warning", "number", "italic", "brackets"] | None = None
 +    treatment: Design | None = None
      id: Key
      kind: Literal["caption", "text", "image", "video"]
      name: str = Field(max_length=180)
-@@ -58,6 +87,7 @@ class Layer(Span):
+@@ -58,6 +88,7 @@ class Layer(Span):
      angle: Num = Field(ge=-360, le=360)
      opacity: Unit
      hidden: bool
@@ -410,7 +411,7 @@ index eaaef42..d31dcbf 100644
      style: Style
      text: str | None = Field(default=None, max_length=6000)
      assetId: Asset | None = None
-@@ -144,6 +174,15 @@ class Decision(Span):
+@@ -144,6 +175,15 @@ class Decision(Span):
      text: str = Field(default="", max_length=1200)
  
  
@@ -426,7 +427,7 @@ index eaaef42..d31dcbf 100644
  class Edit(BaseModel):
      clips: list[Clip] = Field(min_length=1, max_length=1000)
      layers: list[Layer] = Field(default_factory=list, max_length=2000)
-@@ -155,7 +194,8 @@ class Edit(BaseModel):
+@@ -155,7 +195,8 @@ class Edit(BaseModel):
      zoom: Num = Field(ge=0.5, le=4)
      pan: Point
      look: Literal["Оригинал", "Нейтральный", "Светлее", "Теплее"]
@@ -436,7 +437,7 @@ index eaaef42..d31dcbf 100644
      captionStyle: str | None = Field(default=None, max_length=90)
      decisions: list[Decision] = Field(default_factory=list, max_length=1200)
  
-@@ -177,11 +217,13 @@ class Correction(BaseModel):
+@@ -177,11 +218,13 @@ class Correction(BaseModel):
  
  
  class StylePreset(BaseModel):
@@ -452,7 +453,7 @@ index eaaef42..d31dcbf 100644
  
  class Draft(BaseModel):
 diff --git a/frontend/README.md b/frontend/README.md
-index 8e59700..526d68d 100644
+index 8e59700..a263354 100644
 --- a/frontend/README.md
 +++ b/frontend/README.md
 @@ -56,8 +56,27 @@
@@ -472,7 +473,7 @@ index 8e59700..526d68d 100644
 +
 +Настройки новых монтажей хранятся в `public/assets/montage-rules.json`. [Навык работы с референсами](../.agents/skills/yapme-montage/SKILL.md) описывает, как изменить один из 15 стилей. При недоступности JSON действуют встроенные настройки.
 +
-+Галерея сравнивает стили на одном видеопотоке. До распознавания в карточках показываются демонстрационные фразы. В десяти новых шаблонах настройка камеры, минимального интервала акцентов и масштаба текста сохраняется в localStorage отдельно для каждого профиля. При монтаже `motion-profiles.ts` выбирает точки по репликам. Клип хранит акценты во времени исходника, оформленная реплика получает поле `treatment`. Карточки, редактор и рендер MP4 используют общие функции `motionScene` и `titleArt`. Кнопка сброса очищает только локальные настройки выбранного шаблона.
++Галерея сравнивает стили на одном видеопотоке. До распознавания в карточках показываются демонстрационные фразы. В десяти новых шаблонах настройка камеры, минимального интервала акцентов и масштаба текста сохраняется в localStorage отдельно для каждого профиля. При монтаже `motion-profiles.ts` выбирает точки по репликам. Клип хранит акценты во времени исходника, оформленная реплика получает профиль `treatment` и вариант `motif`. Приём назначает `accent-plan.ts` во время сборки. Старые проекты без `motif` используют исходное оформление. Карточки, редактор и рендер MP4 используют общие функции `motionScene` и `titleArt`. Кнопка сброса очищает только локальные настройки выбранного шаблона.
 +
 +Для проверки галереи после сборки и запуска статического сервера выполни `python tests/style-gallery.py http://localhost:3081/ chromium` и повтори с `webkit`. Нужны Playwright и FFmpeg.
 +
@@ -4039,10 +4040,10 @@ index f798018..1eda2ed 100644
        ))}
 diff --git a/frontend/src/studio/MontagePicker.tsx b/frontend/src/studio/MontagePicker.tsx
 new file mode 100644
-index 0000000..bbb85d1
+index 0000000..883bde6
 --- /dev/null
 +++ b/frontend/src/studio/MontagePicker.tsx
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,196 @@
 +import type { Rulebook, ReferenceRules } from "./reference-rules";
 +import { type CSSProperties, useMemo, useEffect, useRef, useState } from "react";
 +import { Filter, Play, TickSquare } from "react-iconly";
@@ -4056,26 +4057,32 @@ index 0000000..bbb85d1
 +import { titleFonts } from "./title-art";
 +import catImage from "../editor-kit/studio/assets/cat.png";
 +
-+const cycle = 3.8;
++const examples = [
++  "Как снять ролик?", "За 10 минут", "Сначала свет", "Затем звук",
++  "Не спеши", "Сделай паузу", "Меняй планы", "Лови момент",
++  "Что важно?", "Твоя история", "И главное", "Будь собой",
++];
++const cycle = examples.length * 2;
 +
 +// The picker uses the same director, clip compositor and type engine as MP4.
 +// Synthetic cues exist only here, before speech recognition has run.
 +function sample(mode: MontageStyle, captions: boolean, ref: ReferenceRules = {}) {
++  const profile = profileFor(mode);
 +  const edit = makeEdit(false, cycle, defaults, .5);
-+  const cues = ["Как снять ролик?", "За 10 минут"].map((words, i) => ({
-+    ...makeLayer("caption",i ? 2.15 : 0,i ? cycle : 2.15), ...captionPreset(mode,ref),
++  const cues = examples.map((words, i) => ({
++    ...makeLayer("caption",2*i,2*i+2), ...captionPreset(mode,ref),
 +    anchor: edit.clips[0].id, text:words.split(" ").slice(0,ref.wordsPerCue).join(" "),
 +  }));
 +  edit.layers = captions ? cues : [];
 +  if (mode==="clean") return edit;
-+  return arrange(edit,mode,cues,[],ref);
++  return arrange(edit,mode,captions || !profile ? cues : [],[],ref);
 +}
 +
 +function renderSample(ctx: CanvasRenderingContext2D, edit: Edit, still: HTMLCanvasElement, t: number, cat: HTMLImageElement) {
 +  const { width, height } = ctx.canvas;
 +  const clip = edit.clips[0], layers = edit.layers ?? [];
 +  const active = layers.filter(l => l.start<=t && t<l.end);
-+  if (clip.motion) motionScene(ctx,clip,t,still,still.width,still.height,1,edit.pan,"",active.find(l=>l.treatment)?.treatment);
++  if (clip.motion) motionScene(ctx,clip,t,still,still.width,still.height,1,edit.pan,"",active.find(l=>l.treatment));
 +  else ctx.drawImage(still,0,0);
 +  for (const layer of active) {
 +    ctx.save();
@@ -4235,21 +4242,26 @@ index 0000000..bbb85d1
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
 new file mode 100644
-index 0000000..578088c
+index 0000000..9acd573
 --- /dev/null
 +++ b/frontend/src/studio/MontageResult.tsx
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,57 @@
 +import { useEffect, useState } from "react";
-+import { ArrowLeft, Download, EditSquare } from "react-iconly";
++import { Download } from "react-iconly";
 +import { download } from "./media";
 +import { total, time, type Project } from "./model";
 +import { useTelegram } from "./useTelegram";
 +
 +export type Movie = { blob: Blob; ext: string; poster?: string };
 +
-+export function MontageResult({ project, movie, progress, message, edit, home }: {
++function fragmentCount(n: number) {
++  const form = new Intl.PluralRules("ru").select(n);
++  return n + " " + (form === "one" ? "фрагмент" : form === "few" ? "фрагмента" : "фрагментов");
++}
++
++export function MontageResult({ project, movie, progress, message, edit, home, saved = true }: {
 +  project: Project; movie: Movie | null; progress: number | null;
-+  message: string; edit: () => void; home: () => void;
++  message: string; edit: () => void; home: () => void; saved?: boolean;
 +}) {
 +  const [url,setUrl] = useState("");
 +  useTelegram(home);
@@ -4259,25 +4271,35 @@ index 0000000..578088c
 +    setUrl(source);
 +    return () => URL.revokeObjectURL(source);
 +  }, [movie]);
-+  const working = progress !== null;
++  const working = !movie && progress !== null;
++  const title = movie ? "Ролик готов" : working ? "Собираем ролик" : saved ? "Монтаж сохранён" : "Монтаж собран";
++  const hint = working
++    ? project.remote ? "Видео собирается на сервере" : "Оставь окно открытым. Переход к ролику остановит экспорт."
++    : !movie ? "Не удалось создать MP4. Открой ролик и нажми «Экспорт» ещё раз." : "";
 +  return <main className="ms-studio mp-flow mp-result">
-+    <button className="mp-back" onClick={home}><ArrowLeft set="bold" label="" size={20}/>В студию</button>
-+    <h1>{movie ? "Ролик готов" : working ? "Собираем ролик" : "Монтаж сохранён"}</h1>
++    <header>
++      <h1 aria-live="polite">{title}</h1>
++      <p>{time(total(project.edit.clips), true)} · {fragmentCount(project.edit.clips.length)}</p>
++    </header>
 +    <div className="mp-player">
 +      {url ? <video playsInline controls preload="auto" src={url} poster={movie?.poster || project.poster || undefined} /> : <>
 +        {project.poster && <img src={project.poster} alt="" />}
 +        {working && <div role="status"><b>{progress}%</b><progress value={progress} max="100"/></div>}
 +      </>}
 +    </div>
-+    {message && <p className="mp-message" role="status">{message}</p>}
 +    <div className="mp-actions">
-+      <p>{working ? project.remote ? "Видео собирается на сервере" : "Оставь окно открытым до завершения" :
-+        time(total(project.edit.clips),true) + " · " + project.edit.clips.length + " фрагм."}</p>
++      {!saved && <p role="alert">Проект доступен только в этом окне.</p>}
++      {message && <p role="status">{message}</p>}
++      {hint && <p role="status">{hint}</p>}
 +      {movie && <button className="mp-primary" onClick={() => download(movie.blob, project.name + "." + movie.ext)}>
 +        <Download set="bold" label="" size={20}/>Скачать {movie.ext.toUpperCase()}
 +      </button>}
-+      <button className={movie ? "mp-edit" : "mp-primary"} onClick={edit}><EditSquare set="bold" size={18} label=""/>
-+        {working ? "Перейти в редактор" : "Изменить"}</button>
++      <button className={movie ? "mp-edit" : "mp-primary"} onClick={edit}>
++        Перейти к ролику
++        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none">
++          <path d="m7 4 6 6-6 6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
++        </svg>
++      </button>
 +    </div>
 +  </main>;
 +}
@@ -5549,6 +5571,79 @@ index 0000000..3306d77
 +  }, [style, motion, animate, text, compact]);
 +  return <canvas aria-hidden="true" ref={ref} width={compact ? 100 : 220} height={compact ? 100 : 116} className="me-specimen"/>;
 +}
+diff --git a/frontend/src/studio/accent-plan.ts b/frontend/src/studio/accent-plan.ts
+new file mode 100644
+index 0000000..3e7f800
+--- /dev/null
++++ b/frontend/src/studio/accent-plan.ts
+@@ -0,0 +1,67 @@
++import type { Design, Meaning } from "./motion-profiles";
++import type { TextAnimation } from "./caption-motion";
++
++// Every choice is made once on the assembled timeline, never during playback.
++// "signature" keeps the full artwork of each profile. Between those shots
++// alternate more restrained compositions on the live footage.
++export type Motif = "signature" | "stack" | "focus" | "underline" | "warning" | "number" | "italic" | "brackets";
++
++const palettes: Record<Design, Motif[]> = {
++  mint:      ["signature", "stack", "focus", "italic", "underline"],
++  collage:   ["signature", "underline", "stack", "brackets"],
++  editorial: ["signature", "italic", "focus", "stack"],
++  neon:      ["signature", "brackets", "underline", "stack"],
++  minimal:   ["signature", "stack", "italic", "underline"],
++  poster:    ["signature", "brackets", "stack", "underline"],
++  note:      ["signature", "underline", "italic", "stack"],
++  album:     ["signature", "italic", "brackets", "focus"],
++  headline:  ["signature", "stack", "brackets", "underline"],
++  glass:     ["signature", "brackets", "stack", "focus"],
++};
++
++export const numeral = /\d|(?:^|\s)(?:one|two|three|один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|двадцать|тридцать|сто|процент\p{L}*|тысяч\p{L}*|миллион\p{L}*)(?=[^\p{L}]|$)/iu;
++export const caution = /(?:^|\s)(?:нельзя|опасн\p{L}*|ошиб\p{L}*|никогда|потер\p{L}*|не стоит|не надо|не делай\p{L}*|не спеши\p{L}*|риск\p{L}*|запрещ\p{L}*)(?=[^\p{L}]|$)/iu;
++
++export function phraseKey(text: string) {
++  return text.toLowerCase().replace(/ё/g,"е").match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
++}
++
++export function accentPlanner(design: Design) {
++  const used = new Map<Motif, number>();
++  const recent: Motif[] = [];
++  return (text: string, pos: number, duration: number, score?: Meaning): Motif => {
++    const age = (m: Motif) => pos - (used.get(m) ?? -Infinity);
++    const group = palettes[design];
++    const short = duration < .75 || !text.trim().includes(" ");
++    const question = text.includes("?") || (score && score.question > Math.max(score.point,score.fact,score.reaction)+.025);
++    const priority: Motif[] = [];
++    if (design === "mint" && caution.test(text) && age("warning") >= 16) priority.push("warning");
++    if (used.size || (design === "mint" && short)) {
++      if (numeral.test(text) && age("number") >= 10) priority.push("number");
++      if (question && age("underline") >= 12) priority.push("underline");
++      if (short && group.includes("italic") && age("italic") >= 9) priority.push("italic");
++      if (!short && score && score.point > score.fact+.06 && group.includes("focus") && age("focus") >= 10)
++        priority.push("focus");
++    }
++    // The green loop is a rare opener in this reference. Avoid big graphic
++    // cutaways on very short words, even on a rapid succession of cuts.
++    const options = group.filter(m => {
++      if (m === "signature" && used.size) return !short && age(m) >= (design === "mint" ? 45 : 10);
++      return !(m === "stack" && short);
++    }).sort((a,b) => (used.get(a) ?? -1) - (used.get(b) ?? -1));
++    // Also break A/B/A/B patterns when the script is a run of numbers or questions.
++    const choices = [...priority,...options];
++    const motif = choices.find(m => !recent.includes(m))
++      ?? choices.find(m => m !== recent[0])
++      ?? (recent[0] === "stack" ? "underline" : "stack");
++    used.set(motif,pos);
++    recent.unshift(motif);
++    if (recent.length>2) recent.pop();
++    return motif;
++  };
++}
++
++export const entries: Record<Exclude<Motif,"signature">,TextAnimation> = {
++  stack: "По словам", focus: "По словам", italic: "Подъём",
++  warning: "Из центра", number: "Пружина", underline: "Появление", brackets: "Проявка",
++};
 diff --git a/frontend/src/studio/assets/fonts/nauryz-red-keds.woff b/frontend/src/studio/assets/fonts/nauryz-red-keds.woff
 new file mode 100644
 index 0000000000000000000000000000000000000000..868dff53329c9efe29533c35e6c4e44016d1f71d
@@ -7829,8 +7924,79 @@ index 0000000..9cbcfe1
 +.me-editor .me-range input[type="range"]::-moz-range-progress { height: 4px; background: var(--panel-active); }
 +.me-editor .me-range input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #f7f7f8; }
 +.me-editor .me-range input[type="range"]:focus-visible { outline: 1px solid var(--ms-action-text); outline-offset: -2px; }
+diff --git a/frontend/src/studio/export-frame.ts b/frontend/src/studio/export-frame.ts
+new file mode 100644
+index 0000000..808e7f7
+--- /dev/null
++++ b/frontend/src/studio/export-frame.ts
+@@ -0,0 +1,65 @@
++import { frameDuration } from "./model";
++
++// A paused WebKit video can deliver pixels without the matching seeked event,
++// or fire an event before the requested frame is drawable. Always check both
++// the clock and the decoder. A timer tick is a fallback, never a frame cue.
++function waitForVideo(
++  video: HTMLVideoElement, event: "loadedmetadata" | "seeked",
++  ready: () => boolean, signal: AbortSignal, timeout: number,
++) {
++  signal.throwIfAborted();
++  return new Promise<boolean>((resolve, reject) => {
++    const finish = (ok: boolean, error?: Error) => {
++      clearInterval(poll);
++      video.removeEventListener(event, check);
++      video.removeEventListener("error", failed);
++      signal.removeEventListener("abort", cancel);
++      if (error) reject(error);
++      else resolve(ok);
++    };
++    const cancel = () => finish(false, new DOMException("Отменено", "AbortError"));
++    const failed = () => {
++      if (video.error?.code === MediaError.MEDIA_ERR_DECODE) finish(false);
++      else finish(false, Error("Не удалось прочитать видеодорожку."));
++    };
++    const check = () => {
++      if (video.error) failed();
++      else if (ready()) finish(true);
++      else if (timeout <= 0) finish(false);
++    };
++    // Use ticks so the deadline doesn't expire while WebKit suspends JS.
++    const poll = setInterval(() => {
++      timeout -= 100;
++      check();
++    }, 100);
++    signal.addEventListener("abort", cancel, { once: true });
++    video.addEventListener("error", failed);
++    video.addEventListener(event, check);
++    check();
++  });
++}
++
++export async function seekExportFrame(
++  video: HTMLVideoElement, src: string, source: number, signal: AbortSignal,
++) {
++  const hasTrack = () => video.readyState >= 1 && video.videoWidth > 0 &&
++    video.videoHeight > 0 && Number.isFinite(video.duration) && video.duration > 0;
++  // Reload only the stalled decoder. The encoder retains completed segments,
++  // and the caller advances its frame index only after a successful draw.
++  for (let attempt = 0; attempt < 2; attempt++) {
++    signal.throwIfAborted();
++    const timeout = attempt === 0 ? 4000 : 15000;
++    if (!hasTrack() || attempt > 0) {
++      video.src = src;
++      video.load();
++      if (!await waitForVideo(video, "loadedmetadata", hasTrack, signal, timeout)) continue;
++      signal.throwIfAborted();
++    }
++    const target = Math.max(0, Math.min(source, video.duration - .001));
++    if (Math.abs(video.currentTime - target) > .0005) video.currentTime = target;
++    const ready = () => !video.seeking && video.readyState >= 2 && hasTrack() &&
++      Math.abs(video.currentTime - target) < frameDuration / 2;
++    if (await waitForVideo(video, "seeked", ready, signal, timeout)) return;
++  }
++  throw Error("Не удалось прочитать кадр видео. Повтори экспорт.");
++}
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..b90cff7 100644
+index 9b0b1c5..5246bee 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,7 @@
@@ -8030,7 +8196,7 @@ index 9b0b1c5..b90cff7 100644
 +    ctx.fillRect(0, 0, w, h);
 +    const filter = !e.gradePlan && e.look !== "Оригинал" ? grade(e.look, p.light) : "";
 +    if (clip.motion) {
-+      const title = layers.find(l => l.treatment && activeLayer(l, clip, source, t))?.treatment;
++      const title = layers.find(l => l.treatment && activeLayer(l, clip, source, t));
 +      motionScene(ctx, clip, source, frame, video.videoWidth, video.videoHeight,
 +        clip.zoom ?? e.zoom, pan, filter, title);
 +    } else {
@@ -8104,7 +8270,7 @@ index 9b0b1c5..b90cff7 100644
    return bounds;
  }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..9ae4acb 100644
+index 897144b..2c742a8 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
 @@ -1,5 +1,6 @@
@@ -8123,7 +8289,7 @@ index 897144b..9ae4acb 100644
  
  export type TextStyle = {
    highlight?: string;
-@@ -15,12 +18,17 @@ export type TextStyle = {
+@@ -15,12 +18,18 @@ export type TextStyle = {
    size: number;
    color: string;
    background: string;
@@ -8137,11 +8303,12 @@ index 897144b..9ae4acb 100644
    italic: boolean;
  };
  export type Layer = {
++  motif?: import("./accent-plan").Motif;
 +  treatment?: import("./motion-profiles").Design;
    id: string;
    kind: "caption" | "text" | "image" | "video";
    name: string;
-@@ -33,6 +41,7 @@ export type Layer = {
+@@ -33,6 +42,7 @@ export type Layer = {
    angle: number;
    opacity: number;
    hidden: boolean;
@@ -8149,7 +8316,7 @@ index 897144b..9ae4acb 100644
    style: TextStyle;
    text?: string;
    src?: string;
-@@ -106,6 +115,46 @@ export function readLayers(edit: Edit): Layer[] {
+@@ -106,6 +116,46 @@ export function readLayers(edit: Edit): Layer[] {
        });
    return layers;
  }
@@ -8196,7 +8363,7 @@ index 897144b..9ae4acb 100644
  export function sequence(clips: Clip[]) {
    let offset = 0;
    return clips.map((clip) => {
-@@ -140,9 +189,13 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
+@@ -140,9 +190,13 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
      cursor < l.end
    );
  }
@@ -8212,7 +8379,7 @@ index 897144b..9ae4acb 100644
    const right = { ...clip, id: uid(), start: source, flag: undefined };
    const clips = [...edit.clips];
    clips.splice(index, 1, { ...clip, end: source }, right);
-@@ -150,6 +203,18 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
+@@ -150,6 +204,18 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
      if (l.anchor !== clip.id) return [l];
      if (l.end <= source) return [l];
      if (l.start >= source) return [{ ...l, anchor: right.id }];
@@ -8231,7 +8398,7 @@ index 897144b..9ae4acb 100644
      return [
        { ...l, end: source },
        { ...l, id: uid(), anchor: right.id, start: source },
-@@ -198,8 +263,8 @@ export function trimClip(
+@@ -198,8 +264,8 @@ export function trimClip(
            ...c,
            [edge]:
              edge === "start"
@@ -8242,7 +8409,7 @@ index 897144b..9ae4acb 100644
          },
    );
    return { ...edit, layers: readLayers(edit), clips };
-@@ -209,7 +274,7 @@ export function importCaptions(
+@@ -209,7 +275,7 @@ export function importCaptions(
    cues: { start: number; end: number; text: string }[],
  ): Edit {
    const old = readLayers(edit),
@@ -8251,7 +8418,7 @@ index 897144b..9ae4acb 100644
    const fresh = edit.clips.flatMap((c) =>
      cues
        .filter((q) => q.end > c.start && q.start < c.end)
-@@ -221,9 +286,7 @@ export function importCaptions(
+@@ -221,9 +287,7 @@ export function importCaptions(
          ),
          anchor: c.id,
          text: q.text,
@@ -8262,7 +8429,7 @@ index 897144b..9ae4acb 100644
        })),
    );
    return {
-@@ -231,18 +294,25 @@ export function importCaptions(
+@@ -231,18 +295,25 @@ export function importCaptions(
      layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
    };
  }
@@ -8295,7 +8462,7 @@ index 897144b..9ae4acb 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..34a7cc3 100644
+index 7d7b963..5d1b468 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,17 @@
@@ -8376,7 +8543,7 @@ index 7d7b963..34a7cc3 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -284,26 +297,35 @@ function App() {
+@@ -284,26 +297,37 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -8391,6 +8558,7 @@ index 7d7b963..34a7cc3 100644
 +  const [montageStyle, setMontageStyle] = useState<MontageStyle>("clean");
 +  const [tuning, setTuning] = useState(() => readPreferences());
 +  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
++  const [savedResult, setSavedResult] = useState(true);
 +  const [movie, setMovie] = useState<Movie | null>(null);
 +  const [progress, setProgress] = useState<number | null>(null);
    const uploadRetry = useRef<Project | null>(null);
@@ -8399,7 +8567,8 @@ index 7d7b963..34a7cc3 100644
    const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
 +    localWrite = useRef(Promise.resolve()),
      toSave = useRef<Project | null>(null);
-   function flush() {
+-  function flush() {
++  function flush(resultId?: string) {
      if (writeTimer.current) clearTimeout(writeTimer.current);
      const value = toSave.current;
      toSave.current = null;
@@ -8408,7 +8577,8 @@ index 7d7b963..34a7cc3 100644
 -        say("Не удалось сохранить проект на устройстве."),
 -      );
 +      localWrite.current = save(value).catch(() => {
-+        say("Не удалось сохранить проект на устройстве.");
++        if (resultId === value.id && !value.remote) setSavedResult(false);
++        else say("Не удалось сохранить проект на устройстве.");
 +      });
        if (value.remote) void api.saveRemote(value).catch((e) => say(e.message));
      }
@@ -8416,7 +8586,7 @@ index 7d7b963..34a7cc3 100644
    }
    useEffect(() => {
      if (api.hosted)
-@@ -312,6 +334,7 @@ function App() {
+@@ -312,6 +336,7 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -8424,7 +8594,19 @@ index 7d7b963..34a7cc3 100644
            setAccount(a);
          })
          .catch((e) => setAuthError(e.message));
-@@ -371,6 +394,7 @@ function App() {
+@@ -350,8 +375,9 @@ function App() {
+       .catch(() =>
+         say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
+       );
+-    window.addEventListener("pagehide", flush);
+-    return () => window.removeEventListener("pagehide", flush);
++    const onHide = () => { void flush(); };
++    window.addEventListener("pagehide", onHide);
++    return () => window.removeEventListener("pagehide", onHide);
+   }, [account]);
+   function persist(p: Project) {
+     setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
+@@ -371,6 +397,7 @@ function App() {
    }, []);
    function start(mode: "upload" | "grade" = "upload") {
      setIntent(mode);
@@ -8432,7 +8614,7 @@ index 7d7b963..34a7cc3 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +416,24 @@ function App() {
+@@ -392,35 +419,24 @@ function App() {
      );
      setStage("editor");
    }
@@ -8477,7 +8659,7 @@ index 7d7b963..34a7cc3 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -459,7 +472,12 @@ function App() {
+@@ -459,7 +475,12 @@ function App() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -8490,7 +8672,7 @@ index 7d7b963..34a7cc3 100644
        const p = {
          ...pending,
          rules: { ...rules },
-@@ -469,66 +487,86 @@ function App() {
+@@ -469,66 +490,86 @@ function App() {
        if (!p.demo && p.file) {
          if (p.remote) await save(p);
          let data;
@@ -8567,6 +8749,7 @@ index 7d7b963..34a7cc3 100644
 +      if (p.engine && current.version) p.engine += "/ref-" + current.version;
 +      if (analysis) p.engine += "/" + analysis;
 +      if (analysis === "fallback") say("Не удалось загрузить модель для анализа смысла. Акценты выбраны по тексту и длительности фраз.");
++      setSavedResult(true);
        persist(p);
 -      open(p);
 -      if (
@@ -8575,7 +8758,7 @@ index 7d7b963..34a7cc3 100644
 -          p.edit.clips.some((c) => c.text))
 -      )
 -        setInitial("styles");
-+      void flush();
++      void flush(p.id);
 +      setActive(p.id);
 +      setMovie(null);
 +      setProgress(0);
@@ -8600,8 +8783,7 @@ index 7d7b963..34a7cc3 100644
 +        }
 +        if (!signal.aborted) setMovie(result);
 +      } catch (e) {
-+        if (!controller.signal.aborted)
-+          say("Не удалось собрать файл. Открой монтаж и повтори экспорт. " + ((e as Error).message || ""));
++        if (!controller.signal.aborted) console.warn("MP4 export failed", e);
 +      }
      } catch (e) {
 -      say(
@@ -8619,7 +8801,7 @@ index 7d7b963..34a7cc3 100644
      }
    }
    const byId = new Map(projects.map((p) => [p.id, p]));
-@@ -581,9 +619,10 @@ function App() {
+@@ -581,9 +622,10 @@ function App() {
            seed.words = run.data.words;
            seed.quiet = run.data.quiet;
            seed.mode = run.mode;
@@ -8632,7 +8814,7 @@ index 7d7b963..34a7cc3 100644
            );
            seed.updated = Date.now();
            await api.saveRemote(seed);
-@@ -621,6 +660,20 @@ function App() {
+@@ -621,6 +663,20 @@ function App() {
        </div>
      );
  
@@ -8647,13 +8829,13 @@ index 7d7b963..34a7cc3 100644
 +      if (edit) open(project);
 +      else setStage("home");
 +    }
-+    return <MontageResult project={project} movie={movie} progress={progress} message={message}
++    return <MontageResult project={project} saved={savedResult} movie={movie} progress={progress} message={message}
 +      edit={() => leaveResult(true)} home={() => leaveResult(false)}/>;
 +  }
    if (stage === "kit")
      return (
        <Kit
-@@ -640,11 +693,12 @@ function App() {
+@@ -640,11 +696,12 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -8667,7 +8849,7 @@ index 7d7b963..34a7cc3 100644
            initial={initial}
            runningJob={remoteJob}
            exit={() => {
-@@ -657,7 +711,7 @@ function App() {
+@@ -657,7 +714,7 @@ function App() {
              {message} ×
            </button>
          )}
@@ -8676,7 +8858,7 @@ index 7d7b963..34a7cc3 100644
      );
    if (stage === "home")
      return (
-@@ -701,90 +755,40 @@ function App() {
+@@ -701,90 +758,40 @@ function App() {
        />
      );
    return (
@@ -9094,10 +9276,10 @@ index b619ed9..2b61776 100644
  export function time(t: number, decimal = false) {
 diff --git a/frontend/src/studio/montage-flow.css b/frontend/src/studio/montage-flow.css
 new file mode 100644
-index 0000000..52cd23a
+index 0000000..176af6f
 --- /dev/null
 +++ b/frontend/src/studio/montage-flow.css
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,140 @@
 +.ms-studio.mp-flow {
 +  --mp-inset: 20px;
 +  --mp-bottom: max(16px, var(--ms-bottom));
@@ -9214,13 +9396,22 @@ index 0000000..52cd23a
 +.mp-actions .mp-primary, .mp-actions .mp-edit { border: 0; width: 100%; height: 52px; border-radius: 18px; font-weight: 550; font-size: 16px; }
 +.mp-actions .mp-primary { background: var(--ms-primary); }
 +.mp-actions .mp-primary:disabled { opacity: .65; }
-+.mp-player { flex: 1; margin: 20px auto 0; min-height: 160px; max-width: 100%; aspect-ratio: 9/16; position: relative; overflow: hidden; border-radius: 20px; background: #161616; }
++.mp-result header p { color:var(--sub); margin:7px 0 0; font-size:14px; font-variant-numeric:tabular-nums; }
++.mp-result .mp-player { flex:1 1 0; margin:20px auto; min-height: 160px; max-width: 100%; aspect-ratio: 9/16; position: relative; overflow: hidden; border-radius: 20px; background: #161616; }
 +.mp-player video, .mp-player img { position: absolute; width: 100%; height: 100%; object-fit: contain; }
-+.mp-player img { object-fit: cover; opacity: .46; }
++.mp-player img { object-fit: cover; }
++.mp-player div[role=status] { background:rgb(0 0 0 / 48%); }
 +.mp-player div { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; gap: 10px; flex-direction: column; }
 +.mp-player b { font-weight: 600; font-size: 24px; font-variant-numeric: tabular-nums; }
-+.mp-player progress { accent-color: var(--ms-primary); width: 66%; height: 5px; }
-+.mp-result .mp-actions p { margin: 0 0 5px; }
++.mp-player progress { appearance:none; border:0; border-radius:4px; background:#ffffff40; width:66%; height:5px; overflow:hidden; }
++.mp-player progress::-webkit-progress-bar { background:transparent; }
++.mp-player progress::-webkit-progress-value { background:var(--ms-primary); }
++.mp-player progress::-moz-progress-bar { background:var(--ms-primary); }
++.mp-result .mp-actions { padding-top:0; gap:8px; }
++.mp-result .mp-actions p { margin:0 auto 8px; max-width:34ch; text-wrap:balance; color:#c3c3ca; font-size:14px; line-height:1.4; }
++.mp-result .mp-edit { background:#222; }
++.mp-result .mp-actions svg[aria-hidden=true] { flex:none; }
++@media (max-height:680px) { .mp-result .mp-player { margin:12px auto; } }
 +@media (max-width: 360px), (max-height: 680px) {
 +  .ms-studio.mp-flow { --mp-inset: 16px; }
 +  .mp-flow h1 { margin-top: 8px; }
@@ -10152,10 +10343,11 @@ index 5152c11..edcdd1b 100644
 +}
 diff --git a/frontend/src/studio/motion-profiles.ts b/frontend/src/studio/motion-profiles.ts
 new file mode 100644
-index 0000000..bd2518c
+index 0000000..21c8f15
 --- /dev/null
 +++ b/frontend/src/studio/motion-profiles.ts
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,142 @@
++import { accentPlanner, caution, entries, numeral, phraseKey, type Motif } from "./accent-plan";
 +import type { TextAnimation } from "./caption-motion";
 +import type { Clip, Edit } from "./model";
 +import type { Layer } from "./layers";
@@ -10181,7 +10373,7 @@ index 0000000..bd2518c
 +    motion: "Ударение", entry: "Слева", interval: 4, zoom: 18 },
 +  { id: "note", name: "Заметки", note: "Листки со скрепкой и печатный текст", body: [19,7], title: [72,8.5],
 +    motion: "Одно слово", entry: "Печать", interval: 6, zoom: 12, color: "#fff8bf" },
-+  { id: "mint", name: "Акцент", note: "Зелёный курсив и обводка от руки в такт речи", body: [68,7.6], title: [68,9.2],
++  { id: "mint", name: "Акцент", note: "Курсив, росчерки и короткие фразы в такт речи", body: [66,7.4], title: [67,9.2],
 +    motion: "Смена слов", entry: "По словам", interval: 4, zoom: 14 },
 +  { id: "album", name: "Альбом", note: "Кадры исходника складываются в стопку снимков", body: [19,6.8], title: [16,8.8],
 +    motion: "Одно слово", entry: "Проявка", interval: 6, zoom: 9, color: "#fffac6" },
@@ -10216,8 +10408,6 @@ index 0000000..bd2518c
 +}
 +
 +export type Meaning = { relevance: number; previous: number; fact: number; point: number; question: number; reaction: number };
-+const numeral = /\d|\b(one|two|three)\b|(?:^|\s)(?:один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|двадцать|тридцать|сто|процент\p{L}*|тысяч\p{L}*|миллион\p{L}*)(?=[^\p{L}]|$)/iu;
-+
 +// Semantic selection operates on the *assembled* clock. Save only source-local
 +// beats so trim, copy, split and reorder never detach a shot from its footage.
 +export function direct(edit: Edit, design: Design, cues: Layer[], scores: Meaning[], ref: ReferenceRules): Edit {
@@ -10234,23 +10424,30 @@ index 0000000..bd2518c
 +    const shot = shots.get(cue.anchor ?? "");
 +    const text = cue.text?.trim();
 +    if (!shot || !text || cue.end - cue.start < .42) return [];
++    const key = phraseKey(text);
++    if (!key || /^(и|в|с|а|но|ну|как бы|вот|это|то есть|короче)$/.test(key)) return [];
 +    const s = scores[i];
 +    const topic = design === "neon" || design === "note" ? "fact" :
 +      design === "editorial" ? "question" : design === "headline" ? "reaction" : "point";
 +    const relevance = s ? s[topic] + .24 * s.relevance - .25 * s.previous : 0;
 +    const bonus = design === "neon" && numeral.test(text) ? 1 :
-+      design === "editorial" && text.includes("?") ? .5 : 0;
++      design === "editorial" && text.includes("?") ? .5 :
++      design === "mint" && (caution.test(text) || numeral.test(text) || text.includes("?")) ? .17 : 0;
 +    const pos = shot.at + cue.start - shot.clip.start;
 +    const weight = relevance + bonus + Math.min(.25, (cue.end - cue.start)*.12) + (pos < .65 ? .22 : 0);
-+    return [{cue, pos, weight, shot}];
++    return [{cue, pos, weight, shot, key, score:s}];
 +  }).sort((a,b) => b.weight - a.weight);
 +  const picks: typeof candidates = [];
++  const highlighted = new Set<string>();
 +  for (const item of candidates) {
-+    if (!picks.some(p => Math.abs(p.pos - item.pos) < spacing)) picks.push(item);
++    if (highlighted.has(item.key) || picks.some(p => Math.abs(p.pos - item.pos) < spacing)) continue;
++    picks.push(item);
++    highlighted.add(item.key);
 +  }
-+  const titles = new Set<string>();
-+  picks.sort((a,b) => a.pos-b.pos).forEach(({cue,shot},index) => {
-+    titles.add(cue.id);
++  const choose = accentPlanner(design);
++  const titles = new Map<string,Motif>();
++  picks.sort((a,b) => a.pos-b.pos).forEach(({cue,shot,pos,score},index) => {
++    titles.set(cue.id, choose(cue.text!, pos, cue.end-cue.start, score));
 +    shot.accents.push({start: cue.start, end: cue.end, index});
 +  });
 +  // Silent clips still have camera movement. Only use compositions that
@@ -10269,21 +10466,39 @@ index 0000000..bd2518c
 +  return {
 +    ...edit,
 +    clips: edit.clips.map(c => ({...c, motion: {design, zoom, accents:shots.get(c.id)!.accents}})),
-+    layers: edit.layers?.map(l => !titles.has(l.id) ? l : {
-+      ...l, ...profilePreset(design, ref, true), treatment: design,
-+      ...(design === "note" ? {angle: -4} : {}),
++    layers: edit.layers?.map(l => {
++      const motif = titles.get(l.id);
++      if (!motif) {
++        if (design !== "mint" || l.kind !== "caption" || ref.animation) return l;
++        const short = (l.text?.trim().split(/\s+/u).length ?? 0) <= 2;
++        return { ...l, animation: short ? "По словам" : "Одно слово" };
++      }
++      const preset = profilePreset(design, ref, true);
++      if (motif === "signature") {
++        return { ...l, ...preset, treatment: design, motif, ...(design === "note" ? {angle:-4} : {}) };
++      }
++      // In between full-screen inserts we typeset directly on the footage.
++      // Keep paper/white-card ink off live video and respect explicit overrides.
++      const upper = design === "editorial" || design === "headline" || design === "album" || design === "neon";
++      const y = upper ? (motif === "stack" ? 20 : 17) : (motif === "italic" ? 67 : 70);
++      return {
++        ...l, ...preset, treatment: design, motif, pos:{x:50, y:ref.textY ?? y},
++        style: { ...preset.style, color:ref.textColor ?? "#ffffff", shadowColor:"#171411" },
++        animation: ref.animation ?? entries[motif],
++      };
 +    }),
 +  };
 +}
 diff --git a/frontend/src/studio/motion-scene.ts b/frontend/src/studio/motion-scene.ts
 new file mode 100644
-index 0000000..5f72ecf
+index 0000000..a7f0608
 --- /dev/null
 +++ b/frontend/src/studio/motion-scene.ts
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,98 @@
++import type { Layer } from "./layers";
 +import type { Clip, Position } from "./model";
 +import { paperScene } from "./paper-scenes";
-+import { type Design, profileFor } from "./motion-profiles";
++import { profileFor } from "./motion-profiles";
 +
 +export const unit = (v: number) => Math.min(1, Math.max(0, v));
 +const ease = (v:number) => 1 - (1-unit(v)) ** 3;
@@ -10301,7 +10516,7 @@ index 0000000..5f72ecf
 +// previously decoded frame, even when seeking backwards or changing clips.
 +export function motionScene(
 +  c: Ctx, clip: Clip, source: number, image: CanvasImageSource, sw: number, sh: number,
-+  crop: number, pan: Position, filter: string, title?: Design,
++  crop: number, pan: Position, filter: string, title?: Layer,
 +) {
 +  const motion = clip.motion!;
 +  const kind = motion.design;
@@ -10309,8 +10524,16 @@ index 0000000..5f72ecf
 +  const t = shot ? unit((source-shot.start) / (shot.end-shot.start)) : 0;
 +  const enter = ease(t*5), exit = ease((1-t)*5);
 +  const gain = motion.zoom / 100;
++  const motif = title?.motif;
++  const fullScene = !motif || motif==="signature";
 +  const sharp = kind==="headline" || kind==="poster" || kind==="mint";
-+  const pulse = shot ? (sharp ? enter * exit : Math.sin(t*Math.PI)) : 0;
++  const pulse = !shot ? 0
++    : motif==="stack" ? 0
++    : motif==="italic" || motif==="underline" ? Math.sin(t*Math.PI)*.52
++    : motif==="focus" ? ease(t)*exit
++    : motif==="number" || motif==="warning" ? enter*exit
++    : motif==="brackets" ? enter*ease(1-t)
++    : sharp ? enter * exit : Math.sin(t*Math.PI);
 +  const breathing = .5 - .5*Math.cos((source-clip.start)*Math.PI/2.5);
 +  const zoom = 1 + gain * (.34*breathing + .66*pulse);
 +
@@ -10329,9 +10552,9 @@ index 0000000..5f72ecf
 +  };
 +  c.save();
 +  c.scale(c.canvas.width/360, c.canvas.height/640);
-+  if (shot && (kind === "collage" || kind === "poster" || kind === "album")) {
++  if (shot && fullScene && (kind === "collage" || kind === "poster" || kind === "album")) {
 +    paperScene(c, kind, video, t, shot.index);
-+  } else if (shot && kind==="glass") {
++  } else if (shot && fullScene && kind==="glass") {
 +    video(0,0,360,640,1.25);
 +    const shrink = enter*exit;
 +    c.fillStyle = "rgba(10,12,22," + .82*shrink + ")";
@@ -10345,18 +10568,25 @@ index 0000000..5f72ecf
 +    c.fillStyle = "#0e0e0f"; c.beginPath(); c.roundRect(149,y+8,62,12,10); c.fill();
 +  } else {
 +    video(0,0,360,640);
-+    shade(c, ["editorial","headline","note","album"].includes(kind) || title==="neon");
-+    if (shot && kind==="minimal" && title===kind) {
++    shade(c, title ? title.pos.y < 50 : ["editorial","headline","note","album"].includes(kind));
++    if (shot && kind==="mint" && (motif==="underline" || motif==="warning") && t>.82) {
++      // Short warm edge flare as the accent resolves, without a full-frame flash.
++      const light = c.createRadialGradient(0,380,0,0,380,360);
++      light.addColorStop(0,"#ff9354"); light.addColorStop(1,"#ff793100");
++      c.globalAlpha=.5*Math.sin(Math.PI*(t-.82)/.18); c.fillStyle=light;
++      c.fillRect(0,0,360,640);
++    }
++    if (shot && kind==="minimal" && fullScene && title?.treatment===kind) {
 +      // A contracting iris reveals the next frame, without a second decoder.
 +      c.beginPath(); c.arc(180,320,380 * enter * exit,0,Math.PI*2);
 +      c.fillStyle = "#faf9f7"; c.fill();
 +    }
-+    if (shot && kind==="editorial") {
++    if (shot && fullScene && kind==="editorial") {
 +      const golden = c.createLinearGradient(0,0,360,0);
 +      golden.addColorStop(0,"#ffaf60"); golden.addColorStop(1,"#ffcf9700");
 +      c.globalAlpha=.3*(1-enter); c.fillStyle=golden; c.fillRect(0,0,360,640);
 +    }
-+    if (shot && kind==="headline") {
++    if (shot && fullScene && kind==="headline") {
 +      const x=180 - 35*enter;
 +      c.fillStyle="#ffffff"; c.fillRect(x,170,70*enter*exit,3);
 +    }
@@ -10698,18 +10928,19 @@ index 0000000..ed2dfc7
 +  } finally { clearTimeout(timer); }
 +}
 diff --git a/frontend/src/studio/render.ts b/frontend/src/studio/render.ts
-index 1a72c9b..bb47c6e 100644
+index 1a72c9b..480d58c 100644
 --- a/frontend/src/studio/render.ts
 +++ b/frontend/src/studio/render.ts
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
 -import { length, total, type Project } from "./model";
++import { seekExportFrame } from "./export-frame";
 +import { titleFonts } from "./title-art";
 +import { frameSource } from "./media-frames";
 +import { editFps, length, locate, total, type Project } from "./model";
  import { readLayers } from "./layers";
  import { ColorRenderer } from "./color-render";
  import { LayerMedia, paintScene } from "./layer-render";
-@@ -17,23 +19,86 @@ export function exportFormat() {
+@@ -17,23 +20,81 @@ export function exportFormat() {
      "video/webm",
    ].find((s) => MediaRecorder.isTypeSupported(s));
  }
@@ -10726,10 +10957,7 @@ index 1a72c9b..bb47c6e 100644
 +  let frame = 0, poster: string | undefined;
 +  video.muted = true;
 +  try {
-+    await Promise.all([
-+      eventAfter(video, "loadedmetadata", () => { video.src = src; }, signal),
-+      assets.sync(layers),
-+    ]);
++    await assets.sync(layers);
 +    const { encodeMontage } = await import("./speech-audio");
 +    const file = p.file ?? await (await fetch(src, { signal })).blob();
 +    const movie = await encodeMontage(file, p.duration, {
@@ -10744,9 +10972,7 @@ index 1a72c9b..bb47c6e 100644
 +        for (; frame < end; frame++) {
 +          signal.throwIfAborted();
 +          const t = frame / fps, at = locate(p.edit.clips, t);
-+          const target = Math.max(0.001, Math.min(at.source, video.duration - 0.001));
-+          if (Math.abs(video.currentTime - target) > 0.0005)
-+            await eventAfter(video, "seeked", () => { video.currentTime = target; }, signal);
++          await seekExportFrame(video, src, at.source, signal);
 +          await assets.position(layers, at.clip, at.source, t, false, true);
 +          paintScene(ctx, p, layers, at.clip, video, assets, colors, at.source, t);
 +          if (frame === Math.min(count - 1, 10)) poster = canvas.toDataURL("image/jpeg", .78);
@@ -10802,7 +11028,7 @@ index 1a72c9b..bb47c6e 100644
    const audio = new AudioContext(),
      dest = audio.createMediaStreamDestination(),
      voice = audio.createMediaElementSource(video);
-@@ -75,31 +140,18 @@ export async function renderFile(
+@@ -75,31 +136,18 @@ export async function renderFile(
      if (!playing) bed.pause();
    }
    try {
@@ -10842,7 +11068,7 @@ index 1a72c9b..bb47c6e 100644
      recorder = new MediaRecorder(stream, {
        mimeType: mime,
        videoBitsPerSecond: 4800000,
-@@ -196,6 +248,7 @@ export async function renderFile(
+@@ -196,6 +244,7 @@ export async function renderFile(
          el.pause();
          el.removeAttribute("src");
          el.load();
@@ -11696,7 +11922,7 @@ index 5caa42e..f22d1fc 100644
 +html.tg-studio, html.tg-studio body { overscroll-behavior-y: none; }
 +.tg-studio .ms-scroll, .tg-studio .st-sheet { overscroll-behavior-y: contain; }
 diff --git a/frontend/src/studio/styles.ts b/frontend/src/studio/styles.ts
-index 7ed8f73..6d14d9d 100644
+index 7ed8f73..8ef8229 100644
 --- a/frontend/src/studio/styles.ts
 +++ b/frontend/src/studio/styles.ts
 @@ -1,10 +1,12 @@
@@ -11776,7 +12002,7 @@ index 7ed8f73..6d14d9d 100644
 +    ...(!onlyId && mode !== "style" ? { caption: preset.pos } : {}),
 +    ...(!onlyId && mode === "template" ? { animation: preset.animation } : {}),
 +    layers: readLayers(edit).map(layer =>
-+      (onlyId ? layer.id === onlyId : layer.kind === "caption") ? (layer.treatment ? { ...apply(layer), treatment: undefined } : apply(layer)) : layer),
++      (onlyId ? layer.id === onlyId : layer.kind === "caption") ? (layer.treatment ? { ...apply(layer), treatment: undefined, motif: undefined } : apply(layer)) : layer),
    };
  }
 -export function captureStyle(edit: Edit, name: string): Preset {
@@ -12011,10 +12237,11 @@ index 0000000..bc3b296
 +}
 diff --git a/frontend/src/studio/title-art.ts b/frontend/src/studio/title-art.ts
 new file mode 100644
-index 0000000..b39bdb8
+index 0000000..cbcaf9e
 --- /dev/null
 +++ b/frontend/src/studio/title-art.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,224 @@
++import { numeral } from "./accent-plan";
 +import type { Layer } from "./layers";
 +import { inkLength, prefixAt, type textFrame } from "./caption-motion";
 +import { unit } from "./motion-scene";
@@ -12046,35 +12273,88 @@ index 0000000..b39bdb8
 +  return best;
 +}
 +
-+// Draw the same editable caption as two coordinated lines. Reserve its final
-+// bounds throughout a word-by-word reveal so completed words never reflow.
-+export function titleArt(c: Ctx, l: Layer, width: number, f: Frame, progress: number) {
-+  const id = l.treatment!, s=l.style, w=c.canvas.width;
-+  const tokens=f.text.trim().split(/\s+/u);
++// Keep the focus word in its spoken position. Anchor all reveals to the
++// complete line metrics, so neither the text nor the strokes jump on seeks.
++function compose(tokens:string[], motif:Layer["motif"]) {
++  const count = tokens.length;
++  if (motif === "number" || motif === "focus") {
++    let pick = motif === "number" ? tokens.findIndex(t=>numeral.test(t)) : -1;
++    if (pick < 0) {
++      // Prefer a substantial word between two short lines.
++      const weight = (t:string,i:number) => {
++        const word=t.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
++        if (/^(свой|свои|свою|своего|своим|вашу?|наш[аи]?|тво[йяи]|мои|это[тй]?|такие|когда|просто|очень|можно|чтобы|потом|будет|были|этого|этой|который|the|your|that|with|from)$/.test(word)) return -1;
++        return word.length + (i>0 && i<count-1 && word.length>=4 ? 4 : 0) + (i===count-1 && word.length>=4 ? 2 : 0);
++      };
++      pick = tokens.reduce((best,t,i)=>weight(t,i)>weight(tokens[best],best) ? i : best,0);
++    }
++    const before = tokens.slice(0,pick).join(" ");
++    const lines = [before,tokens[pick],tokens.slice(pick+1).join(" ")].filter(Boolean);
++    return {lines, key:before ? 1 : 0};
++  }
++  if (motif==="stack" && count>=3 && count<=5) {
++    const n = count===5 || tokens[0].length<=2 ? 2 : 1;
++    if (count-n>=2) return {lines:[tokens.slice(0,n).join(" "), tokens.slice(n,count-1).join(" "),tokens[count-1]], key:1};
++  }
 +  const pivot=splitAt(tokens);
 +  const lines=[tokens.slice(0,pivot).join(" "),tokens.slice(pivot).join(" ")].filter(Boolean);
-+  const block = id==="collage" || id==="poster" || id==="note";
++  return {lines, key:motif==="italic" && inkLength(lines[0] ?? "")>2 ? 0 : lines.length-1};
++}
++
++const inks = {
++  mint:"#63fbb0", editorial:"#ffe8be", album:"#fffac6", neon:"#dbff32",
++  note:"#ffeb9e", glass:"#beeaff", collage:"#ffdb23", poster:"#ff5757",
++  minimal:"#ffffff", headline:"#ffffff",
++};
++
++// A partial second pass across the baseline imitates the pen lifting.
++function flourish(c:Ctx, x:number, y:number, w:number, size:number, p:number) {
++  c.save();
++  c.translate(x,y);
++  c.beginPath();
++  c.rect(-size,-size,(w+2*size)*p,2*size); c.clip();
++  c.beginPath();
++  c.moveTo(-.08*size,0);
++  c.quadraticCurveTo(.4*w,-.14*size,w,-.07*size);
++  c.lineTo(.18*w,.11*size);
++  c.quadraticCurveTo(.4*w,.08*size,.68*w,.11*size);
++  c.stroke(); c.restore();
++}
++
++export function titleArt(c: Ctx, l: Layer, width: number, f: Frame, progress: number) {
++  const id = l.treatment!, s=l.style, w=c.canvas.width;
++  const motif=l.motif;
++  const original=!motif || motif==="signature";
++  const {lines,key}=compose(f.text.trim().split(/\s+/u),motif);
++  const block = id==="collage" || id==="poster" || id==="note" || motif==="warning";
 +  const accent = id==="mint" || id==="editorial";
++  const ink=s.color.toLowerCase()==="#ffffff" ? inks[id] : s.color;
 +  const size=s.size*w/100;
 +  const shown=unit(progress*5), tail=unit((1-progress)*5);
 +  const grow=1-(1-shown)**3;
 +  const maxH = (id==="album" || id==="editorial" ? .28 : .36)*w;
 +  const layout = lines.map((str,i) => {
-+    const large = i===lines.length-1, special=large && accent;
-+    const italic=s.italic || (id==="editorial" && !large) || (id==="mint" && large);
-+    const font = id==="mint" && large && s.font==="Inter" ? "Playfair Display" :
++    const large = i===key, special=large && accent;
++    const script = large && (motif==="italic" || (motif==="focus" && accent) || (original && id==="mint"));
++    const italic=s.italic || (original && id==="editorial" && !large) || script;
++    const font = script && s.font==="Inter" ? "Playfair Display" :
 +      id==="editorial" && !large && s.font==="Playfair Display" ? "Inter" : s.font;
-+    const scale=large ? special ? 1.24 : 1 : (accent || id==="poster" || id==="neon") ? .68 : .9;
++    const scale=original ? (large ? special ? 1.24 : 1 : (accent || id==="poster" || id==="neon") ? .68 : .9)
++      : motif==="stack" || motif==="warning" ? .92
++      : large ? motif==="number" ? 1.68 : script ? 1.28 : 1 : .72;
 +    const px = size*scale;
 +    const weight=s.bold ? block && font==="Inter" ? "900 " : "700 " : "400 ";
 +    const typeface = (italic ? "italic " : "") + weight + px + "px " + JSON.stringify(font) + ", sans-serif";
 +    c.font=typeface;
-+    const upper=id==="collage" || id==="note" || (id==="editorial" && large);
++    const upper=id==="collage" || (original && (id==="note" || (id==="editorial" && large))) || motif==="warning" || (id==="poster" && !original);
 +    const value=upper ? str.toUpperCase() : str;
-+    return {str,large,px,typeface,upper,width:c.measureText(value).width,height:px*(special ? 1.33 : 1.12)};
++    const height=px*(script || (original && special) ? 1.33 : motif==="stack" ? 1.02 : 1.12);
++    return {str,large,px,typeface,upper,width:c.measureText(value).width,height};
 +  });
 +  const widest = Math.max(size,...layout.map(v=>v.width)), total=layout.reduce((a,b)=>a+b.height,0);
-+  const fit=Math.min(1,width/widest,maxH/Math.max(1,total));
++  const bound = motif==="warning" ? widest*1.25+size*.5
++    : motif==="brackets" || motif==="number" ? widest+size*.85 : widest;
++  const fit=Math.min(1,width/bound,maxH/Math.max(1,total));
 +  const padX = size*(id==="neon" || id==="glass" || id==="note" ? .53 : .2);
 +  const boxW=widest+2*padX, boxH=total+.52*size;
 +  if (!lines.length || !f.visible) return [boxW*fit,boxH*fit];
@@ -12085,28 +12365,41 @@ index 0000000..b39bdb8
 +  if (f.left>0 || f.right<1) {
 +    c.beginPath(); c.rect((f.left-.5)*boxW,-boxH,(f.right-f.left)*boxW,boxH*2); c.clip();
 +  }
-+  if (id==="note") {
++  if (original && id==="note") {
 +    c.save();
 +    c.shadowColor="#12101070"; c.shadowBlur=size*.42; c.shadowOffsetY=size*.12;
 +    c.fillStyle="#fff6e3"; c.beginPath();
 +    c.moveTo(-boxW/2,-boxH/2); c.lineTo(boxW/2,-boxH/2);
 +    for(let i=0;i<=54;i++) c.lineTo((.5-i/54)*boxW,boxH/2+size*.095*Math.sin(i*42));
 +    c.closePath(); c.fill(); c.restore();
-+    c.save(); c.translate(boxW*.37,-boxH*.53); c.rotate(.22); c.lineWidth=.055*size; c.strokeStyle="#414959";
++    c.save(); c.translate(boxW*.37,-boxH*.53); c.rotate(.22); c.lineWidth=.055; c.strokeStyle="#414959";
 +    c.scale(size,size);
 +    c.stroke(new Path2D("M.12 .29V-.25Q.12 -.45 -.04 -.45Q-.2 -.45 -.2 -.25V.34Q-.2 .47 -.09 .47Q.02 .47 .02 .34V-.02"));
 +    c.restore();
-+  } else if (id==="neon") {
++  } else if (original && id==="neon") {
 +    card(c,"#13160ff5",boxW,boxH,size*.42);
 +    c.strokeStyle="#d6fe35"; c.lineWidth=size*.045; c.stroke();
 +    c.fillStyle="#d6fe35"; c.fillRect(-boxW*.35,boxH/2-size*.04,boxW*.7*grow,size*.08);
-+  } else if (id==="glass") {
++  } else if (original && id==="glass") {
 +    const g=c.createLinearGradient(-boxW/2,-boxH/2,boxW/2,boxH/2);
 +    g.addColorStop(0,"#727886e0"); g.addColorStop(1,"#1b1f2de8");
 +    c.fillStyle=g; c.beginPath(); c.roundRect(-boxW/2,-boxH/2,boxW,boxH,size*.72); c.fill();
 +    c.lineWidth=size*.04; c.strokeStyle="#ffffff99"; c.stroke();
 +  }
 +  if (s.background!=="transparent") card(c,s.background,boxW,boxH,size*.18);
++  if (motif==="brackets") {
++    c.save();
++    c.strokeStyle=ink; c.lineWidth=.066*size; c.lineCap="round";
++    const side=widest/2+size*(.32+.36*(1-grow)), high=total/2+.24*size;
++    for (const dir of [-1,1]) {
++      c.beginPath();
++      c.moveTo(dir*(side-.35*size),-high);
++      c.lineTo(dir*side,-high); c.lineTo(dir*side,high);
++      c.lineTo(dir*(side-.35*size),high);
++      c.stroke();
++    }
++    c.restore();
++  }
 +  let y=-total/2, remaining=f.visible;
 +  c.textBaseline="middle"; c.textAlign="left"; c.lineJoin="round";
 +  for (const row of layout) {
@@ -12116,8 +12409,9 @@ index 0000000..b39bdb8
 +    const x=s.align==="left" ? -widest/2 : s.align==="right" ? widest/2-row.width : -row.width/2;
 +    const text=row.upper ? prefix.toUpperCase() : prefix;
 +    const center=y+row.height/2;
-+    const ink=s.color.toLowerCase();
-+    c.fillStyle = row.large && ink==="#ffffff" ? id==="mint" ? "#73ffbc" : id==="neon" ? "#dbff32" : s.color : s.color;
++    const tint = original ? (id==="mint" && !motif) || id==="neon"
++      : motif==="focus" || motif==="number";
++    c.fillStyle = row.large && tint ? ink : s.color;
 +    c.save();
 +    if (s.outline) {
 +      c.lineWidth=row.px*(s.strokeWidth??9)/100; c.strokeStyle=s.strokeColor??"#141414"; c.strokeText(text,x,center);
@@ -12127,10 +12421,29 @@ index 0000000..b39bdb8
 +    }
 +    c.fillText(text,x,center);
 +    c.restore();
-+    if (row.large && text && (id==="mint" || id==="collage" || id==="editorial")) {
++    if (row.large && text && motif==="number" && id!=="minimal") {
++      // Draw a pair of small ticks next to the value itself. Their position
++      // follows the measured glyphs, including compound numbers and units.
++      c.save();
++      c.strokeStyle=ink; c.lineWidth=.065*size; c.lineCap="round";
++      c.globalAlpha *= tail;
++      const p=unit((progress-.12)*4);
++      c.translate(x+row.width+.09*size,center-.38*row.px);
++      c.beginPath();
++      c.moveTo(0,0); c.lineTo(.11*size*p,-.23*size*p);
++      c.moveTo(.11*size,.13*size); c.lineTo(size*(.11+.2*p),size*(.13-.08*p));
++      c.stroke(); c.restore();
++    }
++    if (row.large && text && motif==="underline") {
++      c.save(); c.lineWidth=size*.046; c.lineCap="round"; c.strokeStyle=ink;
++      c.globalAlpha *= tail;
++      flourish(c,x,center+row.px*.62,row.width,size,unit((progress-.12)*2.1));
++      c.restore();
++    }
++    if (original && row.large && text && (id==="mint" || id==="collage" || id==="editorial")) {
 +      c.lineWidth=size*(id==="collage"?.085:.043); c.lineCap="round";
 +      const r=row.width/2;
-+      c.strokeStyle=id==="mint"?"#73ffbc":id==="collage"?"#e13120":s.color;
++      c.strokeStyle=id==="mint"?ink:id==="collage"?"#e13120":s.color;
 +      c.beginPath();
 +      const p=unit((progress-.25)*2.5);
 +      if (id==="mint") c.ellipse(x+r,center,r+size*.3,row.px*.68,-.06,-.25,-.25+p*6.28);
@@ -12142,6 +12455,13 @@ index 0000000..b39bdb8
 +      c.stroke();
 +    }
 +    y+=row.height;
++  }
++  if (motif==="warning") {
++    c.lineWidth=.062*size; c.lineCap="round"; c.strokeStyle="#ff4c49";
++    c.globalAlpha *= tail; c.beginPath();
++    c.ellipse(0,0,bound/2,total*.72+size*.12,-.05,-.38,-.38+unit(progress*2.15)*6.46);
++    c.stroke();
++    return [bound*fit,(total*1.44+size*.24)*fit];
 +  }
 +  return [boxW*fit,boxH*fit];
 +}
@@ -12649,6 +12969,90 @@ index 0000000..a815e37
 +
 +if __name__ == "__main__":
 +    verify(sys.argv[1])
+diff --git a/frontend/tests/export-frames.py b/frontend/tests/export-frames.py
+new file mode 100644
+index 0000000..11128df
+--- /dev/null
++++ b/frontend/tests/export-frames.py
+@@ -0,0 +1,78 @@
++"""Run against Vite with Playwright and FFmpeg.
++python tests/export-frames.py http://localhost:5173/ [chromium|webkit]
++"""
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++from playwright.sync_api import sync_playwright
++
++
++def check(url, engine="chromium"):
++    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
++        source = Path(tmp) / "source.mp4"
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
++                        "testsrc2=s=96x160:r=30:duration=102", "-c:v", "libx264",
++                        "-crf", "32", "-g", "30", "-pix_fmt", "yuv420p", str(source)], check=True)
++        launch = {}
++        if engine == "chromium" and os.getenv("CHROMIUM_PATH"):
++            launch["executable_path"] = os.environ["CHROMIUM_PATH"]
++        with getattr(pw, engine).launch(**launch) as br:
++            page = br.new_page()
++            page.route("**/frame-test", lambda r: r.fulfill(
++                content_type="text/html", body="<input type=file>"))
++            page.goto(url.rstrip("/") + "/frame-test")
++            page.locator("input").set_input_files(source)
++            results = page.evaluate("""async () => {
++                const { seekExportFrame } = await import("/src/studio/export-frame.ts");
++                const { frameSource } = await import("/src/studio/media-frames.ts");
++                const { editFps, locate, total } = await import("/src/studio/model.ts");
++                const clips = Array.from({length:16}, (_,i) => ({start:i*6.3, end:i*6.3+5.8}));
++                const video = frameSource();
++                video.muted = true;
++                const src = URL.createObjectURL(document.querySelector("input").files[0]);
++                const ctrl = new AbortController();
++                const count = Math.ceil(total(clips)*editFps);
++                const clock = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,"currentTime");
++                let loads = 0, dropped = 0, stalls = 0;
++                video.addEventListener("loadstart", () => loads++);
++                // Suppress notifications for valid frames.
++                video.addEventListener("loadedmetadata", e => e.stopImmediatePropagation(), {once:true});
++                video.addEventListener("seeked", e => {
++                    if (dropped < 3) { dropped++; e.stopImmediatePropagation(); }
++                });
++                // Simulate one stalled decoder at a splice, with a stale seek event.
++                Object.defineProperty(video, "currentTime", {
++                    get: () => clock.get.call(video),
++                    set: t => {
++                        if (t >= clips[3].start && !stalls) {
++                            stalls++;
++                            queueMicrotask(() => video.dispatchEvent(new Event("seeked")));
++                        } else clock.set.call(video,t);
++                    }, configurable:true
++                });
++                for (let i=0; i<count; i++) {
++                    const {source} = locate(clips,i/editFps);
++                    await seekExportFrame(video,src,source,ctrl.signal);
++                    if (video.readyState<2 || video.seeking || Math.abs(video.currentTime-source) >= .5/editFps)
++                        throw Error("wrong frame " + [i, source, video.currentTime, video.readyState]);
++                }
++                Object.defineProperty(video, "currentTime", {set:()=>{}});
++                const pending = seekExportFrame(video,src,2,ctrl.signal);
++                ctrl.abort();
++                const aborted = await pending.then(()=>false, e=>e.name==="AbortError");
++                video.remove();
++                URL.revokeObjectURL(src);
++                return {count, loads, dropped, stalls, aborted};
++            }""")
++            print(engine, results)
++            # Actual WebKit decoder stalls may cause additional recoveries.
++            assert results["loads"] >= 2
++            assert results["count"] == 2228 and results["aborted"]
++            assert results["dropped"] == 3 and results["stalls"] == 1
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
 diff --git a/frontend/tests/inspector.py b/frontend/tests/inspector.py
 new file mode 100644
 index 0000000..3d2c141
@@ -12662,12 +13066,12 @@ index 0000000..3d2c141
 +    assert target.get_attribute("aria-pressed") == "true"
 diff --git a/frontend/tests/montage-flow.py b/frontend/tests/montage-flow.py
 new file mode 100644
-index 0000000..fc45061
+index 0000000..db6cd23
 --- /dev/null
 +++ b/frontend/tests/montage-flow.py
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,111 @@
 +"""Run against the static studio with Playwright and FFmpeg.
-+python tests/montage-flow.py <url> [chromium|webkit] [optional short Russian speech clip] [facts|collage]
++python tests/montage-flow.py <url> [chromium|webkit] [optional short Russian speech clip] [facts|collage|mint]
 +"""
 +import json
 +import os
@@ -12680,7 +13084,7 @@ index 0000000..fc45061
 +
 +
 +def check(url, engine, speech=None, style="facts"):
-+    assert style in ("facts", "collage")
++    assert style in ("facts", "collage", "mint")
 +    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
 +        launch = {}
 +        if engine == "chromium" and os.getenv("CHROMIUM_PATH"):
@@ -12723,7 +13127,9 @@ index 0000000..fc45061
 +            if speech:
 +                button("Назад").tap()
 +                p.locator("input[type=file]").set_input_files(Path(speech))
-+                if style == "collage":
++                if style == "mint":
++                    button("Акцент").tap()
++                elif style == "collage":
 +                    button("Коллаж").tap()
 +                    button("Настроить стиль").tap()
 +                    zoom = p.get_by_role("slider", name="Приближение")
@@ -12744,13 +13150,20 @@ index 0000000..fc45061
 +                    "-of", "json", str(out)]))["streams"]
 +                assert {s["codec_name"] for s in streams} == {"h264","aac"}
 +                assert abs(float(streams[0]["duration"]) - float(streams[1]["duration"])) < .09
-+                button("Изменить").tap()
++                button("Перейти к ролику").tap()
 +                p.locator(".me-cue").first.wait_for()
 +                p.locator(".me-clip").first.wait_for()
 +                assert p.evaluate("""async style => {
 +                  const db=await new Promise(r=>indexedDB.open('montazhnaya-v1').onsuccess=e=>r(e.target.result));
 +                  const all=await new Promise(r=>db.transaction('projects').objectStore('projects')
 +                    .getAll().onsuccess=e=>r(e.target.result));
++                  if(style==="mint") return all.some(p=>{
++                    const titles=p.edit.layers.filter(l=>l.treatment==="mint");
++                    return p.engine?.includes("rubert-tiny2-int8") &&
++                      p.edit.clips.every(c=>c.motion?.design==="mint") &&
++                      titles.length>=2 && titles.every(l=>l.motif && l.anchor && l.text) &&
++                      new Set(titles.map(l=>l.motif)).size>=2;
++                  });
 +                  if(style==="collage") return all.some(p=>
 +                    p.engine?.includes("rubert-tiny2-int8") && p.engine.includes("/ref-") &&
 +                    p.edit.clips.every(c=>c.motion?.design==="collage" && c.motion.zoom===24) &&
@@ -12769,7 +13182,7 @@ index 0000000..fc45061
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/montage.test.mjs b/frontend/tests/montage.test.mjs
-index b85d64f..2e21672 100644
+index b85d64f..b1c0807 100644
 --- a/frontend/tests/montage.test.mjs
 +++ b/frontend/tests/montage.test.mjs
 @@ -24,8 +24,155 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
@@ -12937,7 +13350,7 @@ index b85d64f..2e21672 100644
    assert.ok(edit.clips.at(-1).end > 30);
  });
  
-@@ -230,3 +377,207 @@ test("a color correction is scoped to the source scene and zero strength is iden
+@@ -230,3 +377,258 @@ test("a color correction is scoped to the source scene and zero strength is iden
      sat: 1,
    });
  });
@@ -13145,6 +13558,165 @@ index b85d64f..2e21672 100644
 +  const changed = { ...cue, text: "Новая фраза" };
 +  assert.equal(textFrame(changed,"Одно слово",5.25,words).text,"фраза");
 +});
++
++test("the montage varies its visual beats across clips and preserves identical spoken lines", () => {
++  const base = makeEdit(false, 92.8, {}, .4);
++  base.clips = Array.from({length:16}, (_,i)=>({
++    id:"clip-"+i, start:i*6.3, end:i*6.3+5.8, text:"",
++  }));
++  const words = ["С чего начать?", "Не спеши", "Только 12 секунд", "Слушай свой голос",
++    "  С ЧЕГО начать!..", "Фраза без повтора"];
++  const cues = base.clips.map((clip,i)=>({
++    ...readLayers({...base,clips:[{...clip,text:"Фраза"}]})[0],
++    id:"cue-"+i, anchor:clip.id, kind:"caption",
++    start:clip.start+.1, end:clip.start+1.6, text:words[i] ?? "Пример "+String.fromCharCode(1040+i),
++  }));
++  for (const {id} of motionProfiles) {
++    const run = () => montage.arrange({...base,layers:cues},id,cues,[],{accentInterval:4});
++    const result = run();
++    const marks = result.layers.filter(l=>l.motif);
++    assert.deepEqual(result,run());
++    assert.deepEqual(result.layers.map(c=>[c.text,c.start,c.end]),cues.map(c=>[c.text,c.start,c.end]));
++    assert.equal(marks.length,15,id);
++    assert.equal(result.layers[4].motif,undefined,"a repeated sentence remains an ordinary caption");
++    assert.ok(new Set(marks.map(l=>l.motif)).size>=4,id);
++    for (let i=1;i<marks.length;i++) assert.notEqual(marks[i].motif, marks[i-1].motif,id);
++    if(id==="mint"){
++      assert.equal(result.layers[1].motif,"warning");
++      assert.equal(result.layers[2].motif,"number");
++      const loops = marks.filter(l=>l.motif==="signature");
++      assert.ok(loops.length>=1 && loops.length<=3);
++      for (let i=1;i<loops.length;i++) assert.ok(loops[i].start-loops[i-1].start>=45);
++      const moved=moveClip(result,1,7);
++      assert.equal(moved.layers.find(l=>l.anchor==="clip-1").motif,"warning");
++    }
++  }
++});
++
++test("series of figures do not alternate a pair of effects or override explicit caption choices", () => {
++  const base=makeEdit(false,80,{},.4);
++  const cues=auto.captions(Array.from({length:12},(_,i)=>({
++    text:"Значение "+(i+1)+" процентов.",start:i*6,end:i*6+1.6,
++  })),base.clips);
++  const ref = {animation:"Печать", textColor:"#00aaff", textY:58};
++  const result=montage.arrange({...base,layers:cues},"mint",cues,[],ref);
++  assert.equal(result.layers.length,12);
++  for(const [i,l] of result.layers.entries()){
++    assert.equal(l.animation,ref.animation);
++    assert.equal(l.pos.y,ref.textY);
++    assert.equal(l.style.color,ref.textColor);
++    assert.ok(l.motif && l.motif!=="warning");
++    assert.ok(result.layers.slice(Math.max(0,i-2),i).every(prev=>prev.motif!==l.motif));
++  }
++});
+diff --git a/frontend/tests/result-screen.py b/frontend/tests/result-screen.py
+new file mode 100644
+index 0000000..6131afd
+--- /dev/null
++++ b/frontend/tests/result-screen.py
+@@ -0,0 +1,102 @@
++"""Run against Vite with python tests/result-screen.py http://localhost:3124/ [chromium|webkit].
++Set RESULT_SHOTS to a directory to capture the three states on mobile.
++"""
++import os
++from pathlib import Path
++import sys
++
++from playwright.sync_api import sync_playwright
++
++
++# The studio opens its real sample file. Only replace the encoder so the same
++# project can be tested mid-export, with a timed-out decoder and after success.
++RENDER = """
++export function renderFile(p, url, progress) {
++    progress(42);
++    return new Promise((resolve, reject) => {
++        window.finish = ok => ok ? resolve({blob:p.file, ext:'mp4'})
++                                 : reject(Error("Видео слишком долго отвечает."));
++    });
++}
++"""
++TELEGRAM = """
++window.Telegram = {WebApp: {initData:'test', platform:'ios',
++    contentSafeAreaInset: {top:48}, safeAreaInset: {bottom:24},
++    BackButton: {
++        show() {}, hide() {},
++        onClick(fn) {window.goBack = fn},
++        offClick(fn) {if (window.goBack === fn) window.goBack = null}
++    }
++}};
++"""
++
++
++def check(url, engine="chromium"):
++    sample = Path(__file__).resolve().parents[1] / "src/studio/assets/studio-sample.mp4"
++    opts = {}
++    if engine == "chromium" and os.getenv("CHROMIUM_PATH"):
++        opts["executable_path"] = os.environ["CHROMIUM_PATH"]
++    with sync_playwright() as pw, getattr(pw, engine).launch(**opts) as browser:
++        for ok in (False, True):
++            page = browser.new_page(viewport={"width":390, "height":810}, is_mobile=True, has_touch=True)
++            page.set_default_timeout(12000)
++            errors = []
++            page.on("pageerror", lambda e: errors.append(str(e)))
++            page.add_init_script(TELEGRAM)
++            page.route("**/src/studio/render.ts*", lambda r: r.fulfill(content_type="text/javascript", body=RENDER))
++            page.goto(url.rstrip("/") + "/studio.html")
++            button = lambda name: page.get_by_role("button", name=name, exact=True)
++            button("Загрузить ролик").tap()
++            page.locator("input[type=file]").set_input_files(sample)
++            button("Смонтировать").wait_for()
++            for toggle in reversed(page.get_by_role("switch", checked=True).all()):
++                toggle.evaluate("el => el.click()")
++            button("Смонтировать").tap()
++            forward = button("Перейти к ролику")
++            download = button("Скачать MP4")
++            for state, title in [("working", "Собираем ролик"),
++                                 ("ready", "Ролик готов") if ok else ("saved", "Монтаж сохранён")]:
++                if state != "working":
++                    page.evaluate("ok => window.finish(ok)", ok)
++                page.get_by_role("heading", name=title).wait_for()
++                assert not button("В студию").count() and not button("Изменить").count()
++                assert download.count() == (state == "ready")
++                if state == "ready":
++                    page.wait_for_function("document.querySelector('.mp-result video')?.readyState >= 2")
++                else:
++                    assert not page.locator(".mp-result video").count()
++                    page.wait_for_function("document.querySelector('.mp-result img')?.naturalWidth > 0")
++                if state == "saved":
++                    assert "Экспорт" in page.locator(".mp-actions").inner_text()
++                for w, h in [(320,568), (390,810)]:
++                    page.set_viewport_size({"width":w,"height":h})
++                    page.evaluate("document.fonts.ready")
++                    page.wait_for_timeout(150)
++                    assert page.locator(".mp-result").evaluate("""el =>
++                        el.scrollWidth <= innerWidth+1 && el.scrollHeight <= innerHeight+1"""), (w, state)
++                    assert forward.evaluate("""el => {
++                        const box=el.getBoundingClientRect(), icon=el.querySelector('svg').getBoundingClientRect();
++                        return box.bottom<=innerHeight+1 && icon.left>box.left+box.width/2 && icon.width>0
++                    }""")
++                    if path := os.getenv("RESULT_SHOTS"):
++                        page.screenshot(path=Path(path)/f"result-{engine}-{w}-{state}.png")
++            if ok:
++                video = page.locator(".mp-result video")
++                video.evaluate("v => { v.muted = true; return v.play() }")
++                page.wait_for_function("document.querySelector('.mp-result video').currentTime > .1")
++                video.evaluate("v => v.pause()")
++                with page.expect_download() as job:
++                    download.tap()
++                assert job.value.suggested_filename.endswith(".mp4")
++                page.evaluate("window.goBack()")
++                button("Загрузить ролик").wait_for()
++            else:
++                forward.tap()
++                page.locator(".me-editor").wait_for()
++            assert not errors, errors
++            print(engine, state, "passed", flush=True)
++            page.close()
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
 diff --git a/frontend/tests/style-gallery.py b/frontend/tests/style-gallery.py
 new file mode 100644
 index 0000000..7d49a72
