@@ -68,20 +68,25 @@ index fc946d0..6b33c6e 100644
          "engine": ENGINE,
          "model": model_dir.name,
 diff --git a/app/studio_schema.py b/app/studio_schema.py
-index eaaef42..acd8e57 100644
+index eaaef42..cfa25c7 100644
 --- a/app/studio_schema.py
 +++ b/app/studio_schema.py
-@@ -14,6 +14,9 @@ Asset = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+@@ -14,6 +14,14 @@ Asset = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
  Color = Annotated[str, Field(pattern=r"^(#[a-fA-F0-9]{6}|transparent)$")]
  
  
-+TextAnimation = Literal["Без анимации", "По словам", "Одно слово", "Караоке", "Печать", "Ударение", "Появление", "Подъём"]
++TextAnimation = Literal[
++    "Без анимации", "По словам", "Одно слово", "Караоке", "Печать", "Ударение", "Прыжки", "Смена слов",
++    "Появление", "Подъём", "Слева", "Справа", "Пружина", "Поворот", "Из центра", "Проявка", "Наезд",
++    "Затухание", "Вниз", "Вправо", "Сжатие", "Шторка", "Отдаление",
++    "Пульс", "Парение", "Качели", "Дрожь", "Маятник",
++]
 +
 +
  class Point(BaseModel):
      x: Num = Field(ge=-100, le=200)
      y: Num = Field(ge=-100, le=200)
-@@ -42,7 +45,11 @@ class Style(BaseModel):
+@@ -42,7 +50,11 @@ class Style(BaseModel):
      size: Num = Field(ge=1, le=35)
      color: Color
      background: Color
@@ -93,7 +98,7 @@ index eaaef42..acd8e57 100644
      align: Literal["left", "center", "right"]
      bold: bool
      italic: bool
-@@ -58,6 +65,7 @@ class Layer(Span):
+@@ -58,6 +70,7 @@ class Layer(Span):
      angle: Num = Field(ge=-360, le=360)
      opacity: Unit
      hidden: bool
@@ -101,7 +106,7 @@ index eaaef42..acd8e57 100644
      style: Style
      text: str | None = Field(default=None, max_length=6000)
      assetId: Asset | None = None
-@@ -144,6 +152,15 @@ class Decision(Span):
+@@ -144,6 +157,15 @@ class Decision(Span):
      text: str = Field(default="", max_length=1200)
  
  
@@ -117,7 +122,7 @@ index eaaef42..acd8e57 100644
  class Edit(BaseModel):
      clips: list[Clip] = Field(min_length=1, max_length=1000)
      layers: list[Layer] = Field(default_factory=list, max_length=2000)
-@@ -155,7 +172,8 @@ class Edit(BaseModel):
+@@ -155,7 +177,8 @@ class Edit(BaseModel):
      zoom: Num = Field(ge=0.5, le=4)
      pan: Point
      look: Literal["Оригинал", "Нейтральный", "Светлее", "Теплее"]
@@ -127,7 +132,7 @@ index eaaef42..acd8e57 100644
      captionStyle: str | None = Field(default=None, max_length=90)
      decisions: list[Decision] = Field(default_factory=list, max_length=1200)
  
-@@ -177,11 +195,13 @@ class Correction(BaseModel):
+@@ -177,11 +200,13 @@ class Correction(BaseModel):
  
  
  class StylePreset(BaseModel):
@@ -808,7 +813,7 @@ index 25865b0..afb5f08 100644
    color: var(--ms-text);
    color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..ea78088 100644
+index e3563c9..33b9ee0 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,6 +1,11 @@
@@ -848,7 +853,7 @@ index e3563c9..ea78088 100644
    duplicateClip,
    importCaptions,
    layerRange,
-@@ -35,15 +44,20 @@ import {
+@@ -35,15 +44,19 @@ import {
    splitCaption,
    splitWithLayers,
    trimClip,
@@ -858,7 +863,6 @@ index e3563c9..ea78088 100644
  import {
    CaptionsPanel,
    LayerInspector,
-+  CaptionScope,
 +  type InspectorTab,
    LayerList,
    Range,
@@ -869,7 +873,7 @@ index e3563c9..ea78088 100644
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
-@@ -61,12 +75,17 @@ import expandIcon from "./assets/editor/expand.svg";
+@@ -61,12 +74,17 @@ import expandIcon from "./assets/editor/expand.svg";
  import clipIcon from "./assets/editor/clip.svg";
  import captionsIcon from "./assets/editor/captions.svg";
  import "./montage.css";
@@ -887,7 +891,7 @@ index e3563c9..ea78088 100644
    | "styles"
    | "quality"
    | "clip"
-@@ -79,6 +98,7 @@ type Panel =
+@@ -79,6 +97,7 @@ type Panel =
    | "audio"
    | null;
  const names = {
@@ -895,7 +899,7 @@ index e3563c9..ea78088 100644
    clip: "Монтаж",
    styles: "Оформление субтитров",
    quality: "Разбор монтажа",
-@@ -96,6 +116,7 @@ function SvgIcon({ src }: { src: string }) {
+@@ -96,6 +115,7 @@ function SvgIcon({ src }: { src: string }) {
  type Gesture = {
    x: number;
    y: number;
@@ -903,7 +907,11 @@ index e3563c9..ea78088 100644
    base: Edit;
    id: string | null;
    pointer: number;
-@@ -108,32 +129,32 @@ export function Editor({
+@@ -105,35 +125,38 @@ type Gesture = {
+ export function Editor({
+   p,
+   update,
++  flushChanges,
    exit,
    initial = null,
    runningJob = null,
@@ -911,6 +919,7 @@ index e3563c9..ea78088 100644
  }: {
    p: Project;
    update: (p: Project) => void;
++  flushChanges: () => Promise<void>;
    exit: () => void;
    initial?: Panel;
    runningJob?: api.Job | null;
@@ -937,6 +946,7 @@ index e3563c9..ea78088 100644
 +    );
 +  const [cueTools, setCueTools] = useState(false);
 +  const [singleCaption, setSingleCaption] = useState(false);
++  const [savingText, setSavingText] = useState(false);
 +  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("content");
 +  const [sampleTarget, setSampleTarget] = useState<PaintChannel | null>(null);
 +  const selectionBox = useRef<HTMLDivElement>(null);
@@ -949,7 +959,7 @@ index e3563c9..ea78088 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +164,14 @@ export function Editor({
+@@ -143,6 +166,14 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -964,7 +974,7 @@ index e3563c9..ea78088 100644
    const [progress, setProgress] = useState<number | null>(null),
      [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -155,8 +184,8 @@ export function Editor({
+@@ -155,8 +186,8 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -975,7 +985,7 @@ index e3563c9..ea78088 100644
    const [assets] = useState(() => new LayerMedia()),
      [colors] = useState(() => new ColorRenderer()),
      fonts = useLibraryFonts();
-@@ -168,8 +197,25 @@ export function Editor({
+@@ -168,8 +199,25 @@ export function Editor({
      clips = edit.clips,
      limit = total(clips),
      at = locate(clips, clamp(pos, 0, limit));
@@ -1001,7 +1011,7 @@ index e3563c9..ea78088 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +229,142 @@ export function Editor({
+@@ -183,13 +231,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -1146,7 +1156,7 @@ index e3563c9..ea78088 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -220,17 +395,37 @@ export function Editor({
+@@ -220,17 +397,49 @@ export function Editor({
      pause();
    }
    function open(s: Panel) {
@@ -1157,7 +1167,11 @@ index e3563c9..ea78088 100644
    }
    function closePanel() {
 +    layerSession.current = null;
-+    if (textDock) pause();
++    if (textDock) {
++      pause();
++      // Saving, cancelling or leaving the inspector must bypass the typing debounce.
++      flushChanges();
++    }
 +    setSampleTarget(null);
 +    if (panel === "transcript") setDraft(null);
      controller.current?.abort();
@@ -1165,6 +1179,14 @@ index e3563c9..ea78088 100644
      setError("");
      setSpeechStart(false);
    }
++  async function confirmText() {
++    const session = layerSession.current;
++    pause();
++    setSavingText(true);
++    await flushChanges();
++    setSavingText(false);
++    if (session === layerSession.current) closePanel();
++  }
 +  function cancelText() {
 +    const session = layerSession.current;
 +    if (session) {
@@ -1184,7 +1206,7 @@ index e3563c9..ea78088 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,48 +434,37 @@ export function Editor({
+@@ -239,48 +448,37 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -1251,7 +1273,7 @@ index e3563c9..ea78088 100644
    useEffect(() => {
      let on = true;
      void assets
-@@ -340,10 +524,15 @@ export function Editor({
+@@ -340,10 +538,15 @@ export function Editor({
    drawRef.current = () => {
      const v = cam.current,
        c = canvas.current;
@@ -1268,7 +1290,7 @@ index e3563c9..ea78088 100644
      hit.current = paintScene(
        ctx,
        { ...p, edit },
-@@ -354,11 +543,29 @@ export function Editor({
+@@ -354,11 +557,29 @@ export function Editor({
        colors,
        at.source,
        pos,
@@ -1299,7 +1321,7 @@ index e3563c9..ea78088 100644
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +576,50 @@ export function Editor({
+@@ -369,81 +590,50 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -1413,7 +1435,7 @@ index e3563c9..ea78088 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +627,7 @@ export function Editor({
+@@ -451,6 +641,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -1421,7 +1443,7 @@ index e3563c9..ea78088 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +644,40 @@ export function Editor({
+@@ -467,6 +658,40 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
@@ -1462,7 +1484,7 @@ index e3563c9..ea78088 100644
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -571,79 +782,65 @@ export function Editor({
+@@ -571,79 +796,65 @@ export function Editor({
        URL.revokeObjectURL(url);
      }
    }
@@ -1588,7 +1610,7 @@ index e3563c9..ea78088 100644
      }
    }
    function recordCase(n: Correction, next?: Edit) {
-@@ -738,6 +935,11 @@ export function Editor({
+@@ -738,6 +949,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -1600,7 +1622,7 @@ index e3563c9..ea78088 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,77 +953,213 @@ export function Editor({
+@@ -751,77 +967,215 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -1630,7 +1652,7 @@ index e3563c9..ea78088 100644
 +      patch={changeLayer}
 +      drop={removeLayer}
 +      copy={copyLayer}
-+      done={closePanel}
++      done={textDock ? confirmText : closePanel}
 +      appearance={changeAppearance}
 +      pickFrame={channel => { pause(); setError(""); setSampleTarget(channel); }}
 +      changeEdit={commit}
@@ -1695,9 +1717,11 @@ index e3563c9..ea78088 100644
 +            <button aria-label="Сбросить оформление" onClick={() => {
 +              const clean = { ...builtins[0], angle: 0, opacity: 1 };
 +              if (layer.kind === "text") clean.pos = { x: 50, y: 50 };
-+              commit(applyStyle(edit, clean, singleCaption || layer.kind === "text" ? layer.id : undefined));
++              commit(applyStyle(edit, clean, singleCaption || layer.kind === "text" ? layer.id : undefined, "reset"));
 +            }}>Сброс</button>
-+            <button className="me-export" onClick={closePanel}>Сохранить</button>
++            <button className="me-export" disabled={savingText} onClick={confirmText}>
++              {savingText ? "Сохраняю…" : "Сохранить"}
++            </button>
 +          </div>
 +        </> : <>
          <button aria-label="В студию" onClick={exit}>
@@ -1846,7 +1870,7 @@ index e3563c9..ea78088 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -840,15 +1178,28 @@ export function Editor({
+@@ -840,15 +1194,29 @@ export function Editor({
              <SvgIcon src={undoIcon} />
            </button>
          </div>
@@ -1854,6 +1878,7 @@ index e3563c9..ea78088 100644
 -      {!expanded && (
 +      </div>}
 +      {textDock && <section ref={dockRef} tabIndex={-1} className="me-text-dock" aria-label="Редактор текста"
++        aria-busy={savingText} inert={savingText}
 +        onPointerDownCapture={e => { if (sampleTarget) setSampleTarget(null);
 +          if ((e.target as Element).matches('input[type="range"]')) {
 +          rangeGesture.current = {}; (e.target as Element).setPointerCapture(e.pointerId);
@@ -1877,7 +1902,7 @@ index e3563c9..ea78088 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1212,10 @@ export function Editor({
+@@ -861,7 +1229,10 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -1889,12 +1914,11 @@ index e3563c9..ea78088 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,7 +1227,16 @@ export function Editor({
+@@ -873,7 +1244,15 @@ export function Editor({
                else setDraft(null);
              }}
            />
 -          <nav className="me-tools" aria-label="Инструменты монтажа">
-+          {focusedCue && <CaptionScope single={singleCaption} change={setSingleCaption}/>}
 +          {focusedCue ? <nav className="me-tools" aria-label="Инструменты реплики">
 +            <button onClick={() => setCueTools(false)}><ArrowLeft /><span>Назад</span></button>
 +            <button onClick={() => showLayer(focusedCue)}><Type /><span>Изменить</span></button>
@@ -1907,7 +1931,7 @@ index e3563c9..ea78088 100644
              <button
                onClick={() => {
                  if (!selected) select(at.clip.id);
-@@ -895,7 +1258,7 @@ export function Editor({
+@@ -895,7 +1274,7 @@ export function Editor({
                <SvgIcon src={captionsIcon} />
                <span>Субтитры</span>
              </button>
@@ -1916,7 +1940,7 @@ index e3563c9..ea78088 100644
          </div>
        )}
        {!panel && errors}
-@@ -923,8 +1286,8 @@ export function Editor({
+@@ -923,8 +1302,8 @@ export function Editor({
            if (f) void importSound(f);
          }}
        />
@@ -1927,7 +1951,7 @@ index e3563c9..ea78088 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -1056,6 +1419,9 @@ export function Editor({
+@@ -1056,6 +1435,9 @@ export function Editor({
                <button className="me-secondary" onClick={() => open("quality")}>
                  Склейки и замечания
                </button>
@@ -1937,7 +1961,7 @@ index e3563c9..ea78088 100644
                {chosen.flag && (
                  <button className="me-secondary" onClick={() => open("review")}>
                    Проверить повтор
-@@ -1065,8 +1431,8 @@ export function Editor({
+@@ -1065,8 +1447,8 @@ export function Editor({
            )}
            {panel === "text" && (
              <>
@@ -1948,7 +1972,7 @@ index e3563c9..ea78088 100644
                </button>
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
-@@ -1076,7 +1442,9 @@ export function Editor({
+@@ -1076,7 +1458,9 @@ export function Editor({
                    Вернуть субтитры из расшифровки
                  </button>
                ) : null}
@@ -1958,7 +1982,7 @@ index e3563c9..ea78088 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,6 +1465,18 @@ export function Editor({
+@@ -1097,6 +1481,18 @@ export function Editor({
                />
              </>
            )}
@@ -1977,7 +2001,7 @@ index e3563c9..ea78088 100644
            {panel === "styles" && (
              <StyleChooser edit={edit} change={commit} done={closePanel} />
            )}
-@@ -1117,61 +1497,16 @@ export function Editor({
+@@ -1117,61 +1513,16 @@ export function Editor({
                addMedia={() => overlayInput.current?.click()}
              />
            )}
@@ -2043,7 +2067,7 @@ index e3563c9..ea78088 100644
                </button>
                <Range
                  title="Громкость голоса"
-@@ -1181,10 +1516,10 @@ export function Editor({
+@@ -1181,10 +1532,10 @@ export function Editor({
                  set={(v) => commit({ ...edit, voiceVolume: v / 100 })}
                />
                <button
@@ -2056,7 +2080,7 @@ index e3563c9..ea78088 100644
                </button>
                {edit.sound && (
                  <>
-@@ -1302,9 +1637,7 @@ export function Editor({
+@@ -1302,9 +1653,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -2067,7 +2091,7 @@ index e3563c9..ea78088 100644
                }}
              />
            )}
-@@ -1365,15 +1698,16 @@ export function Editor({
+@@ -1365,15 +1714,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -2203,19 +2227,21 @@ index 0000000..6ef5cea
 +  </>;
 +}
 diff --git a/frontend/src/studio/LayerPanels.tsx b/frontend/src/studio/LayerPanels.tsx
-index f798018..1bba6d2 100644
+index f798018..23bb0bd 100644
 --- a/frontend/src/studio/LayerPanels.tsx
 +++ b/frontend/src/studio/LayerPanels.tsx
-@@ -1,6 +1,7 @@
--import { useEffect, useRef, useState } from "react";
-+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+@@ -1,6 +1,10 @@
+ import { useEffect, useRef, useState } from "react";
  import {
    ArrowDown,
++  CirclePlay,
++  Clock3,
++  Move,
 +  Mic,
    ArrowUp,
    Copy,
    Eye,
-@@ -12,13 +13,45 @@ import {
+@@ -12,13 +16,44 @@ import {
    Type,
  } from "lucide-react";
  import { parseSRT, time, type Edit } from "./model";
@@ -2243,15 +2269,14 @@ index f798018..1bba6d2 100644
 +  return tabIcons[id];
 +}
 +
-+export function CaptionScope({ single, change }: { single: boolean; change: (value: boolean) => void }) {
-+  return <div className="me-scope-row">
-+    <span>Оформление</span>
-+    <label className="me-caption-scope">
-+    <input type="checkbox" checked={single} onChange={event => change(event.target.checked)} />
-+    Только выбранный блок
-+    </label>
-+  </div>;
-+}
++const primaryTools: [InspectorTab, string][] = [
++  ["font", "Шрифт"], ["style", "Стиль"], ["effects", "Эффекты"], ["motion", "Анимации"],
++];
++const secondaryTools: [InspectorTab, string][] = [
++  ["presets", "Шаблоны"], ["bubble", "Плашки"], ["layout", "Положение"], ["content", "Тайминг"],
++];
++const mediaTools: [InspectorTab, string][] = [["content", "Файл"], ["layout", "Положение"]];
++const toolIcons: Partial<Record<InspectorTab, typeof CirclePlay>> = { motion: CirclePlay, layout: Move, content: Clock3 };
 +
  export function useLibraryFonts() {
    const [fonts, setFonts] = useState<{ name: string; family: string }[]>([]);
@@ -2262,7 +2287,7 @@ index f798018..1bba6d2 100644
      const releases: (() => void)[] = [];
      void (async () => {
        const m = materialStore;
-@@ -45,104 +78,110 @@ export function useLibraryFonts() {
+@@ -45,104 +80,113 @@ export function useLibraryFonts() {
        alive = false;
        releases.forEach((fn) => fn());
      };
@@ -2325,19 +2350,15 @@ index f798018..1bba6d2 100644
 -  const style = (p: Partial<TextStyle>) =>
 -    patch({ style: { ...l.style, ...p } });
 +  const caption = l.kind === "caption";
-+  const tabs: [InspectorTab, string][] = isText
-+    ? [["font", "Шрифт"], ["style", "Стиль"], ["effects", "Эффекты"], ["bubble", "Плашки"], ["presets", "Шаблоны"], ["motion", "Анимации"], ["layout", "Положение"], ["content", "Тайминг"]]
-+    : [["content", "Файл"], ["layout", "Положение"]];
-+  const tabStrip = useRef<HTMLDivElement>(null);
-+  useLayoutEffect(() => {
-+    const strip = tabStrip.current;
-+    const active = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
-+    if (!strip || !active) return;
-+    const outer = strip.getBoundingClientRect(), inner = active.getBoundingClientRect();
-+    if (inner.right > outer.right - 10) strip.scrollLeft += inner.right - outer.right + 14;
-+    if (inner.left < outer.left + 10) strip.scrollLeft += inner.left - outer.left - 14;
-+  }, [tab]);
 +  const animation = l.animation ?? (caption ? edit.animation : "Без анимации");
++  const [styleOnly, setStyleOnly] = useState(() => animation !== "Без анимации");
++  const secondary = isText && secondaryTools.some(([id]) => id === tab);
++  const tabs = !isText ? mediaTools : secondary ? secondaryTools : primaryTools;
++  const lastTool = useRef<{ primary: InspectorTab; secondary: InspectorTab }>({ primary: "style", secondary: "presets" });
++  function changePage() {
++    lastTool.current[secondary ? "secondary" : "primary"] = tab;
++    setTab(lastTool.current[secondary ? "primary" : "secondary"]);
++  }
    return (
      <div className="me-inspector">
 -      <div className="me-segments">
@@ -2363,11 +2384,18 @@ index f798018..1bba6d2 100644
 +          placeholder="Введи текст" onChange={event => patch({ text: event.target.value })}/>
 +        <button aria-label="Готово" onClick={done}><TextIcon name="check"/></button>
 +      </div>}
-+      <div ref={tabStrip} className="me-segments" aria-label="Инструменты текста">
++      <div className="me-segments" role="group" aria-label={isText ? "Инструменты текста" : "Инструменты слоя"}
++        onDragStart={event => event.preventDefault()}>
++        {isText && <button className={secondary ? "me-tab-page me-tab-prev" : "me-tab-page"}
++          aria-label={secondary ? "Основные инструменты текста" : "Другие инструменты текста"}
++          onClick={changePage}><TextIcon name="next"/></button>}
 +        {tabs.map(([id, label]) => {
 +          const icon = isText && tabIcon(id, tab === id);
-+          return <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>
-+            {icon && <TextIcon name={icon}/>}<span>{label}</span>
++          const Icon = isText && toolIcons[id];
++          return <button key={id} draggable={false} aria-pressed={tab === id} onClick={() => setTab(id)}>
++            {icon && <TextIcon name={icon}/>}
++            {Icon && <Icon aria-hidden="true" size={14}/>}
++            <span>{label}</span>
 +          </button>;
 +        })}
        </div>
@@ -2423,7 +2451,7 @@ index f798018..1bba6d2 100644
                  }
                  onClick={split}
                >
-@@ -155,109 +194,12 @@ export function LayerInspector({
+@@ -155,109 +199,14 @@ export function LayerInspector({
            )}
          </>
        )}
@@ -2532,14 +2560,16 @@ index f798018..1bba6d2 100644
 -      )}
 +      {tab === "font" && <FontPicker layer={l} fonts={fonts.fonts} refreshFonts={fonts.refresh} change={appearance}/>}
 +      {tab === "style" && <TextPaint pickFrame={pickFrame} layer={l} change={appearance}/>}
-+      {tab === "presets" && <StyleChooser edit={edit} selectedId={l.id} onlyId={single || !caption ? l.id : undefined} change={changeEdit} audition={audition}/>}
++      {tab === "presets" && <StyleChooser edit={edit} selectedId={l.id} onlyId={single || !caption ? l.id : undefined}
++        styleOnly={styleOnly} setStyleOnly={setStyleOnly} change={changeEdit} audition={audition}/>}
 +      {tab === "effects" && <LookPicker style={l.style} change={appearance}/>}
 +      {tab === "bubble" && <BubblePicker style={l.style} change={appearance}/>}
-+      {tab === "motion" && <MotionPicker style={l.style} animation={animation} change={patch => { appearance(patch); audition(); }}/>}
++      {tab === "motion" && <MotionPicker key={l.id} style={l.style} animation={animation}
++        change={patch => { appearance(patch); setStyleOnly(true); audition(); }}/>}
        {tab === "layout" && (
          <>
            <Range
-@@ -265,39 +207,39 @@ export function LayerInspector({
+@@ -265,39 +214,39 @@ export function LayerInspector({
              min={0}
              max={100}
              value={l.pos.x}
@@ -2585,7 +2615,7 @@ index f798018..1bba6d2 100644
          <button onClick={copy}>
            <Copy size={15} />
            Копировать
-@@ -306,10 +248,17 @@ export function LayerInspector({
+@@ -306,10 +255,20 @@ export function LayerInspector({
            <Trash2 size={15} />
            Удалить
          </button>
@@ -2596,7 +2626,10 @@ index f798018..1bba6d2 100644
 +      </div>}
        </div>
 +      {caption && <div className="me-cue-footer">
-+        <CaptionScope single={single} change={setSingle}/>
++        <label className="me-caption-scope">
++          <input type="checkbox" checked={single} onChange={event => setSingle(event.target.checked)} />
++          Только выбранный блок
++        </label>
 +        <div className="me-cue-nav">
 +          <button className={previous ? "me-back-active" : undefined} aria-label="Предыдущая реплика" disabled={!previous} onClick={previous}><TextIcon name={previous ? "next" : "previous"}/></button>
 +          <span>{ordinal}</span>
@@ -2606,7 +2639,7 @@ index f798018..1bba6d2 100644
      </div>
    );
  }
-@@ -350,37 +299,6 @@ function TimeField({
+@@ -350,37 +309,6 @@ function TimeField({
      </label>
    );
  }
@@ -2644,7 +2677,7 @@ index f798018..1bba6d2 100644
  export function LayerList({
    layers,
    select,
-@@ -455,6 +373,7 @@ export function LayerList({
+@@ -455,6 +383,7 @@ export function LayerList({
    );
  }
  export function CaptionsPanel({
@@ -2652,7 +2685,7 @@ index f798018..1bba6d2 100644
    layers,
    pick,
    add,
-@@ -464,6 +383,7 @@ export function CaptionsPanel({
+@@ -464,6 +393,7 @@ export function CaptionsPanel({
    cancelStart = false,
  }: {
    layers: Layer[];
@@ -2660,7 +2693,7 @@ index f798018..1bba6d2 100644
    pick: (l: Layer) => void;
    add: () => void;
    src: string;
-@@ -498,7 +418,7 @@ export function CaptionsPanel({
+@@ -498,7 +428,7 @@ export function CaptionsPanel({
      setBusy("Читаем звук");
      try {
        const { transcribe } = await import("./speech");
@@ -2669,7 +2702,7 @@ index f798018..1bba6d2 100644
        if (!c.signal.aborted) got(cues);
      } catch (e) {
        if (!c.signal.aborted) err((e as Error).message);
-@@ -516,7 +436,7 @@ export function CaptionsPanel({
+@@ -516,7 +446,7 @@ export function CaptionsPanel({
    }, [cancelStart, src]);
    return (
      <div className="me-captions">
@@ -2678,7 +2711,7 @@ index f798018..1bba6d2 100644
          <button onClick={add}>
            <Plus size={15} />
            Реплика
-@@ -525,8 +445,8 @@ export function CaptionsPanel({
+@@ -525,8 +455,8 @@ export function CaptionsPanel({
            <FileText size={15} />
            Импорт SRT
          </button>
@@ -2689,7 +2722,7 @@ index f798018..1bba6d2 100644
          </button>
        </div>
        <input
-@@ -552,7 +472,7 @@ export function CaptionsPanel({
+@@ -552,7 +482,7 @@ export function CaptionsPanel({
          <div className="me-box">
            <p>
              Whisper распознаёт звук на устройстве. При первом запуске
@@ -2698,7 +2731,7 @@ index f798018..1bba6d2 100644
            </p>
            <label>
              Язык
-@@ -618,9 +538,9 @@ export function CaptionsPanel({
+@@ -618,9 +548,9 @@ export function CaptionsPanel({
          </div>
        )}
        {error && <p role="alert">{error}</p>}
@@ -3334,26 +3367,29 @@ index 8829538..0b158cf 100644
    return (
      <Button className="ms-back" onClick={onClick}>
 diff --git a/frontend/src/studio/StyleChooser.tsx b/frontend/src/studio/StyleChooser.tsx
-index 3b313aa..44223e7 100644
+index 3b313aa..34f13b0 100644
 --- a/frontend/src/studio/StyleChooser.tsx
 +++ b/frontend/src/studio/StyleChooser.tsx
 @@ -1,5 +1,8 @@
- import { useEffect, useState } from "react";
+-import { useEffect, useState } from "react";
 -import { Check, BookmarkPlus } from "lucide-react";
++import { useEffect, useMemo, useState } from "react";
 +import { BookmarkPlus } from "lucide-react";
-+import { animations } from "./caption-motion";
++import { animations, motionGroups } from "./caption-motion";
 +import { SpecimenToggle, TextSpecimen } from "./TextSpecimen";
 +import { captionAppearance } from "./layers";
  import { getPresets, putPreset } from "./service";
  import { applyStyle, builtins, captureStyle, type Preset } from "./styles";
  import type { Edit } from "./model";
-@@ -8,10 +11,16 @@ export function StyleChooser({
+@@ -8,10 +11,20 @@ export function StyleChooser({
    edit,
    change,
    done,
 +  selectedId,
 +  onlyId,
 +  audition,
++  styleOnly = false,
++  setStyleOnly,
  }: {
    edit: Edit;
    change: (e: Edit) => void;
@@ -3362,10 +3398,12 @@ index 3b313aa..44223e7 100644
 +  selectedId?: string;
 +  onlyId?: string;
 +  audition?: () => void;
++  styleOnly?: boolean;
++  setStyleOnly?: (value: boolean) => void;
  }) {
    const [custom, setCustom] = useState<Preset[]>([]),
      [name, setName] = useState(""),
-@@ -22,7 +31,11 @@ export function StyleChooser({
+@@ -22,7 +35,11 @@ export function StyleChooser({
        .then(setCustom)
        .catch((e) => setError(e.message));
    }, []);
@@ -3373,12 +3411,12 @@ index 3b313aa..44223e7 100644
 +  const [filter, setFilter] = useState("Все");
 +  const featured = [...builtins.slice(3), ...builtins.slice(0, 3)];
 +  const list = filter === "Мои" ? custom : filter === "По речи"
-+    ? featured.filter(p => ["По словам", "Одно слово", "Караоке", "Ударение", "Печать"].includes(p.animation))
++    ? featured.filter(p => motionGroups["По речи"].some(item => item === p.animation))
 +    : [...featured, ...custom];
    async function save() {
      const label = name.trim();
      if (!label || builtins.some((p) => p.name === label)) {
-@@ -30,10 +43,11 @@ export function StyleChooser({
+@@ -30,10 +47,11 @@ export function StyleChooser({
        return;
      }
      try {
@@ -3392,25 +3430,33 @@ index 3b313aa..44223e7 100644
        setName("");
        setNaming(false);
        setError("");
-@@ -41,50 +55,49 @@ export function StyleChooser({
+@@ -41,50 +59,58 @@ export function StyleChooser({
        setError((e as Error).message);
      }
    }
 +  const sample = captureStyle(edit, "", selectedId);
++  // Keep the preview styles stable while the video clock updates the editor.
++  const highlight = sample.style.highlight;
++  const previews = useMemo(() => new Map([...builtins, ...custom].map(p =>
++    [p, styleOnly ? { ...p.style, highlight } : p.style])), [custom, styleOnly, highlight]);
 +  function selected(p: Preset) {
-+    return p.width === sample.width && p.pos.x === sample.pos.x && p.pos.y === sample.pos.y &&
++    return (styleOnly || (p.width === sample.width && p.pos.x === sample.pos.x && p.pos.y === sample.pos.y &&
 +      (p.angle == null || p.angle === sample.angle) && (p.opacity == null || p.opacity === sample.opacity) &&
-+      p.animation === sample.animation &&
++      p.animation === sample.animation)) &&
 +      Object.keys({...p.style, ...sample.style}).every(key =>
-+        p.style[key as keyof Preset["style"]] === sample.style[key as keyof Preset["style"]]);
++        (styleOnly && key === "highlight") || p.style[key as keyof Preset["style"]] === sample.style[key as keyof Preset["style"]]);
 +  }
    return (
 -    <section className="me-styles">
 +    <section className="me-caption-styles">
++      {setStyleOnly && <div className="me-template-mode" role="group" aria-label="Что применить из шаблона">
++        <button aria-pressed={!styleOnly} onClick={() => setStyleOnly(false)}>Стиль и анимация</button>
++        <button aria-pressed={styleOnly} onClick={() => setStyleOnly(true)}>Только стиль</button>
++      </div>}
 +      <div className="me-library-filters" aria-label="Категории шаблонов">
 +        {["Все", "По речи", "Мои"].map(item => <button key={item} aria-pressed={filter === item}
 +          onClick={() => setFilter(item)}>{item}</button>)}
-+        {list.some(p => p.animation !== "Без анимации") && <SpecimenToggle/>}
++        {(styleOnly ? sample.animation !== "Без анимации" : list.some(p => p.animation !== "Без анимации")) && <SpecimenToggle/>}
 +      </div>
 +      {!list.length && <p className="me-note">Здесь появятся сохранённые стили.</p>}
        <div className="me-style-grid">
@@ -3420,7 +3466,7 @@ index 3b313aa..44223e7 100644
 -            aria-pressed={edit.captionStyle === p.name}
 -            onClick={() => change(applyStyle(edit, p))}
 +            aria-pressed={selected(p)}
-+            onClick={() => { change(applyStyle(edit, p, onlyId)); audition?.(); }}
++            onClick={() => { change(applyStyle(edit, p, onlyId, styleOnly ? "style" : "template")); audition?.(); }}
            >
 -            <span className="me-style-proof" aria-hidden="true">
 -              <i
@@ -3441,7 +3487,8 @@ index 3b313aa..44223e7 100644
 -              {p.name}
 -              {edit.captionStyle === p.name && <Check size={14} />}
 -            </span>
-+            <TextSpecimen style={p.style} motion={p.animation}/>
++            <TextSpecimen style={previews.get(p) ?? p.style}
++              motion={styleOnly ? sample.animation : p.animation}/>
 +            <span>{p.name}</span>
            </button>
          ))}
@@ -3470,7 +3517,7 @@ index 3b313aa..44223e7 100644
        {naming ? (
          <div className="me-inline">
            <input
-@@ -105,9 +118,9 @@ export function StyleChooser({
+@@ -105,9 +131,9 @@ export function StyleChooser({
          </button>
        )}
        {error && <p role="alert">{error}</p>}
@@ -3515,21 +3562,31 @@ index 0000000..25ac467
 +}
 diff --git a/frontend/src/studio/TextLooks.tsx b/frontend/src/studio/TextLooks.tsx
 new file mode 100644
-index 0000000..d31266f
+index 0000000..41c7f72
 --- /dev/null
 +++ b/frontend/src/studio/TextLooks.tsx
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,99 @@
++import { useState } from "react";
 +import { TextIcon } from "./TextIcons";
-+import { animations, type TextAnimation } from "./caption-motion";
++import { motionGroups, type TextAnimation } from "./caption-motion";
 +import { defaultStyle, type Appearance, type TextStyle } from "./layers";
 +import { SpecimenToggle, TextSpecimen } from "./TextSpecimen";
 +
 +type Look = { name: string; color: string; stroke?: string; width?: number; shadow?: string; background?: string };
 +const basic: Look[] = [
-+  { name: "Белый текст", color: "#ffffff" }, { name: "Чёрная обводка", color: "#ffffff", stroke: "#121212" },
-+  { name: "Белая обводка", color: "#161616", stroke: "#ffffff" }, { name: "Белая плашка", color: "#161616", background: "#ffffff" },
-+  { name: "Жёлтый контур", color: "#ffe46b", stroke: "#161616" }, { name: "Красный контур", color: "#ff796e", stroke: "#ffffff" },
-+  { name: "Синий контур", color: "#81b8ff", stroke: "#ffffff" },
++  { name: "Белый текст", color: "#ffffff" },
++  { name: "Жёлтый контур", color: "#ffe46b", stroke: "#101010", width: 23 },
++  { name: "Белая плашка", color: "#161616", background: "#ffffff" },
++  { name: "Красный контур", color: "#ffffff", stroke: "#ff3946", width: 24 },
++  { name: "Мята на чёрном", color: "#a1ffba", background: "#0a0a0a" },
++  { name: "Белая обводка", color: "#161616", stroke: "#ffffff", width: 18 },
++  { name: "Синяя плашка", color: "#ffffff", background: "#304bff" },
++  { name: "Чёрная обводка", color: "#ffffff", stroke: "#121212", width: 20 },
++  { name: "Маркер", color: "#171717", background: "#ffe46b" },
++  { name: "Синий контур", color: "#81ddff", stroke: "#143f87", width: 20 },
++  { name: "Коралл", color: "#ffffff", background: "#da3844" },
++  { name: "Сиреневая тень", color: "#e6ceff", shadow: "#aa67ff" },
++  { name: "Ваниль", color: "#fff2bc", stroke: "#80331b", width: 22, shadow: "#161616" },
 +  { name: "Мягкая тень", color: "#ffffff", shadow: "#161616" },
 +];
 +const effects: Look[] = [
@@ -3547,18 +3604,23 @@ index 0000000..d31266f
 +});
 +
 +type Props = { style: TextStyle; change: (patch: Appearance) => void };
++function makeSample(look: Look) {
++  const patch = paint(look);
++  return { name: look.name, patch, specimen: { ...defaultStyle, ...patch, size: 10 } };
++}
++const quickLooks = basic.map(makeSample);
++const effectLooks = effects.map(makeSample);
++
 +export function LookPicker({ style, change, compact = false }: Props & { compact?: boolean }) {
-+  const looks = compact ? basic : effects;
++  const looks = compact ? quickLooks : effectLooks;
 +  return <div className={compact ? "me-look-strip" : "me-sample-grid me-effect-grid"} aria-label={compact ? "Быстрые стили" : "Текстовые эффекты"}>
 +    <button aria-label="Без эффекта" onClick={() => change({ style: paint(basic[0]) })}><TextIcon name="none"/></button>
 +    {compact && <TextIcon name="divider"/>}
-+    {looks.map(look => {
-+      const next = paint(look);
-+      const selected = Object.entries(next).every(([key,v]) => style[key as keyof TextStyle] === v);
-+      return <button key={look.name} aria-label={look.name} aria-pressed={selected} onClick={() => change({ style: next })}>
-+        {compact ? <span className="me-aa">Aa</span> : <>
-+          <TextSpecimen text="ТЕКСТ" style={{ ...defaultStyle, ...next, size: 10 }}/><span>{look.name}</span>
-+        </>}
++    {looks.map(({name, patch, specimen}) => {
++      const selected = Object.entries(patch).every(([key,v]) => style[key as keyof TextStyle] === v);
++      return <button key={name} aria-label={name} aria-pressed={selected} onClick={() => change({ style: patch })}>
++        <TextSpecimen text={compact ? "Aa" : "ТЕКСТ"} style={specimen} compact={compact}/>
++        {!compact && <span>{name}</span>}
 +      </button>;
 +    })}
 +  </div>;
@@ -3580,14 +3642,25 @@ index 0000000..d31266f
 +    </button>)}
 +  </div>;
 +}
++const categories = Object.keys(motionGroups) as (keyof typeof motionGroups)[];
 +export function MotionPicker({ style, animation, change }: Props & { animation: TextAnimation }) {
++  const [category, setCategory] = useState(() =>
++    categories.find(key => motionGroups[key].some(item => item === animation)) ?? "По речи");
++  const choices: TextAnimation[] = ["Без анимации", ...motionGroups[category]];
 +  return <>
-+    <div className="me-preview-bar"><SpecimenToggle/></div>
++    <div className="me-library-filters me-motion-filters" role="group" aria-label="Категории анимаций">
++      {categories.map(key => <button key={key} aria-pressed={category === key}
++        onClick={event => {
++          event.currentTarget.closest(".me-inspector-body")?.scrollTo(0, 0);
++          setCategory(key);
++        }}>{key}</button>)}
++      <SpecimenToggle/>
++    </div>
 +    <div className="me-sample-grid me-motion-grid">
-+      {animations.map(motion => <button key={motion} aria-label={motion} aria-pressed={animation === motion}
++      {choices.map(motion => <button key={motion} aria-label={motion} aria-pressed={animation === motion}
 +        onClick={() => change({ animation: motion })}>
 +        {motion === "Без анимации" ? <TextIcon name="none"/> : <TextSpecimen style={style} motion={motion}/>}
-+        <span>{motion}</span>
++        <span>{motion === "Без анимации" ? "Нет" : motion}</span>
 +      </button>)}
 +    </div>
 +  </>;
@@ -3667,10 +3740,10 @@ index 0000000..dd078e3
 +}
 diff --git a/frontend/src/studio/TextSpecimen.tsx b/frontend/src/studio/TextSpecimen.tsx
 new file mode 100644
-index 0000000..edf8ead
+index 0000000..278b2e2
 --- /dev/null
 +++ b/frontend/src/studio/TextSpecimen.tsx
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,92 @@
 +import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 +import { Pause, Play } from "lucide-react";
 +import { makeLayer, type TextStyle } from "./layers";
@@ -3695,7 +3768,7 @@ index 0000000..edf8ead
 +  const title = playing ? "Приостановить миниатюры" : "Воспроизвести миниатюры";
 +  const Icon = playing ? Pause : Play;
 +  return <button className="me-preview-toggle" type="button" onClick={toggle} aria-label={title} title={title}>
-+    <Icon size={15} aria-hidden="true"/>Превью
++    <Icon size={15} aria-hidden="true"/><span>Превью</span>
 +  </button>;
 +}
 +
@@ -3724,8 +3797,8 @@ index 0000000..edf8ead
 +  };
 +}
 +
-+export function TextSpecimen({ style, motion = "Без анимации", text = "Всё в кадре" }: {
-+  style: TextStyle; motion?: TextAnimation; text?: string;
++export function TextSpecimen({ style, motion = "Без анимации", text = "Всё в кадре", compact = false }: {
++  style: TextStyle; motion?: TextAnimation; text?: string; compact?: boolean;
 +}) {
 +  const ref = useRef<HTMLCanvasElement>(null);
 +  const lastTime = useRef(1.1);
@@ -3736,15 +3809,13 @@ index 0000000..edf8ead
 +    if (!canvas) return;
 +    const ctx = canvas.getContext("2d");
 +    if (!ctx) return;
-+    const layer = { ...makeLayer("text", 0, 1.65), text, style: { ...style, size: Math.min(20, style.size * 2.3) } };
++    const layer = { ...makeLayer("text", 0, 1.65), text, style: { ...style, size: compact ? 43 : Math.min(17, style.size * 2.3) } };
 +    const draw = (t: number) => {
 +      lastTime.current = t;
 +      const frame = textFrame(layer, motion, t);
 +      ctx.clearRect(0, 0, canvas.width, canvas.height);
 +      ctx.save();
-+      ctx.translate(canvas.width / 2, canvas.height / 2 + frame.rise * canvas.width);
-+      ctx.scale(frame.scale, frame.scale);
-+      ctx.globalAlpha = frame.opacity;
++      ctx.translate(canvas.width / 2, canvas.height / 2);
 +      drawText(ctx, layer, canvas.width * .93, frame);
 +      ctx.restore();
 +    };
@@ -3762,8 +3833,8 @@ index 0000000..edf8ead
 +    });
 +    observer.observe(canvas);
 +    return () => { observer.disconnect(); stop?.(); };
-+  }, [style, motion, animate, text]);
-+  return <canvas aria-hidden="true" ref={ref} width={220} height={116} className="me-specimen"/>;
++  }, [style, motion, animate, text, compact]);
++  return <canvas aria-hidden="true" ref={ref} width={compact ? 100 : 220} height={compact ? 100 : 116} className="me-specimen"/>;
 +}
 diff --git a/frontend/src/studio/assets/fonts/nauryz-red-keds.woff b/frontend/src/studio/assets/fonts/nauryz-red-keds.woff
 new file mode 100644
@@ -5607,16 +5678,20 @@ index 9267a47..b06da57 100644
 -}
 diff --git a/frontend/src/studio/caption-motion.ts b/frontend/src/studio/caption-motion.ts
 new file mode 100644
-index 0000000..8099a56
+index 0000000..1dba731
 --- /dev/null
 +++ b/frontend/src/studio/caption-motion.ts
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,151 @@
 +import type { Layer } from "./layers";
 +import type { Word } from "./auto-edit";
 +
-+export const animations = [
-+  "Без анимации", "По словам", "Одно слово", "Караоке", "Печать", "Ударение", "Появление", "Подъём",
-+] as const;
++export const motionGroups = {
++  "По речи": ["По словам", "Одно слово", "Караоке", "Печать", "Ударение", "Прыжки", "Смена слов"],
++  "Вход": ["Появление", "Подъём", "Слева", "Справа", "Пружина", "Поворот", "Из центра", "Проявка", "Наезд"],
++  "Выход": ["Затухание", "Вниз", "Вправо", "Сжатие", "Шторка", "Отдаление"],
++  "Цикл": ["Пульс", "Парение", "Качели", "Дрожь", "Маятник"],
++} as const;
++export const animations = ["Без анимации", ...Object.values(motionGroups).flat()] as const;
 +export type TextAnimation = typeof animations[number];
 +type Token = { text: string; start: number; end: number; from: number; to: number };
 +const cache = new WeakMap<Layer, { words?: Word[]; tokens: Token[] }>();
@@ -5651,6 +5726,21 @@ index 0000000..8099a56
 +  return tokens;
 +}
 +
++const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
++
++function highlightColor(style: Layer["style"], motion: TextAnimation) {
++  if (motion === "Без анимации") return undefined;
++  const accent = style.highlight ?? (motion === "Караоке" ? "#ffe46b" : undefined);
++  if (!accent) return undefined;
++  // A yellow quick look must not make the default karaoke cue disappear.
++  const fill = style.color.toLowerCase(), background = style.background.toLowerCase();
++  if (accent.toLowerCase() === background) return fill === "#304bff" ? "#cc2949" : "#304bff";
++  if (accent.toLowerCase() === fill) return background === "#ff687e" ? "#81ddff" : "#ff687e";
++  return accent;
++}
++
++// Evaluate at the requested time so a seek, a thumbnail and an exported frame
++// all have exactly the same pose. Offsets are fractions of the frame width.
 +export function textFrame(layer: Layer, motion: TextAnimation, clock: number, words?: Word[], editing = false) {
 +  const tokens = wordTimeline(layer, words);
 +  let started: Token | undefined;
@@ -5659,20 +5749,75 @@ index 0000000..8099a56
 +    started = token;
 +  }
 +  const active = started && clock < started.end ? started : undefined;
-+  const entry = Math.min(1, Math.max(0, (clock - layer.start) / Math.min(.22, layer.end - layer.start)));
-+  const fraction = started ? Math.min(1, (clock - started.start) / Math.max(.001, started.end - started.start)) : 0;
++  const duration = Math.max(.001, layer.end - layer.start);
++  const elapsed = Math.max(0, clock - layer.start);
++  const entry = clamp01(elapsed / Math.min(.42, duration * .55));
++  const entering = (1 - entry) ** 3;
++  const exit = 1 - clamp01((duration - elapsed) / Math.min(.36, duration * .45));
++  const leaving = exit ** 2;
++  const phase = elapsed * Math.PI * 2;
++  const wordAge = started ? clock - started.start : 0;
++  const fraction = started ? clamp01(wordAge / Math.max(.001, started.end - started.start)) : 0;
 +  const full = layer.text ?? "";
 +  const visible = editing ? Infinity : motion === "По словам" ? started?.to ?? 0
 +    : motion === "Печать" ? started ? started.from + Math.ceil((started.to - started.from) * fraction) : 0 : Infinity;
-+  const single = !editing && (motion === "Одно слово" || motion === "Ударение");
-+  return {
++  const single = !editing && ["Одно слово", "Ударение", "Прыжки", "Смена слов"].includes(motion);
++  const frame = {
 +    text: single ? started?.text ?? "" : full, visible,
-+    active: single ? undefined : active,
-+    highlight: motion === "Караоке" ? layer.style.highlight ?? "#ffe46b" : layer.style.highlight,
-+    opacity: !editing && (motion === "Появление" || motion === "Подъём") ? entry : 1,
-+    rise: !editing && motion === "Подъём" ? (1 - entry) * .03 : 0,
-+    scale: !editing && motion === "Ударение" && started ? 1 + .19 * Math.max(0, 1 - (clock - started.start) / .16) ** 2 : 1,
++    active: single || editing ? undefined : active,
++    highlight: highlightColor(layer.style, motion),
++    opacity: 1, rise: 0, shift: 0, scale: 1, angle: 0,
++    // Visible horizontal interval within the text box, including its backdrop.
++    left: 0, right: 1,
 +  };
++  if (editing) return frame;
++  switch (motion) {
++    case "Ударение":
++      if (started) frame.scale += .19 * Math.max(0, 1 - wordAge / .16) ** 2;
++      break;
++    case "Прыжки":
++      frame.rise = -.055 * Math.sin(Math.PI * fraction);
++      frame.angle = -5 * Math.sin(2 * Math.PI * fraction);
++      break;
++    case "Смена слов":
++      frame.rise = .09 * (Math.max(0, 1 - fraction * 4) ** 2 - Math.max(0, fraction * 4 - 3) ** 2);
++      frame.opacity = clamp01(1 - Math.abs(frame.rise) / .09);
++      break;
++    case "Появление": frame.opacity = entry; break;
++    case "Подъём": frame.rise = .08 * entering; frame.opacity = 1 - entering; break;
++    case "Слева": case "Справа":
++      frame.shift = (motion === "Слева" ? -.32 : .32) * entering;
++      frame.opacity = 1 - entering;
++      break;
++    case "Пружина":
++      frame.scale = 1 - .72 * Math.cos(entry * Math.PI * 2.5) * (1 - entry) ** 2;
++      frame.opacity = clamp01(entry * 5);
++      break;
++    case "Поворот":
++      frame.angle = -36 * entering;
++      frame.scale = 1 - .45 * entering;
++      frame.opacity = 1 - entering;
++      break;
++    case "Из центра": frame.left = (1 - entry) / 2; frame.right = 1 - frame.left; break;
++    case "Проявка": frame.right = entry; break;
++    case "Наезд": frame.scale = 1 - .55 * entering; frame.opacity = 1 - entering; break;
++    case "Затухание": frame.opacity = 1 - exit; break;
++    case "Вниз": frame.rise = .1 * leaving; frame.opacity = 1 - leaving; break;
++    case "Вправо": frame.shift = .38 * leaving; frame.opacity = 1 - leaving; break;
++    case "Сжатие": frame.scale = 1 - .85 * leaving; frame.opacity = 1 - leaving; break;
++    case "Шторка": frame.left = exit; break;
++    case "Отдаление": frame.scale = 1 + .55 * leaving; frame.opacity = 1 - exit; break;
++    case "Пульс": frame.scale = 1 + .055 * (1 - Math.cos(phase)); break;
++    case "Парение": frame.rise = -.025 * Math.sin(phase / 2); break;
++    case "Качели": frame.angle = 6 * Math.sin(phase * .75); break;
++    case "Дрожь":
++      frame.shift = .008 * Math.sin(phase * 7);
++      frame.rise = .006 * Math.sin(phase * 5);
++      frame.angle = 1.8 * Math.sin(phase * 9);
++      break;
++    case "Маятник": frame.shift = .045 * Math.sin(phase * .6); break;
++  }
++  return frame;
 +}
 +
 +// A single unbroken word can wrap on several lines. Count ink characters across
@@ -5901,7 +6046,7 @@ index 0000000..f9ec951
 +.me-editor .me-range input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: #f7f7f8; }
 +.me-editor .me-range input[type="range"]:focus-visible { outline: 1px solid var(--ms-action-text); outline-offset: -2px; }
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..57c18a1 100644
+index 9b0b1c5..7821f0b 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,5 @@
@@ -5946,7 +6091,7 @@ index 9b0b1c5..57c18a1 100644
  ) {
    const style = l.style,
      fs = (ctx.canvas.width * style.size) / 100;
-@@ -187,52 +188,62 @@ function drawText(
+@@ -187,52 +188,73 @@ function drawText(
      "px " +
      JSON.stringify(style.font) +
      ", sans-serif";
@@ -5957,6 +6102,17 @@ index 9b0b1c5..57c18a1 100644
        Math.max(fs, ...lines.map((s) => ctx.measureText(s).width)) + fs * 0.42,
      boxH = lineHeight * lines.length + fs * 0.17;
 +  if (!frame.text || frame.visible === 0) return [boxW, boxH];
++  ctx.globalAlpha *= frame.opacity;
++  ctx.translate(frame.shift * ctx.canvas.width, frame.rise * ctx.canvas.width);
++  ctx.rotate(frame.angle * Math.PI / 180);
++  ctx.scale(frame.scale, frame.scale);
++  if (frame.left > 0 || frame.right < 1) {
++    // Include the tail of speech bubbles, descenders and shadows in the mask.
++    const span = boxW + fs * .4;
++    ctx.beginPath();
++    ctx.rect((frame.left - .5) * span, -boxH, (frame.right - frame.left) * span, boxH * 2);
++    ctx.clip();
++  }
    if (style.background !== "transparent") {
      ctx.fillStyle = style.background;
      ctx.beginPath();
@@ -6042,7 +6198,7 @@ index 9b0b1c5..57c18a1 100644
    });
    return [boxW, boxH];
  }
-@@ -246,61 +257,56 @@ export function paintScene(
+@@ -246,61 +268,55 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -6101,7 +6257,7 @@ index 9b0b1c5..57c18a1 100644
      let bw = width,
 -      bh = 0;
 +      bh = 0,
-+      rise = 0;
++      rise = 0, shift = 0, angle = l.angle;
      ctx.save();
      ctx.translate(x, y);
      ctx.rotate((l.angle * Math.PI) / 180);
@@ -6128,24 +6284,24 @@ index 9b0b1c5..57c18a1 100644
 -      [bw, bh] = drawText(ctx, l, width, activeIndex);
 +      const animation = l.animation ?? (l.kind === "caption" ? e.animation : "Без анимации");
 +      const frame = textFrame(l, animation, l.anchor ? source : t, p.words, l.id === editingId);
-+      ctx.globalAlpha *= frame.opacity;
 +      rise = frame.rise * w;
-+      ctx.translate(0, rise);
-+      ctx.scale(frame.scale, frame.scale);
++      shift = frame.shift * w;
++      angle += frame.angle;
 +      [bw, bh] = drawText(ctx, l, width, frame);
 +      bw *= frame.scale;
 +      bh *= frame.scale;
      } else {
        const img = assets.get(l.id);
        const iw =
-@@ -320,7 +326,10 @@ export function paintScene(
+@@ -320,7 +336,11 @@ export function paintScene(
        }
      }
      ctx.restore();
 -    if (bh) bounds.push({ id: l.id, x, y, w: bw, h: bh, angle: l.angle });
 +    if (bh) {
 +      const radians = l.angle * Math.PI / 180;
-+      bounds.push({ id: l.id, x: x - rise * Math.sin(radians), y: y + rise * Math.cos(radians), w: bw, h: bh, angle: l.angle });
++      bounds.push({ id: l.id, x: x + shift * Math.cos(radians) - rise * Math.sin(radians),
++        y: y + shift * Math.sin(radians) + rise * Math.cos(radians), w: bw, h: bh, angle });
 +    }
    }
    return bounds;
@@ -6274,7 +6430,7 @@ index 897144b..79566c5 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..d1d888e 100644
+index 7d7b963..5febd09 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -21,7 +21,9 @@ import {
@@ -6316,16 +6472,33 @@ index 7d7b963..d1d888e 100644
      >(null);
    const [account, setAccount] = useState<api.Account | null>(null),
      [authError, setAuthError] = useState("");
-@@ -292,6 +296,8 @@ function App() {
+@@ -292,18 +296,22 @@ function App() {
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
    const uploadRetry = useRef<Project | null>(null);
 +  const localRun = useRef<AbortController | null>(null);
 +  useEffect(() => () => localRun.current?.abort(), []);
    const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
++    localWrite = useRef(Promise.resolve()),
      toSave = useRef<Project | null>(null);
    function flush() {
-@@ -459,6 +465,8 @@ function App() {
+     if (writeTimer.current) clearTimeout(writeTimer.current);
+     const value = toSave.current;
+     toSave.current = null;
+     if (value) {
+-      void save(value).catch(() =>
+-        say("Не удалось сохранить проект на устройстве."),
+-      );
++      localWrite.current = save(value).catch(() => {
++        say("Не удалось сохранить проект на устройстве.");
++      });
+       if (value.remote) void api.saveRemote(value).catch((e) => say(e.message));
+     }
++    return localWrite.current;
+   }
+   useEffect(() => {
+     if (api.hosted)
+@@ -459,6 +467,8 @@ function App() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -6334,7 +6507,7 @@ index 7d7b963..d1d888e 100644
      try {
        const p = {
          ...pending,
-@@ -469,6 +477,7 @@ function App() {
+@@ -469,6 +479,7 @@ function App() {
        if (!p.demo && p.file) {
          if (p.remote) await save(p);
          let data;
@@ -6342,7 +6515,7 @@ index 7d7b963..d1d888e 100644
          const speech =
            rules.captions || rules.takes || rules.fillers || rules.pauses;
          if (p.remote && speech) {
-@@ -477,29 +486,21 @@ function App() {
+@@ -477,29 +488,21 @@ function App() {
            data = run.data;
            p.mode = run.mode;
          } else if (!p.remote && speech) {
@@ -6387,7 +6560,7 @@ index 7d7b963..d1d888e 100644
            }
          }
          if (data) {
-@@ -507,27 +508,20 @@ function App() {
+@@ -507,27 +510,20 @@ function App() {
            p.quiet = data.quiet;
            p.engine = data.engine + "/" + data.model + "/" + cutVersion;
            p.edit = assemble(p, data, p.mode === "trial");
@@ -6421,7 +6594,7 @@ index 7d7b963..d1d888e 100644
        setBusy(false);
      }
    }
-@@ -640,11 +634,21 @@ function App() {
+@@ -640,11 +636,22 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -6431,6 +6604,7 @@ index 7d7b963..d1d888e 100644
            key={project.id}
            p={project}
            update={persist}
++          flushChanges={flush}
 +          createNewMontage={!project.remote && !project.demo && project.file ? () => {
 +            flush();
 +            start();
@@ -6444,7 +6618,7 @@ index 7d7b963..d1d888e 100644
            initial={initial}
            runningJob={remoteJob}
            exit={() => {
-@@ -657,7 +661,7 @@ function App() {
+@@ -657,7 +664,7 @@ function App() {
              {message} ×
            </button>
          )}
@@ -6453,7 +6627,7 @@ index 7d7b963..d1d888e 100644
      );
    if (stage === "home")
      return (
-@@ -759,6 +763,7 @@ function App() {
+@@ -759,6 +766,7 @@ function App() {
                    rules={rules}
                    set={setRules}
                    speechAvailable={true}
@@ -6461,7 +6635,7 @@ index 7d7b963..d1d888e 100644
                    colorAtExport
                  />
                  <button
-@@ -771,6 +776,11 @@ function App() {
+@@ -771,6 +779,11 @@ function App() {
                      : "Открыть черновой монтаж"}
                    <ArrowRight size={17} />
                  </button>
@@ -6473,7 +6647,7 @@ index 7d7b963..d1d888e 100644
                </>
              )
            )}
-@@ -787,4 +797,4 @@ function App() {
+@@ -787,4 +800,4 @@ function App() {
  function PlaySample() {
    return <Film size={16} />;
  }
@@ -6727,7 +6901,7 @@ index 2fdf456..7490e71 100644
    "minFalseStartConfidence": 0.9,
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
-index 5152c11..041cd43 100644
+index 5152c11..a4ba6b9 100644
 --- a/frontend/src/studio/montage.css
 +++ b/frontend/src/studio/montage.css
 @@ -2,26 +2,30 @@ body:has(.me-editor) {
@@ -7047,7 +7221,7 @@ index 5152c11..041cd43 100644
    .me-editor .st-sheet .st-between {
      margin: 4px 0 8px;
    }
-@@ -831,6 +868,310 @@ body:has(.me-editor) {
+@@ -831,6 +868,307 @@ body:has(.me-editor) {
      transition: none;
    }
  }
@@ -7246,9 +7420,6 @@ index 5152c11..041cd43 100644
 +  cursor: pointer;
 +}
 +.me-caption-scope input { width: 17px; height: 17px; margin: 0; accent-color: #6981ff; }
-+.me-scope-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-+.me-scope-row > span { color: #b7b7bf; font-size: 12px; }
-+.me-dock > .me-scope-row { margin-inline: 16px; }
 +.me-text-dock .me-segments {
 +  margin: 0;
 +  border-radius: 0;
@@ -7256,7 +7427,7 @@ index 5152c11..041cd43 100644
 +  gap: 14px;
 +  background: none;
 +  padding: 0;
-+  overflow-x: auto;
++  overflow: hidden;
 +  scrollbar-width: none;
 +  flex-shrink: 0;
 +}
@@ -8319,12 +8490,12 @@ index 5caa42e..ea85c31 100644
 +html.tg-studio, html.tg-studio body { overscroll-behavior-y: none; }
 +.tg-studio .ms-scroll, .tg-studio .st-sheet { overscroll-behavior-y: contain; }
 diff --git a/frontend/src/studio/styles.ts b/frontend/src/studio/styles.ts
-index 7ed8f73..137a946 100644
+index 7ed8f73..944127d 100644
 --- a/frontend/src/studio/styles.ts
 +++ b/frontend/src/studio/styles.ts
 @@ -1,10 +1,12 @@
 -import { defaultStyle, readLayers, type TextStyle } from "./layers";
-+import { captionAppearance, defaultStyle, readLayers, type TextStyle } from "./layers";
++import { captionAppearance, defaultStyle, readLayers, type CaptionAppearance, type TextStyle } from "./layers";
  import { type Edit, type Position } from "./model";
  export type Preset = {
    name: string;
@@ -8336,7 +8507,7 @@ index 7ed8f73..137a946 100644
    animation: Edit["animation"];
  };
  export const builtins: Preset[] = [
-@@ -48,32 +50,55 @@ export const builtins: Preset[] = [
+@@ -48,32 +50,63 @@ export const builtins: Preset[] = [
      width: 72,
      animation: "Появление",
    },
@@ -8366,13 +8537,19 @@ index 7ed8f73..137a946 100644
 +  },
  ];
 -export function applyStyle(edit: Edit, preset: Preset): Edit {
-+export function applyStyle(edit: Edit, preset: Preset, onlyId?: string): Edit {
++export function applyStyle(edit: Edit, preset: Preset, onlyId?: string, mode: "template" | "style" | "reset" = "template"): Edit {
 +  const defaults = captionAppearance(edit);
-+  const appearance = {
-+    style: preset.style, pos: preset.pos, width: preset.width, animation: preset.animation,
++  const placement = {
++    pos: preset.pos, width: preset.width,
 +    ...(preset.angle != null ? { angle: preset.angle } : {}),
 +    ...(preset.opacity != null ? { opacity: preset.opacity } : {}),
 +  };
++  function apply<T extends CaptionAppearance>(base: T): T {
++    if (mode === "template") return { ...base, ...placement, style: preset.style, animation: preset.animation };
++    // Keep each cue's timing, motion and word highlighting, even when the
++    // selected cue has a different animation from the project default.
++    return { ...base, ...(mode === "reset" ? placement : {}), style: { ...preset.style, highlight: base.style.highlight } };
++  }
    return {
      ...edit,
 -    captionStyle: preset.name,
@@ -8388,10 +8565,12 @@ index 7ed8f73..137a946 100644
 -          }
 -        : l,
 -    ),
-+    captionAppearance: onlyId ? defaults : { ...defaults, ...appearance },
-+    ...(!onlyId ? { captionStyle: preset.name, caption: preset.pos, animation: preset.animation } : {}),
++    captionAppearance: onlyId ? defaults : apply(defaults),
++    ...(!onlyId ? { captionStyle: mode === "template" ? preset.name : undefined } : {}),
++    ...(!onlyId && mode !== "style" ? { caption: preset.pos } : {}),
++    ...(!onlyId && mode === "template" ? { animation: preset.animation } : {}),
 +    layers: readLayers(edit).map(layer =>
-+      (onlyId ? layer.id === onlyId : layer.kind === "caption") ? { ...layer, ...appearance } : layer),
++      (onlyId ? layer.id === onlyId : layer.kind === "caption") ? apply(layer) : layer),
    };
  }
 -export function captureStyle(edit: Edit, name: string): Preset {
@@ -8406,15 +8585,15 @@ index 7ed8f73..137a946 100644
 -    animation: edit.animation,
 +    angle: sample?.angle ?? 0,
 +    opacity: sample?.opacity ?? 1,
-+    animation: sample?.animation ?? edit.animation,
++    animation: sample?.animation ?? (sample && "kind" in sample && sample.kind === "text" ? "Без анимации" : edit.animation),
    };
  }
 diff --git a/frontend/src/studio/text-inspector.css b/frontend/src/studio/text-inspector.css
 new file mode 100644
-index 0000000..3b6f359
+index 0000000..69e01a0
 --- /dev/null
 +++ b/frontend/src/studio/text-inspector.css
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,179 @@
 +@font-face {
 +  font-family: Geist;
 +  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");
@@ -8458,24 +8637,36 @@ index 0000000..3b6f359
 +.me-text-dock .me-phrase-bar textarea { resize: none; padding: 16px; font: inherit; line-height: 17px; }
 +.me-phrase-bar button { display: grid; place-items: center; padding: 0; }
 +.me-text-dock .me-segments {
-+  display: flex; padding: 0 var(--text-inset); gap: 0; height: 42px; align-items: flex-start;
-+  border-bottom: 1px solid var(--text-rule); scrollbar-width: none;
++  display: flex; padding: 0 6px; gap: 0; height: 42px; align-items: flex-start;
++  border-bottom: 1px solid var(--text-rule); overflow: clip; overscroll-behavior: none; touch-action: none;
++}
++.me-text-dock .me-segments, .me-text-dock .me-segments * {
++  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-user-drag: none;
 +}
 +.me-text-dock .me-segments > button {
-+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none;
-+  padding: 12px; height: 41px; min-height: 0; border: 0; position: relative; border-radius: 0;
++  display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 1 0 auto;
++  padding: 0; height: 41px; min-height: 0; border: 0; position: relative; border-radius: 0;
 +  font: inherit; color: var(--text-muted); background: transparent;
++}
++.me-text-dock .me-segments > .me-tab-page { order: 1; flex: 0 0 36px; }
++.me-text-dock .me-segments > .me-tab-prev { order: -1; }
++.me-tab-prev img { transform: scaleX(-1); }
++@media (max-width: 419px) {
++  .me-text-dock .me-segments > button { font-size: 13px; gap: 3px; }
++}
++@media (max-width: 389px) {
++  .me-text-dock .me-segments > button:not(.me-tab-page) { flex: 1 0 auto; flex-direction: column; font-size: 12px; line-height: 14px; }
 +}
 +.me-text-dock .me-segments > button[aria-pressed="true"] { color: white; }
 +.me-text-dock .me-segments > button[aria-pressed="true"]::after {
-+  content: ""; height: 2px; position: absolute; inset: auto 0 -1px; background: var(--me-primary);
++  content: ""; height: 2px; position: absolute; inset: auto 0 0; background: var(--me-primary);
 +}
 +.me-text-dock .me-inspector-body { padding: 12px var(--text-inset); scrollbar-width: none; }
 +.me-text-dock .me-inspector-body[data-tool="font"], .me-text-dock .me-inspector-body[data-tool="style"],
-+.me-text-dock .me-inspector-body[data-tool="presets"] { padding-top: 0; }
++.me-text-dock .me-inspector-body[data-tool="presets"], .me-text-dock .me-inspector-body[data-tool="motion"] { padding-top: 0; }
 +.me-font-filters, .me-library-filters, .me-text-dock .me-paint-tabs {
 +  display: flex; align-items: center; gap: 0; flex-wrap: nowrap; overflow-x: auto;
-+  padding: 8px 0; scrollbar-width: none; white-space: nowrap;
++  padding: 8px 0; scrollbar-width: none; white-space: nowrap; overflow-y: hidden; overscroll-behavior: none;
 +}
 +.me-font-filters button, .me-text-dock .me-paint-tabs button, .me-library-filters button {
 +  flex: none; height: 36px; border: 0; border-radius: 0; padding: 0 12px;
@@ -8496,10 +8687,28 @@ index 0000000..3b6f359
 +.me-font-grid button[aria-pressed="true"], .me-sample-grid button[aria-pressed="true"],
 +.me-style-grid button[aria-pressed="true"], .me-look-strip button[aria-pressed="true"],
 +.me-type-tools button[aria-pressed="true"] { background: var(--text-control); box-shadow: inset 0 0 0 1px var(--text-outline); }
-+.me-preview-bar { display: flex; justify-content: flex-end; }
++.me-text-dock .me-caption-styles { gap: 0; }
++.me-text-dock .me-caption-styles > :is(.me-inline, .me-secondary) { margin-top: 12px; }
++.me-template-mode {
++  display: flex; gap: 4px; padding: 3px; background: var(--text-control); border-radius: 12px; margin-top: 12px;
++}
++.me-template-mode button {
++  flex: 1; padding: 0; border: 0; min-height: 34px; border-radius: 9px;
++  font: 500 13px/16px Inter,sans-serif; color: var(--text-muted); background: transparent;
++}
++.me-template-mode button[aria-pressed="true"] { color: white; background: #414141; }
++.me-inspector-body[data-tool="motion"] { scroll-padding-top: 52px; }
++.me-motion-filters button { padding: 0 9px; }
++.me-motion-filters { position: sticky; top: 0; z-index: 1; background: var(--text-panel); }
 +.me-editor .me-preview-toggle {
 +  display: inline-flex; align-items: center; gap: 4px; margin-left: auto;
 +  padding: 0 6px; min-height: 36px; border: 0; background: transparent; color: var(--text-muted); font-size: 12px;
++}
++@media (max-width: 389px) {
++  .me-font-filters button, .me-text-dock .me-paint-tabs button { font-size: 13px; padding: 0 8px; }
++  .me-motion-filters button { padding: 0 6px; font-size: 13px; }
++  .me-motion-filters .me-preview-toggle { justify-content: center; width: 36px; }
++  .me-motion-filters .me-preview-toggle span { display: none; }
 +}
 +.me-specimen { display: block; width: 100%; height: 42px; object-fit: contain; }
 +.me-sample-grid button > span, .me-style-grid button > span:last-child {
@@ -8514,13 +8723,15 @@ index 0000000..3b6f359
 +.me-font-search input { min-width: 0; width: 100%; padding: 10px 0; border: 0; background: transparent; color: white; font-size: 16px; }
 +.me-look-strip {
 +  display: flex; align-items: center; gap: 8px; height: 60px; padding: 11px var(--text-inset) 7px;
-+  margin-inline: calc(-1 * var(--text-inset)); overflow-x: auto; scrollbar-width: none;
++  margin-inline: calc(-1 * var(--text-inset)); overflow-x: auto; overflow-y: hidden;
++  scrollbar-width: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none;
 +}
 +.me-look-strip button, .me-type-tools button {
 +  height: 40px; width: 40px; flex: none; min-height: 0; padding: 8px; border: 0; border-radius: 12px;
 +  display: grid; place-items: center; background: var(--text-control); color: white;
 +}
-+.me-look-strip .me-aa { font: 600 14px/17px Inter,sans-serif; }
++.me-look-strip button { padding: 2px; }
++.me-look-strip .me-specimen { width: 36px; height: 36px; pointer-events: none; }
 +.me-look-strip > img { margin-right: -1px; }
 +.me-text-dock .me-paint-tabs { height: 46px; padding: 5px 0; }
 +.me-type-tools { display: flex; align-items: center; gap: 8px; height: 58px; margin: 0; padding: 7px 0 9px; flex-wrap: nowrap; }
@@ -8541,8 +8752,7 @@ index 0000000..3b6f359
 +  display: flex; align-items: center; justify-content: space-between; gap: 4px;
 +  background: var(--text-panel); border-top: 1px solid var(--text-rule);
 +}
-+.me-cue-footer .me-scope-row > span { display: none; }
-+.me-cue-footer .me-caption-scope { font: 400 12px/15px Inter,sans-serif; gap: 6px; min-height: 44px; align-items: center; color: white; }
++.me-cue-footer .me-caption-scope { font: 400 12px/15px Inter,sans-serif; gap: 6px; min-height: 44px; align-self: center; align-items: center; color: white; }
 +.me-cue-footer input[type="checkbox"] {
 +  appearance: none; width: 24px; height: 24px; margin: 0; flex: none; border: 0; border-radius: 8px; background: var(--text-control);
 +}
@@ -8912,8 +9122,21 @@ index 0000000..fb90faa
 +
 +if __name__ == "__main__":
 +    verify(sys.argv[1])
+diff --git a/frontend/tests/inspector.py b/frontend/tests/inspector.py
+new file mode 100644
+index 0000000..024a43e
+--- /dev/null
++++ b/frontend/tests/inspector.py
+@@ -0,0 +1,7 @@
++def select_tool(dock, name):
++    toolbar = dock.get_by_role("group", name="Инструменты текста", exact=True)
++    target = toolbar.get_by_role("button", name=name, exact=True)
++    if not target.count():
++        toolbar.locator(".me-tab-page").tap()
++    target.tap()
++    assert target.get_attribute("aria-pressed") == "true"
 diff --git a/frontend/tests/montage.test.mjs b/frontend/tests/montage.test.mjs
-index b85d64f..6bf4ef3 100644
+index b85d64f..2d1981c 100644
 --- a/frontend/tests/montage.test.mjs
 +++ b/frontend/tests/montage.test.mjs
 @@ -24,8 +24,13 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
@@ -8939,7 +9162,7 @@ index b85d64f..6bf4ef3 100644
    assert.ok(edit.clips.at(-1).end > 30);
  });
  
-@@ -230,3 +235,142 @@ test("a color correction is scoped to the source scene and zero strength is iden
+@@ -230,3 +235,207 @@ test("a color correction is scoped to the source scene and zero strength is iden
      sat: 1,
    });
  });
@@ -9060,6 +9283,68 @@ index b85d64f..6bf4ef3 100644
 +  assert.deepEqual(fresh.pos, { x: shared.caption.x, y: 58 });
 +});
 +
++test("style-only templates, paint and reset preserve mixed local and inherited motion", async () => {
++  const { applyAppearance, makeLayer } = await server.ssrLoadModule("/src/studio/layers.ts");
++  const edit = importCaptions(makeEdit(false, 6, {}, .4), [
++    { start: 0, end: 2, text: "Раз" }, { start: 2, end: 4, text: "Два" }, { start: 4, end: 6, text: "Три" },
++  ]);
++  const global = applyAppearance(edit, edit.layers[0], { animation: "Пружина" }, false);
++  const local = applyAppearance(global, global.layers[1], {
++    animation: "Караоке", style: { highlight: "#ff0000" }, pos: { x: 25 }, angle: 12,
++  }, true);
++  const title = makeLayer("text", 0, 3);
++  const mixed = { ...local, layers: [...local.layers, title] };
++  const preset = styles.builtins.find(p => p.name === "Машинка");
++  const one = styles.applyStyle(mixed, preset, mixed.layers[1].id, "style");
++  assert.equal(one.layers[1].style.font, preset.style.font);
++  assert.deepEqual(one.layers[1].pos, { ...local.layers[1].pos, x: 25 });
++  assert.equal(one.layers[1].angle, 12);
++  assert.strictEqual(one.layers[0], mixed.layers[0]);
++  assert.strictEqual(one.captionAppearance, mixed.captionAppearance);
++  const all = styles.applyStyle(one, preset, undefined, "style");
++  const colored = applyAppearance(all, all.layers[1], { style: { color: "#222222" } }, false);
++  const clean = styles.applyStyle(colored, styles.builtins[0], undefined, "reset");
++  assert.equal(colored.layers[0].style.color, "#222222");
++  assert.equal(all.layers[0].style.font, preset.style.font);
++  assert.equal(all.layers[1].angle, 12);
++  assert.equal(styles.captureStyle(mixed, "Заголовок", title.id).animation, "Без анимации");
++  for (const result of [one, all, colored, clean]) {
++    assert.deepEqual(result.layers.map(l => [l.start, l.end, l.text, l.animation, l.style.highlight]),
++      mixed.layers.map(l => [l.start, l.end, l.text, l.animation, l.style.highlight]));
++    assert.equal(result.animation, "Пружина");
++    assert.equal(result.captionAppearance.animation, "Пружина");
++    assert.strictEqual(result.layers[3], title);
++  }
++});
++
++test("every motion animates on the cue clock, is seekable and has a static editing pose", async () => {
++  const { textFrame, animations } = await server.ssrLoadModule("/src/studio/caption-motion.ts");
++  const { makeLayer } = await server.ssrLoadModule("/src/studio/layers.ts");
++  const title = { ...makeLayer("text", 5, 6), text: "Один два три" };
++  assert.equal(new Set(animations).size, 28);
++  const poses = new Set();
++  for (const motion of animations) {
++    const sample = t => textFrame(title, motion, 5 + t);
++    const frames = Array.from({length: 40}, (_, i) => sample(i / 40));
++    const inactive = textFrame(title, motion, 5.1, undefined, true);
++    assert.deepEqual([inactive.text, inactive.scale, inactive.left, inactive.right, inactive.opacity,
++      inactive.rise, inactive.shift, inactive.angle, inactive.visible], [title.text, 1, 0, 1, 1, 0, 0, 0, Infinity]);
++    assert.deepEqual(frames[5], sample(.125));
++    for (const f of frames) {
++      assert.ok(f.scale > 0 && f.left >= 0 && f.right <= 1 && f.right >= f.left);
++      assert.ok(f.opacity >= 0 && f.opacity <= 1 && Number.isFinite(f.shift + f.rise + f.angle));
++    }
++    const signature = frames.map(({active, highlight, ...pose}) =>
++      JSON.stringify({ ...pose, highlighted: highlight && active?.text }));
++    if (motion !== "Без анимации") assert.ok(new Set(signature).size > 1, motion);
++    assert.ok(!poses.has(signature.join()), motion);
++    poses.add(signature.join());
++  }
++  const short = { ...title, end: 5.06 };
++  assert.equal(textFrame(short, "Шторка", 5.02).left, 0);
++  assert.ok(textFrame(short, "Шторка", 5.05).left > 0);
++});
++
 +test("word motion follows source onsets, seeks backwards and keeps manual text on montage time", async () => {
 +  const { textFrame, wordTimeline, prefixAt } = await server.ssrLoadModule("/src/studio/caption-motion.ts");
 +  const { makeLayer } = await server.ssrLoadModule("/src/studio/layers.ts");
@@ -9073,6 +9358,9 @@ index b85d64f..6bf4ef3 100644
 +  assert.equal(textFrame(cue,"Одно слово",4.3,words).text,"Раз");
 +  assert.equal(textFrame(cue,"Караоке",4.8,words).active,undefined);
 +  assert.equal(textFrame(cue,"Караоке",5.6,words).active.text,"два!");
++  const yellow = { ...cue, style: { ...cue.style, color: "#ffe46b" } };
++  assert.notEqual(textFrame(yellow, "Караоке", 5.6, words).highlight, yellow.style.color);
++  assert.equal(textFrame({ ...cue, style: { ...cue.style, highlight: "#22aa55" } }, "Без анимации", 5.6, words).highlight, undefined);
 +  assert.equal(prefixAt(cue.text,textFrame(cue,"По словам",4.8,words).visible),"Раз и");
 +  assert.equal(textFrame(cue,"Печать",4.3,words).visible,2);
 +  assert.equal(textFrame(cue,"Ударение",5.5,words).scale,1.19);
@@ -9084,10 +9372,10 @@ index b85d64f..6bf4ef3 100644
 +});
 diff --git a/frontend/tests/text-templates.py b/frontend/tests/text-templates.py
 new file mode 100644
-index 0000000..162e52f
+index 0000000..3ed2a78
 --- /dev/null
 +++ b/frontend/tests/text-templates.py
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,293 @@
 +"""Mobile UI, source-word clocks and encoded caption animation. Requires Playwright and FFmpeg.
 +Run with: python tests/text-templates.py <studio URL> [webkit|chromium]
 +"""
@@ -9100,6 +9388,7 @@ index 0000000..162e52f
 +import tempfile
 +
 +from playwright.sync_api import sync_playwright
++from inspector import select_tool
 +
 +
 +def ink(path, second):
@@ -9142,7 +9431,7 @@ index 0000000..162e52f
 +
 +    button("Приостановить миниатюры").tap()
 +    assert sample_miniatures(dock, names, 4) == [1, 1, 1]
-+    button("Анимации").tap()
++    select_tool(dock, "Анимации")
 +    assert button("Воспроизвести миниатюры").is_visible()
 +    button("Воспроизвести миниатюры").tap()
 +    assert min(sample_miniatures(dock, ["По словам", "Одно слово"])) >= 2
@@ -9151,13 +9440,13 @@ index 0000000..162e52f
 +    assert sample_miniatures(dock, ["По словам", "Одно слово"], 4) == [1, 1]
 +    page.emulate_media(reduced_motion="no-preference")
 +    button("Приостановить миниатюры").wait_for()
-+    button("Шаблоны").tap()
++    select_tool(dock, "Шаблоны")
 +    assert all(button(name).get_attribute("aria-pressed") == "false" for name in names)
 +
 +
 +def check_fonts(dock, page):
 +    def button(name): return dock.get_by_role("button", name=name, exact=True)
-+    button("Шрифт").tap()
++    select_tool(dock, "Шрифт")
 +    for name in ("Geist", "Nauryz"):
 +        item = button(name)
 +        item.tap()
@@ -9171,7 +9460,104 @@ index 0000000..162e52f
 +    assert dock.locator(".me-font-grid button").count() == 0
 +    button("Все").tap()
 +    button("Inter").tap()
-+    button("Шаблоны").tap()
++    select_tool(dock, "Шаблоны")
++
++
++def check_motion_and_paint(p, dock, open_project):
++    def button(name): return dock.get_by_role("button", name=name, exact=True)
++    def chosen(name): return button(name).get_attribute("aria-pressed") == "true"
++    def tool(name): select_tool(dock, name)
++    def reopen():
++        open_project()
++        p.locator(".me-cue").first.tap()
++        assert not p.get_by_role("checkbox", name="Только выбранный блок").count()
++        p.get_by_role("button", name="Изменить", exact=True).tap()
++    scope = dock.get_by_role("checkbox", name="Только выбранный блок")
++    reopen()
++    tool("Стиль")
++    strip = dock.locator(".me-segments")
++    coords = strip.evaluate("s => [...s.children].map(c => c.getBoundingClientRect().x)")
++    rect = button("Стиль").bounding_box()
++    p.mouse.move(rect["x"]+10, rect["y"]+21)
++    p.mouse.down()
++    p.mouse.move(rect["x"]+155, rect["y"]+6, steps=6)
++    p.mouse.up()
++    assert strip.evaluate("s => [...s.children].map(c => c.getBoundingClientRect().x)") == coords
++    assert strip.evaluate("""s => s.scrollWidth===s.clientWidth && getComputedStyle(s).touchAction==='none'
++      && !s.querySelector('button').dispatchEvent(new Event('dragstart',{bubbles:true,cancelable:true}))""")
++    assert dock.locator(".me-look-strip canvas").evaluate_all(
++        "items => new Set(items.map(item => item.toDataURL())).size") == 14
++    tool("Анимации")
++    for group, count in [("Выход",6), ("Цикл",5), ("По речи",7), ("Вход",9)]:
++        button(group).tap()
++        assert dock.locator(".me-motion-grid canvas").count() == count
++    assert min(sample_miniatures(dock, ["Появление", "Подъём"], 12)) > 1
++    p.emulate_media(reduced_motion="reduce")
++    button("Пружина").tap()
++    assert chosen("Пружина")
++    button("Следующая реплика").tap()
++    assert chosen("Пружина")
++    scope.check()
++    button("Цикл").tap()
++    button("Качели").tap()
++    tool("Шаблоны")
++    assert chosen("Только стиль")
++    button("Машинка").tap()
++    tool("Стиль")
++    button("Белая плашка").tap()
++    button("Предыдущая реплика").tap()
++    assert not chosen("Белая плашка")
++    scope.uncheck()
++    tool("Шаблоны")
++    assert chosen("Только стиль")
++    button("Титры").tap()
++    tool("Стиль")
++    button("Жёлтый контур").tap()
++    button("Следующая реплика").tap()
++    assert chosen("Жёлтый контур")
++    scope.check()
++    button("Красный контур").tap()
++    p.get_by_role("button", name="Сохранить", exact=True).tap()
++    p.locator(".me-text-dock").wait_for(state="detached")
++    reopen()
++    for i, (paint, motion) in enumerate([("Жёлтый контур", "Пружина"), ("Красный контур", "Качели")]):
++        if i: button("Следующая реплика").tap()
++        tool("Стиль")
++        assert chosen(paint)
++        tool("Анимации")
++        assert chosen(motion)
++    p.get_by_role("button", name="Сбросить оформление").tap()
++    assert chosen("Качели")
++    button("Предыдущая реплика").tap()
++    assert chosen("Пружина")
++    p.get_by_role("button", name="Отменить правки текста").tap()
++    p.emulate_media(reduced_motion="no-preference")
++
++
++def check_wipes(p, dock, folder):
++    def button(name): return p.get_by_role("button", name=name, exact=True)
++    p.emulate_media(reduced_motion="reduce")
++    p.locator(".me-cue").first.tap()
++    if not dock.is_visible(): button("Изменить").tap()
++    dock.get_by_role("checkbox").check()
++    select_tool(dock, "Анимации")
++    button("Вход").tap()
++    button("Проявка").tap()
++    button("Следующая реплика").tap()
++    button("Выход").tap()
++    button("Шторка").tap()
++    button("Готово").tap()
++    p.locator(".me-text-dock").wait_for(state="detached")
++    button("Экспорт").tap()
++    button("Экспорт без цветокора").tap()
++    download = p.get_by_role("button", name=re.compile("Скачать (MP4|WEBM)", re.I))
++    download.wait_for(timeout=120000)
++    with p.expect_download() as job: download.tap()
++    saved = Path(folder) / ("masks-" + job.value.suggested_filename)
++    job.value.save_as(saved)
++    counts = [ink(saved, t) for t in (.15, 1, 3, 3.84)]
++    assert 0 < counts[0] < counts[1] * .75 and 0 < counts[3] < counts[2] * .75, counts
++    print("Decoded entry and exit masks with reduced motion enabled:", counts, flush=True)
 +
 +
 +def check(url, engine):
@@ -9242,19 +9628,20 @@ index 0000000..162e52f
 +            dock.get_by_role("button",name="Сохранить",exact=True).tap()
 +            button("Короткий ответ").wait_for()
 +            button("Сохранить").tap()
++            p.locator(".me-text-dock").wait_for(state="detached")
 +            open_project()
 +            p.locator(".me-cue").nth(1).tap()
 +            button("Изменить").tap()
-+            button("Анимации").tap()
++            select_tool(dock, "Анимации")
 +            assert button("Одно слово").get_attribute("aria-pressed")=="true"
-+            button("Шаблоны").tap()
++            select_tool(dock, "Шаблоны")
 +            button("Мои").tap()
 +            assert button("Короткий ответ").get_attribute("aria-pressed")=="true"
-+            button("Эффекты").tap()
++            select_tool(dock, "Эффекты")
 +            button("Лёд").tap()
-+            button("Плашки").tap()
++            select_tool(dock, "Плашки")
 +            button("Речь").tap()
-+            button("Шрифт").tap()
++            select_tool(dock, "Шрифт")
 +            p.get_by_role("searchbox",name="Найти шрифт").fill("Geor")
 +            button("Georgia").tap()
 +            dock.get_by_role("textbox",name="Текст слоя").fill("Временная правка")
@@ -9274,16 +9661,20 @@ index 0000000..162e52f
 +            assert counts[4]<counts[3]*.6 and counts[4]<counts[5]*.6,counts
 +            assert not errors,errors
 +            print(engine,"saved templates, scope, cancellation and six decoded animation frames:",counts,flush=True)
++            check_motion_and_paint(p, dock, open_project)
++            if os.getenv("CHECK_CAPTION_EXPORT"): check_wipes(p, dock, folder)
++            assert not errors, errors
++            print(engine, "fixed tabs, 14 distinct looks and 27 motions; per-cue animations survive restyling, reload and reset", flush=True)
 +
 +
 +if __name__=="__main__":
 +    check(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else "webkit")
 diff --git a/frontend/tests/timeline-preview.py b/frontend/tests/timeline-preview.py
 new file mode 100644
-index 0000000..0cd7319
+index 0000000..eda7632
 --- /dev/null
 +++ b/frontend/tests/timeline-preview.py
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,347 @@
 +"""Check a saved multi-cut edit in WebKit. Requires Playwright and ffmpeg.
 +Run with: python tests/timeline-preview.py <studio URL> [webkit|chromium]
 +"""
@@ -9296,6 +9687,7 @@ index 0000000..0cd7319
 +import tempfile
 +
 +from playwright.sync_api import sync_playwright
++from inspector import select_tool
 +
 +
 +def source_file(path):
@@ -9326,7 +9718,7 @@ index 0000000..0cd7319
 +        page.mouse.up()
 +
 +    def appearance():
-+        dock.get_by_role("button", name="Положение", exact=True).tap()
++        select_tool(dock, "Положение")
 +        return [float(dock.get_by_role("slider",name=field).input_value())
 +                for field in ("По горизонтали", "По вертикали", "Ширина", "Поворот")]
 +
@@ -9340,14 +9732,14 @@ index 0000000..0cd7319
 +    near(appearance()[1], 76)
 +    page.get_by_role("button", name="Повторить", exact=True).tap()
 +    near(appearance()[1], 45)
-+    dock.get_by_role("button", name="Шрифт", exact=True).tap()
++    select_tool(dock, "Шрифт")
 +    dock.get_by_role("button", name="Georgia", exact=True).tap()
-+    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    select_tool(dock, "Стиль")
 +    dock.get_by_role("button", name="Текст", exact=True).tap()
 +    dock.get_by_role("button", name="Жёлтый", exact=True).tap()
 +    dock.get_by_role("button", name="Следующая реплика").tap()
 +    near(appearance()[1],45)
-+    dock.get_by_role("button", name="Шрифт", exact=True).tap()
++    select_tool(dock, "Шрифт")
 +    assert dock.get_by_role("button", name="Georgia", exact=True).get_attribute("aria-pressed") == "true"
 +
 +    # A one-block exception retains its words, paint and geometry after a global change.
@@ -9362,7 +9754,7 @@ index 0000000..0cd7319
 +    x, y, width, angle = appearance()
 +    near(y,65)
 +    assert abs(angle)>4 and width>84, (width,angle)
-+    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    select_tool(dock, "Стиль")
 +    dock.get_by_role("button", name="Текст", exact=True).tap()
 +    dock.get_by_role("button", name="Коралловый").tap()
 +    page.wait_for_function("() => !document.querySelector('.me-video').seeking")
@@ -9381,16 +9773,16 @@ index 0000000..0cd7319
 +    near(y,45)
 +    near(width,84)
 +    near(angle,0)
-+    dock.get_by_role("button", name="Тайминг", exact=True).tap()
++    select_tool(dock, "Тайминг")
 +    assert dock.get_by_label("Текст слоя").input_value() == "Синий цвет"
 +    scope.uncheck()
-+    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    select_tool(dock, "Стиль")
 +    dock.get_by_role("button", name="Курсив").tap()
 +    dock.get_by_role("button", name="Следующая реплика").tap()
 +    assert dock.get_by_role("button", name="Курсив").get_attribute("aria-pressed") == "true"
-+    dock.get_by_role("button", name="Тайминг", exact=True).tap()
++    select_tool(dock, "Тайминг")
 +    assert dock.get_by_label("Текст слоя").input_value() == "Зелёный цвет"
-+    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    select_tool(dock, "Стиль")
 +    dock.get_by_role("button", name="Текст", exact=True).tap()
 +    assert dock.get_by_role("button", name="Коралловый").get_attribute("aria-pressed") == "true"
 +    for w,h in [(320,560),(390,720)]:
@@ -9407,7 +9799,7 @@ index 0000000..0cd7319
 +    page.locator(".me-cue").nth(1).tap()
 +    page.get_by_role("button", name="Изменить", exact=True).tap()
 +    near(appearance()[1], 65)
-+    dock.get_by_role("button", name="Стиль", exact=True).tap()
++    select_tool(dock, "Стиль")
 +    dock.get_by_role("button", name="Текст", exact=True).tap()
 +    assert dock.get_by_role("button", name="Коралловый").get_attribute("aria-pressed") == "true"
 +    dock.get_by_role("button", name="Готово", exact=True).tap()
@@ -9594,6 +9986,8 @@ index 0000000..0cd7319
 +            page.locator(".me-cue").first.tap()
 +            nav = page.get_by_role("navigation", name="Инструменты реплики")
 +            nav.wait_for()
++            assert page.get_by_text("Оформление", exact=True).count() == 0
++            assert page.get_by_role("checkbox", name="Только выбранный блок").count() == 0
 +            grip = page.get_by_role("button", name="Начало реплики").bounding_box()
 +            gx, gy = grip["x"]+grip["width"]/2, grip["y"]+grip["height"]/2
 +            page.mouse.move(gx,gy)
@@ -9602,7 +9996,7 @@ index 0000000..0cd7319
 +            page.mouse.up()
 +            settled(.2)
 +            nav.get_by_role("button",name="Изменить").tap()
-+            page.get_by_role("button", name="Тайминг", exact=True).tap()
++            select_tool(page, "Тайминг")
 +            assert abs(float(page.get_by_label("Начало, с").input_value())-.2) < .02
 +            assert page.get_by_label("Текст слоя").input_value() == "Синий цвет"
 +            page.get_by_role("button",name="Готово",exact=True).tap()
@@ -9617,7 +10011,7 @@ index 0000000..0cd7319
 +            page.get_by_role("button", name="Открыть проект «Тест склеек»").tap()
 +            page.locator(".me-cue").first.tap()
 +            page.get_by_role("button",name="Изменить",exact=True).tap()
-+            page.get_by_role("button", name="Тайминг", exact=True).tap()
++            select_tool(page, "Тайминг")
 +            assert abs(float(page.get_by_label("Начало, с").input_value())-.2) < .02
 +            assert page.get_by_label("Текст слоя").input_value() == "Синий цвет"
 +            check_caption_tools(page, folder)
