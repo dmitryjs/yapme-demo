@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "defaults": {
     "minPauseSeconds": 0.52,
     "keepAfterPhraseSeconds": 0.1,
@@ -9,9 +9,80 @@
   },
   "styles": {
     "clean": {},
-    "pulse": { "accentInterval": 3 },
-    "facts": { "accentInterval": 7, "accentHold": 1.6 },
-    "meme": { "accentInterval": 9, "accentHold": 1.15 },
-    "story": { "accentInterval": 12, "accentHold": 1.6 }
+    "pulse": {
+      "accentInterval": 3
+    },
+    "facts": {
+      "accentInterval": 7,
+      "accentHold": 1.6
+    },
+    "meme": {
+      "accentInterval": 9,
+      "accentHold": 1.15
+    },
+    "story": {
+      "accentInterval": 12,
+      "accentHold": 1.6
+    },
+    "collage": {
+      "wordsPerCue": 4,
+      "cueSeconds": 1.9,
+      "accentInterval": 5,
+      "cameraZoom": 10
+    },
+    "editorial": {
+      "wordsPerCue": 4,
+      "cueSeconds": 2,
+      "accentInterval": 7,
+      "cameraZoom": 8
+    },
+    "neon": {
+      "wordsPerCue": 5,
+      "cueSeconds": 2.1,
+      "accentInterval": 5,
+      "cameraZoom": 11
+    },
+    "minimal": {
+      "wordsPerCue": 4,
+      "cueSeconds": 1.8,
+      "accentInterval": 8,
+      "cameraZoom": 5
+    },
+    "poster": {
+      "wordsPerCue": 4,
+      "cueSeconds": 1.6,
+      "accentInterval": 4,
+      "cameraZoom": 18
+    },
+    "note": {
+      "wordsPerCue": 5,
+      "cueSeconds": 2.2,
+      "accentInterval": 6,
+      "cameraZoom": 12
+    },
+    "mint": {
+      "wordsPerCue": 4,
+      "cueSeconds": 1.8,
+      "accentInterval": 4,
+      "cameraZoom": 14
+    },
+    "album": {
+      "wordsPerCue": 4,
+      "cueSeconds": 2.1,
+      "accentInterval": 6,
+      "cameraZoom": 9
+    },
+    "headline": {
+      "wordsPerCue": 4,
+      "cueSeconds": 1.7,
+      "accentInterval": 3,
+      "cameraZoom": 19
+    },
+    "glass": {
+      "wordsPerCue": 5,
+      "cueSeconds": 2.2,
+      "accentInterval": 6,
+      "cameraZoom": 12
+    }
   }
 }

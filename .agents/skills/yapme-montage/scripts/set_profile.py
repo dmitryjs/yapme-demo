@@ -8,6 +8,7 @@ import tempfile
 LIMITS = {
     "minPauseSeconds": (.22, 3), "keepBeforePhraseSeconds": (.04, .6), "keepAfterPhraseSeconds": (.04, .6),
     "wordsPerCue": (1, 12), "cueSeconds": (.35, 6), "textY": (5, 95), "textSize": (2, 16),
+    "cameraZoom": (0, 35), "textScale": (.7, 1.4),
     "accentInterval": (1, 60), "accentHold": (.35, 5),
 }
 ANIMATIONS = (
@@ -50,7 +51,10 @@ def set_profile(path, style, values):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("style", choices=("clean", "pulse", "facts", "meme", "story"))
+    cli.add_argument("style", choices=(
+        "clean", "pulse", "facts", "meme", "story", "collage", "editorial", "neon",
+        "minimal", "poster", "note", "mint", "album", "headline", "glass",
+    ))
     cli.add_argument("changes", type=json.loads)
     root = Path(__file__).resolve().parents[4]
     source = root / "frontend/public/assets/montage-rules.json"

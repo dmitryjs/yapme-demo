@@ -1,9 +1,9 @@
 diff --git a/.agents/skills/yapme-montage/SKILL.md b/.agents/skills/yapme-montage/SKILL.md
 new file mode 100644
-index 0000000..6f0c4ea
+index 0000000..f6b2598
 --- /dev/null
 +++ b/.agents/skills/yapme-montage/SKILL.md
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,82 @@
 +---
 +name: yapme-montage
 +description: Разбор видеореференсов пользователя для YAPme, настройка ритма склеек, реплик, анимации и акцентов в одном стиле автомонтажа. Используй по просьбе перенести монтаж из примера, обучить стиль или поправить его по обратной связи.
@@ -19,6 +19,23 @@ index 0000000..6f0c4ea
 +2. Выбери один профиль. Обычный монтаж соответствует `clean`, динамичный — `pulse`, инфографика — `facts`, мемы — `meme`, интервью — `story`. Сохраняй остальные профили и не меняй общие параметры без запроса. Для неоднозначного референса назови выбранный профиль и почему он подходит.
 +3. Проверь текущие значения `defaults` и `styles`. В каждом стиле отдельные значения заменяют общие. Новые проекты получают текущую версию при загрузке приложения. Существующие проекты сохраняют свои склейки и реплики.
 +
++## Шаблоны с движением камеры
++
++| Профиль | Название | Когда ставить акцент |
++|---|---|---|
++| collage | Коллаж | Ключевое понятие на бумажной вырезке |
++| editorial | Журнал | Вопрос или заголовок двумя гарнитурами |
++| neon | Разбор | Число или факт в верхней карточке |
++| minimal | Минимал | Тезис на светлой перебивке |
++| poster | Афиша | Сильная фраза на контрастном кадре |
++| note | Заметки | Короткое пояснение на листке |
++| mint | Акцент | Выделение последней строки курсивом |
++| album | Альбом | Важный момент в стопке фотографий |
++| headline | По слову | Реакция с крупным словом |
++| glass | Стекло | Отъезд камеры в рамку телефона |
++
++Уточнения пользователя к одному ролику не превращай в постоянное правило без его просьбы. Для персонального варианта сначала подбери значения трёх ползунков в мини-апе. Они сохраняются на устройстве для конкретного шаблона и имеют приоритет над файлом. Чтобы проверить новую базовую версию, сбрось локальные правки в тестовом профиле. У пользователя ничего не сбрасывай.
++
 +## Разбор
 +
 +На локальном файле запусти Python 3 с FFmpeg и FFprobe.
@@ -30,6 +47,7 @@ index 0000000..6f0c4ea
 +- `possibleCuts` содержит возможные склейки по смене изображения. Сверь их глазами, убери вспышки и быстрые движения камеры. Проверь первые секунды, середину и финал. Измерь повторяющиеся смысловые акценты отдельно от склеек.
 +- `internalSilences` содержит интервалы тихого звука. Подбери `--db` при необходимости. При музыке и шуме сверяй границы по речи вручную. `candidatePadding` даёт начальную оценку запаса по медиане минимум трёх пауз. Проверь её на слух. Порог вырезания исходной паузы можно надёжно оценить по паре из исходника и готовой версии.
 +- Просмотри несколько реплик на разных таймкодах. Замерь длину, положение текста по высоте и кегль относительно ширины кадра, цвет и фон. Определи, появляются ли слова последовательно, целой строкой или по одному. Сравни начало и конец одной реплики по кадрам. При нескольких примерах переноси повторяющиеся приёмы.
++- Запиши 3–5 характерных моментов с таймкодами, длительностью движения, его направлением и привязкой к слову или событию. Отделяй графическую вставку от смены плана. Если один пин показывает несколько техник, разбери каждую отдельно. Не переноси таймкоды буквально на другую речь.
 +- Отдели измерения от предположений. Если доступен только скриншот, по нему можно судить об оформлении. Для оценки темпа нужны видео или точные указания.
 +
 +## Обновление
@@ -51,7 +69,17 @@ index 0000000..6f0c4ea
 +| textColor, background | Цвет в формате `#RRGGBB`. Для прозрачного фона используй `transparent` |
 +| animation | Название из списка в scripts/set_profile.py, например «По словам», «Печать», «Одно слово» |
 +| accentInterval | Минимальное расстояние между началами акцентов от 1 до 60 с для всех профилей кроме clean |
++| cameraZoom | Интенсивность приближения в процентах от 0 до 35 в десяти шаблонах с движением. При нуле композиция сохраняется |
++| textScale | Множитель размера основного текста и заголовка от 0,7 до 1,4 в этих же шаблонах |
 +| accentHold | Желаемое минимальное время вставки от 0,35 до 5 с, ограниченное краем клипа, для facts, meme и story |
++
++Пример уточнения «Журнала» по следующему референсу
++
++```sh
++python3 .agents/skills/yapme-montage/scripts/set_profile.py editorial '{"cameraZoom":6,"textScale":1.1,"accentInterval":8}'
++```
++
++Файл правил задаёт ритм, приближение и оформление. Новые виды движения, композиции и гарнитуры требуют кода в `frontend/src/studio/motion-profiles.ts`, `motion-scene.ts`, `paper-scenes.ts` и `title-art.ts`. При расширении набора синхронизируй типы в `app/studio_schema.py` и проверку профилей в этом навыке.
 +
 +## Проверка
 +
@@ -129,10 +157,10 @@ index 0000000..9319f8b
 +    print(json.dumps(analyze(args.video, args.db, args.threshold), indent=2))
 diff --git a/.agents/skills/yapme-montage/scripts/set_profile.py b/.agents/skills/yapme-montage/scripts/set_profile.py
 new file mode 100644
-index 0000000..21dc12d
+index 0000000..9ba2b88
 --- /dev/null
 +++ b/.agents/skills/yapme-montage/scripts/set_profile.py
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,63 @@
 +"""Merge a validated, partial style update into the YAPme rulebook."""
 +import argparse
 +import json
@@ -143,6 +171,7 @@ index 0000000..21dc12d
 +LIMITS = {
 +    "minPauseSeconds": (.22, 3), "keepBeforePhraseSeconds": (.04, .6), "keepAfterPhraseSeconds": (.04, .6),
 +    "wordsPerCue": (1, 12), "cueSeconds": (.35, 6), "textY": (5, 95), "textSize": (2, 16),
++    "cameraZoom": (0, 35), "textScale": (.7, 1.4),
 +    "accentInterval": (1, 60), "accentHold": (.35, 5),
 +}
 +ANIMATIONS = (
@@ -185,7 +214,10 @@ index 0000000..21dc12d
 +
 +if __name__ == "__main__":
 +    cli = argparse.ArgumentParser(description=__doc__)
-+    cli.add_argument("style", choices=("clean", "pulse", "facts", "meme", "story"))
++    cli.add_argument("style", choices=(
++        "clean", "pulse", "facts", "meme", "story", "collage", "editorial", "neon",
++        "minimal", "poster", "note", "mint", "album", "headline", "glass",
++    ))
 +    cli.add_argument("changes", type=json.loads)
 +    root = Path(__file__).resolve().parents[4]
 +    source = root / "frontend/public/assets/montage-rules.json"
@@ -309,7 +341,7 @@ index 70fe023..ba73e04 100644
  
  
 diff --git a/app/studio_schema.py b/app/studio_schema.py
-index eaaef42..e6f6a70 100644
+index eaaef42..d31dcbf 100644
 --- a/app/studio_schema.py
 +++ b/app/studio_schema.py
 @@ -14,6 +14,14 @@ Asset = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -327,16 +359,31 @@ index eaaef42..e6f6a70 100644
  class Point(BaseModel):
      x: Num = Field(ge=-100, le=200)
      y: Num = Field(ge=-100, le=200)
-@@ -31,6 +39,8 @@ class Span(BaseModel):
+@@ -30,7 +38,23 @@ class Span(BaseModel):
+         return self
  
  
++Design = Literal["collage", "editorial", "neon", "minimal", "poster", "note", "mint", "album", "headline", "glass"]
++
++
++class Accent(Span):
++    index: int = Field(ge=0, le=2000)
++
++
++class Motion(BaseModel):
++    design: Design
++    zoom: Num = Field(ge=0, le=35)
++    accents: list[Accent] = Field(max_length=1000)
++
++
  class Clip(Span):
++    motion: Motion | None = None
 +    zoom: Num | None = Field(default=None, ge=1, le=4)
 +    pan: Point | None = None
      id: Key
      text: str = Field(default="", max_length=1500)
      flag: str | None = Field(default=None, max_length=600)
-@@ -42,7 +52,11 @@ class Style(BaseModel):
+@@ -42,13 +66,18 @@ class Style(BaseModel):
      size: Num = Field(ge=1, le=35)
      color: Color
      background: Color
@@ -348,7 +395,14 @@ index eaaef42..e6f6a70 100644
      align: Literal["left", "center", "right"]
      bold: bool
      italic: bool
-@@ -58,6 +72,7 @@ class Layer(Span):
+ 
+ 
+ class Layer(Span):
++    treatment: Design | None = None
+     id: Key
+     kind: Literal["caption", "text", "image", "video"]
+     name: str = Field(max_length=180)
+@@ -58,6 +87,7 @@ class Layer(Span):
      angle: Num = Field(ge=-360, le=360)
      opacity: Unit
      hidden: bool
@@ -356,7 +410,7 @@ index eaaef42..e6f6a70 100644
      style: Style
      text: str | None = Field(default=None, max_length=6000)
      assetId: Asset | None = None
-@@ -144,6 +159,15 @@ class Decision(Span):
+@@ -144,6 +174,15 @@ class Decision(Span):
      text: str = Field(default="", max_length=1200)
  
  
@@ -372,7 +426,7 @@ index eaaef42..e6f6a70 100644
  class Edit(BaseModel):
      clips: list[Clip] = Field(min_length=1, max_length=1000)
      layers: list[Layer] = Field(default_factory=list, max_length=2000)
-@@ -155,7 +179,8 @@ class Edit(BaseModel):
+@@ -155,7 +194,8 @@ class Edit(BaseModel):
      zoom: Num = Field(ge=0.5, le=4)
      pan: Point
      look: Literal["Оригинал", "Нейтральный", "Светлее", "Теплее"]
@@ -382,7 +436,7 @@ index eaaef42..e6f6a70 100644
      captionStyle: str | None = Field(default=None, max_length=90)
      decisions: list[Decision] = Field(default_factory=list, max_length=1200)
  
-@@ -177,11 +202,13 @@ class Correction(BaseModel):
+@@ -177,11 +217,13 @@ class Correction(BaseModel):
  
  
  class StylePreset(BaseModel):
@@ -398,10 +452,10 @@ index eaaef42..e6f6a70 100644
  
  class Draft(BaseModel):
 diff --git a/frontend/README.md b/frontend/README.md
-index 8e59700..8d41630 100644
+index 8e59700..d54fb78 100644
 --- a/frontend/README.md
 +++ b/frontend/README.md
-@@ -56,8 +56,23 @@
+@@ -56,8 +56,27 @@
  
  ### Работа со своим роликом
  
@@ -416,7 +470,11 @@ index 8e59700..8d41630 100644
 +
 +Иконка Instagram рядом с полноэкранным режимом включает ориентир для Reels. Держи важный текст и лица внутри пунктирной рамки. Запас под интерфейс Instagram приблизительный и зависит от устройства и длины описания. Рамка видна только в редакторе.
 +
-+Настройки новых монтажей хранятся в `public/assets/montage-rules.json`. [Навык работы с референсами](../.agents/skills/yapme-montage/SKILL.md) описывает, как изменить только один из пяти стилей. При недоступности JSON действуют встроенные настройки.
++Настройки новых монтажей хранятся в `public/assets/montage-rules.json`. [Навык работы с референсами](../.agents/skills/yapme-montage/SKILL.md) описывает, как изменить один из 15 стилей. При недоступности JSON действуют встроенные настройки.
++
++Галерея сравнивает стили на одном видеопотоке. До распознавания в карточках показываются демонстрационные фразы. В десяти новых шаблонах настройка камеры, минимального интервала акцентов и масштаба текста сохраняется в localStorage отдельно для каждого профиля. При монтаже `motion-profiles.ts` выбирает точки по репликам. Клип хранит акценты во времени исходника, оформленная реплика получает поле `treatment`. Карточки, редактор и рендер MP4 используют общие функции `motionScene` и `titleArt`. Кнопка сброса очищает только локальные настройки выбранного шаблона.
++
++Для проверки галереи после сборки и запуска статического сервера выполни `python tests/style-gallery.py http://localhost:3081/ chromium` и повтори с `webkit`. Нужны Playwright и FFmpeg.
 +
 +Для просмотра склеек YAPme заранее готовит непрерывную локальную дорожку. Тап по реплике на таймлайне открывает её инструменты. Потяни за край, чтобы изменить время показа, или выбери «Субтитры → Править списком», чтобы исправить несколько реплик за один раз.
 +
@@ -912,6 +970,105 @@ index 0000000..48bc6bb
 +LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 +SOFTWARE.
+diff --git a/frontend/licenses/playfair-display.txt b/frontend/licenses/playfair-display.txt
+new file mode 100644
+index 0000000..574d79f
+--- /dev/null
++++ b/frontend/licenses/playfair-display.txt
+@@ -0,0 +1,93 @@
++Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display), with Reserved Font Name "Playfair Display". PlayfairDisplay-Italic[wght].ttf: Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display), with Reserved Font Name "Playfair Display".
++
++This Font Software is licensed under the SIL Open Font License, Version 1.1.
++This license is copied below, and is also available with a FAQ at:
++http://scripts.sil.org/OFL
++
++
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
++
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font creation
++efforts of academic and linguistic communities, and to provide a free and
++open framework in which fonts may be shared and improved in partnership
++with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded,
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply
++to any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software components as
++distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to, deleting,
++or substituting -- in part or in whole -- any of the components of the
++Original Version, by changing formats or by porting the Font Software to a
++new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION & CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed, modify,
++redistribute, and sell modified and unmodified copies of the Font
++Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components,
++in Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the corresponding
++Copyright Holder. This restriction only applies to the primary font name as
++presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created
++using the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
 diff --git a/frontend/licenses/react-iconly.txt b/frontend/licenses/react-iconly.txt
 new file mode 100644
 index 0000000..7d0da1c
@@ -1024,19 +1181,20 @@ index 0000000..d255525
 +OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 +SOFTWARE.
 diff --git a/frontend/package-lock.json b/frontend/package-lock.json
-index 72264f1..0a20225 100644
+index 72264f1..ec72dcd 100644
 --- a/frontend/package-lock.json
 +++ b/frontend/package-lock.json
-@@ -8,6 +8,8 @@
+@@ -8,17 +8,22 @@
        "name": "reel-component-lab",
        "version": "1.0.0",
        "dependencies": {
 +        "@ffmpeg/core": "0.12.10",
 +        "@fontsource-variable/geist": "5.3.1",
          "@fontsource-variable/inter": "^5.3.0",
++        "@fontsource/playfair-display": "5.3.1",
          "@fugood/node-whisper-wasm": "1.2.0-rc.3",
          "class-variance-authority": "^0.7.1",
-@@ -15,10 +17,12 @@
+         "clsx": "^2.1.1",
          "framer-motion": "^14.14.0",
          "lucide-react": "^1.87.0",
          "motion": "^14.14.0",
@@ -1049,7 +1207,7 @@ index 72264f1..0a20225 100644
          "tailwind-merge": "^3.7.3",
          "tracking": "1.1.3"
        },
-@@ -33,6 +37,15 @@
+@@ -33,6 +38,15 @@
          "vite": "^8.4.1"
        }
      },
@@ -1065,7 +1223,7 @@ index 72264f1..0a20225 100644
      "node_modules/@floating-ui/core": {
        "version": "1.8.0",
        "resolved": "https://registry.npmjs.org/@floating-ui/core/-/core-1.8.0.tgz",
-@@ -71,6 +84,15 @@
+@@ -71,6 +85,15 @@
        "integrity": "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==",
        "license": "MIT"
      },
@@ -1081,7 +1239,23 @@ index 72264f1..0a20225 100644
      "node_modules/@fontsource-variable/inter": {
        "version": "5.3.0",
        "resolved": "https://registry.npmjs.org/@fontsource-variable/inter/-/inter-5.3.0.tgz",
-@@ -146,6 +168,63 @@
+@@ -80,6 +103,15 @@
+         "url": "https://github.com/sponsors/ayuhito"
+       }
+     },
++    "node_modules/@fontsource/playfair-display": {
++      "version": "5.3.1",
++      "resolved": "https://registry.npmjs.org/@fontsource/playfair-display/-/playfair-display-5.3.1.tgz",
++      "integrity": "sha512-PiMKXAJBm2zIICOFnOMVF/RR4i3ebwyrS/YSMq6w1qLEkQchKAJjHuDG73ikB0VPQ5yZk/h2K6tUxX+oFrubiQ==",
++      "license": "OFL-1.1",
++      "funding": {
++        "url": "https://github.com/sponsors/ayuhito"
++      }
++    },
+     "node_modules/@fugood/node-whisper-wasm": {
+       "version": "1.2.0-rc.3",
+       "resolved": "https://registry.npmjs.org/@fugood/node-whisper-wasm/-/node-whisper-wasm-1.2.0-rc.3.tgz",
+@@ -146,6 +178,63 @@
          "url": "https://github.com/sponsors/oxc-project"
        }
      },
@@ -1145,7 +1319,7 @@ index 72264f1..0a20225 100644
      "node_modules/@radix-ui/number": {
        "version": "1.1.3",
        "resolved": "https://registry.npmjs.org/@radix-ui/number/-/number-1.1.3.tgz",
-@@ -2300,7 +2379,6 @@
+@@ -2300,7 +2389,6 @@
        "version": "26.6.11",
        "resolved": "https://registry.npmjs.org/@types/node/-/node-26.6.11.tgz",
        "integrity": "sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==",
@@ -1153,7 +1327,7 @@ index 72264f1..0a20225 100644
        "license": "MIT",
        "dependencies": {
          "undici-types": "~8.9.0"
-@@ -2802,6 +2880,12 @@
+@@ -2802,6 +2890,12 @@
          "node": ">= 22"
        }
      },
@@ -1166,7 +1340,7 @@ index 72264f1..0a20225 100644
      "node_modules/framer-motion": {
        "version": "14.14.0",
        "resolved": "https://registry.npmjs.org/framer-motion/-/framer-motion-14.14.0.tgz",
-@@ -2860,6 +2944,12 @@
+@@ -2860,6 +2954,12 @@
        "dev": true,
        "license": "BlueOak-1.0.0"
      },
@@ -1179,7 +1353,7 @@ index 72264f1..0a20225 100644
      "node_modules/jiti": {
        "version": "2.7.0",
        "resolved": "https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz",
-@@ -3143,6 +3233,12 @@
+@@ -3143,6 +3243,12 @@
          "url": "https://opencollective.com/parcel"
        }
      },
@@ -1192,7 +1366,7 @@ index 72264f1..0a20225 100644
      "node_modules/lucide-react": {
        "version": "1.87.0",
        "resolved": "https://registry.npmjs.org/lucide-react/-/lucide-react-1.87.0.tgz",
-@@ -3246,6 +3342,26 @@
+@@ -3246,6 +3352,26 @@
          "node": ">=20"
        }
      },
@@ -1219,7 +1393,7 @@ index 72264f1..0a20225 100644
      "node_modules/picocolors": {
        "version": "1.1.1",
        "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
-@@ -3266,6 +3382,12 @@
+@@ -3266,6 +3392,12 @@
          "url": "https://github.com/sponsors/jonschlinkert"
        }
      },
@@ -1232,7 +1406,7 @@ index 72264f1..0a20225 100644
      "node_modules/postcss": {
        "version": "8.5.34",
        "resolved": "https://registry.npmjs.org/postcss/-/postcss-8.5.34.tgz",
-@@ -3295,6 +3417,29 @@
+@@ -3295,6 +3427,29 @@
          "node": "^10 || ^12 || >=14"
        }
      },
@@ -1262,7 +1436,7 @@ index 72264f1..0a20225 100644
      "node_modules/radix-ui": {
        "version": "1.8.1",
        "resolved": "https://registry.npmjs.org/radix-ui/-/radix-ui-1.8.1.tgz",
-@@ -3415,6 +3560,18 @@
+@@ -3415,6 +3570,18 @@
          }
        }
      },
@@ -1281,7 +1455,7 @@ index 72264f1..0a20225 100644
      "node_modules/react-remove-scroll": {
        "version": "2.7.2",
        "resolved": "https://registry.npmjs.org/react-remove-scroll/-/react-remove-scroll-2.7.2.tgz",
-@@ -3634,7 +3791,6 @@
+@@ -3634,7 +3801,6 @@
        "version": "8.9.0",
        "resolved": "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz",
        "integrity": "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==",
@@ -1290,10 +1464,10 @@ index 72264f1..0a20225 100644
      },
      "node_modules/use-callback-ref": {
 diff --git a/frontend/package.json b/frontend/package.json
-index 0e1e82c..3831d1f 100644
+index 0e1e82c..038e066 100644
 --- a/frontend/package.json
 +++ b/frontend/package.json
-@@ -2,15 +2,21 @@
+@@ -2,26 +2,35 @@
    "name": "reel-component-lab",
    "version": "1.0.0",
    "scripts": {
@@ -1314,9 +1488,10 @@ index 0e1e82c..3831d1f 100644
 +    "@ffmpeg/core": "0.12.10",
 +    "@fontsource-variable/geist": "5.3.1",
      "@fontsource-variable/inter": "^5.3.0",
++    "@fontsource/playfair-display": "5.3.1",
      "@fugood/node-whisper-wasm": "1.2.0-rc.3",
      "class-variance-authority": "^0.7.1",
-@@ -18,10 +24,12 @@
+     "clsx": "^2.1.1",
      "framer-motion": "^14.14.0",
      "lucide-react": "^1.87.0",
      "motion": "^14.14.0",
@@ -1331,12 +1506,12 @@ index 0e1e82c..3831d1f 100644
    },
 diff --git a/frontend/public/assets/montage-rules.json b/frontend/public/assets/montage-rules.json
 new file mode 100644
-index 0000000..ff85bde
+index 0000000..8895d3a
 --- /dev/null
 +++ b/frontend/public/assets/montage-rules.json
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,88 @@
 +{
-+  "version": 1,
++  "version": 2,
 +  "defaults": {
 +    "minPauseSeconds": 0.52,
 +    "keepAfterPhraseSeconds": 0.1,
@@ -1346,10 +1521,81 @@ index 0000000..ff85bde
 +  },
 +  "styles": {
 +    "clean": {},
-+    "pulse": { "accentInterval": 3 },
-+    "facts": { "accentInterval": 7, "accentHold": 1.6 },
-+    "meme": { "accentInterval": 9, "accentHold": 1.15 },
-+    "story": { "accentInterval": 12, "accentHold": 1.6 }
++    "pulse": {
++      "accentInterval": 3
++    },
++    "facts": {
++      "accentInterval": 7,
++      "accentHold": 1.6
++    },
++    "meme": {
++      "accentInterval": 9,
++      "accentHold": 1.15
++    },
++    "story": {
++      "accentInterval": 12,
++      "accentHold": 1.6
++    },
++    "collage": {
++      "wordsPerCue": 4,
++      "cueSeconds": 1.9,
++      "accentInterval": 5,
++      "cameraZoom": 10
++    },
++    "editorial": {
++      "wordsPerCue": 4,
++      "cueSeconds": 2,
++      "accentInterval": 7,
++      "cameraZoom": 8
++    },
++    "neon": {
++      "wordsPerCue": 5,
++      "cueSeconds": 2.1,
++      "accentInterval": 5,
++      "cameraZoom": 11
++    },
++    "minimal": {
++      "wordsPerCue": 4,
++      "cueSeconds": 1.8,
++      "accentInterval": 8,
++      "cameraZoom": 5
++    },
++    "poster": {
++      "wordsPerCue": 4,
++      "cueSeconds": 1.6,
++      "accentInterval": 4,
++      "cameraZoom": 18
++    },
++    "note": {
++      "wordsPerCue": 5,
++      "cueSeconds": 2.2,
++      "accentInterval": 6,
++      "cameraZoom": 12
++    },
++    "mint": {
++      "wordsPerCue": 4,
++      "cueSeconds": 1.8,
++      "accentInterval": 4,
++      "cameraZoom": 14
++    },
++    "album": {
++      "wordsPerCue": 4,
++      "cueSeconds": 2.1,
++      "accentInterval": 6,
++      "cameraZoom": 9
++    },
++    "headline": {
++      "wordsPerCue": 4,
++      "cueSeconds": 1.7,
++      "accentInterval": 3,
++      "cameraZoom": 19
++    },
++    "glass": {
++      "wordsPerCue": 5,
++      "cueSeconds": 2.2,
++      "accentInterval": 6,
++      "cameraZoom": 12
++    }
 +  }
 +}
 diff --git a/frontend/public/assets/semantic/worker.mjs b/frontend/public/assets/semantic/worker.mjs
@@ -1538,11 +1784,12 @@ index 25865b0..afb5f08 100644
    color: var(--ms-text);
    color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..a25003d 100644
+index e3563c9..2c35d2a 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
-@@ -1,23 +1,17 @@
+@@ -1,23 +1,18 @@
 -import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
++import { titleFonts } from "./title-art";
 +import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
  import {
    ArrowLeft,
@@ -1568,7 +1815,7 @@ index e3563c9..a25003d 100644
    time,
    total,
    uid,
-@@ -25,6 +19,8 @@ import {
+@@ -25,6 +20,8 @@ import {
    type Project,
  } from "./model";
  import {
@@ -1577,7 +1824,7 @@ index e3563c9..a25003d 100644
    duplicateClip,
    importCaptions,
    layerRange,
-@@ -33,17 +29,25 @@ import {
+@@ -33,17 +30,25 @@ import {
    removeClip,
    sequence,
    splitCaption,
@@ -1604,7 +1851,7 @@ index e3563c9..a25003d 100644
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
-@@ -61,15 +65,17 @@ import expandIcon from "./assets/editor/expand.svg";
+@@ -61,15 +66,17 @@ import expandIcon from "./assets/editor/expand.svg";
  import clipIcon from "./assets/editor/clip.svg";
  import captionsIcon from "./assets/editor/captions.svg";
  import "./montage.css";
@@ -1625,7 +1872,7 @@ index e3563c9..a25003d 100644
    | "text"
    | "look"
    | "overlay"
-@@ -79,16 +85,15 @@ type Panel =
+@@ -79,16 +86,15 @@ type Panel =
    | "audio"
    | null;
  const names = {
@@ -1645,7 +1892,7 @@ index e3563c9..a25003d 100644
  };
  function SvgIcon({ src }: { src: string }) {
    return <img src={src} width="24" height="24" alt="" draggable="false" />;
-@@ -96,6 +101,7 @@ function SvgIcon({ src }: { src: string }) {
+@@ -96,6 +102,7 @@ function SvgIcon({ src }: { src: string }) {
  type Gesture = {
    x: number;
    y: number;
@@ -1653,7 +1900,7 @@ index e3563c9..a25003d 100644
    base: Edit;
    id: string | null;
    pointer: number;
-@@ -105,12 +111,14 @@ type Gesture = {
+@@ -105,12 +112,14 @@ type Gesture = {
  export function Editor({
    p,
    update,
@@ -1668,7 +1915,7 @@ index e3563c9..a25003d 100644
    exit: () => void;
    initial?: Panel;
    runningJob?: api.Job | null;
-@@ -118,22 +126,23 @@ export function Editor({
+@@ -118,22 +127,23 @@ export function Editor({
    const initialId =
      initial === "review" ? p.edit.clips.find((c) => c.flag)?.id : undefined;
    const [panel, setPanel] = useState<Panel>(runningJob ? "export" : initial),
@@ -1705,7 +1952,7 @@ index e3563c9..a25003d 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +152,14 @@ export function Editor({
+@@ -143,6 +153,14 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -1720,7 +1967,7 @@ index e3563c9..a25003d 100644
    const [progress, setProgress] = useState<number | null>(null),
      [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -155,8 +172,8 @@ export function Editor({
+@@ -155,8 +173,8 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -1731,7 +1978,7 @@ index e3563c9..a25003d 100644
    const [assets] = useState(() => new LayerMedia()),
      [colors] = useState(() => new ColorRenderer()),
      fonts = useLibraryFonts();
-@@ -168,8 +185,29 @@ export function Editor({
+@@ -168,8 +186,29 @@ export function Editor({
      clips = edit.clips,
      limit = total(clips),
      at = locate(clips, clamp(pos, 0, limit));
@@ -1761,7 +2008,7 @@ index e3563c9..a25003d 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +221,142 @@ export function Editor({
+@@ -183,13 +222,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -1906,7 +2153,7 @@ index e3563c9..a25003d 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -220,17 +387,49 @@ export function Editor({
+@@ -220,17 +388,49 @@ export function Editor({
      pause();
    }
    function open(s: Panel) {
@@ -1956,7 +2203,7 @@ index e3563c9..a25003d 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,48 +438,38 @@ export function Editor({
+@@ -239,48 +439,38 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -2024,7 +2271,7 @@ index e3563c9..a25003d 100644
    useEffect(() => {
      let on = true;
      void assets
-@@ -336,29 +525,55 @@ export function Editor({
+@@ -336,29 +526,56 @@ export function Editor({
    useEffect(() => {
      setPos((v) => Math.min(v, limit));
    }, [limit]);
@@ -2056,7 +2303,7 @@ index e3563c9..a25003d 100644
        colors,
        at.source,
        pos,
-+      !!edit.gradePlan,
++      !!edit.gradePlan || !!at.clip.motion,
 +      textDock ? selectionId : "",
      );
 +    if (box) {
@@ -2077,13 +2324,14 @@ index e3563c9..a25003d 100644
 +  }, [p, edit, layers, pos, playing, assetVersion, ready, fonts.fonts, selectionId, textDock, zoom, pan]);
 +  useEffect(() => {
 +    const repaint = () => drawRef.current();
++    if (p.edit.clips.some(c => c.motion)) void titleFonts().then(repaint).catch(() => {});
 +    document.fonts.addEventListener("loadingdone", repaint);
 +    return () => document.fonts.removeEventListener("loadingdone", repaint);
 +  }, []);
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +584,54 @@ export function Editor({
+@@ -369,81 +586,54 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -2202,7 +2450,7 @@ index e3563c9..a25003d 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +639,7 @@ export function Editor({
+@@ -451,6 +641,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -2210,7 +2458,7 @@ index e3563c9..a25003d 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +656,40 @@ export function Editor({
+@@ -467,6 +658,40 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
@@ -2251,7 +2499,7 @@ index e3563c9..a25003d 100644
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -571,79 +794,69 @@ export function Editor({
+@@ -571,79 +796,69 @@ export function Editor({
        URL.revokeObjectURL(url);
      }
    }
@@ -2382,7 +2630,7 @@ index e3563c9..a25003d 100644
      }
    }
    function recordCase(n: Correction, next?: Edit) {
-@@ -738,6 +951,11 @@ export function Editor({
+@@ -738,6 +953,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -2394,7 +2642,7 @@ index e3563c9..a25003d 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,77 +969,233 @@ export function Editor({
+@@ -751,77 +971,233 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -2660,7 +2908,7 @@ index e3563c9..a25003d 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -840,15 +1214,29 @@ export function Editor({
+@@ -840,15 +1216,29 @@ export function Editor({
              <SvgIcon src={undoIcon} />
            </button>
          </div>
@@ -2694,7 +2942,7 @@ index e3563c9..a25003d 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1249,10 @@ export function Editor({
+@@ -861,7 +1251,10 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -2706,7 +2954,7 @@ index e3563c9..a25003d 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,29 +1264,47 @@ export function Editor({
+@@ -873,29 +1266,47 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -2764,7 +3012,7 @@ index e3563c9..a25003d 100644
          </div>
        )}
        {!panel && errors}
-@@ -923,8 +1332,16 @@ export function Editor({
+@@ -923,8 +1334,16 @@ export function Editor({
            if (f) void importSound(f);
          }}
        />
@@ -2783,7 +3031,7 @@ index e3563c9..a25003d 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -937,137 +1354,8 @@ export function Editor({
+@@ -937,137 +1356,8 @@ export function Editor({
            }
            close={closePanel}
          >
@@ -2921,7 +3169,7 @@ index e3563c9..a25003d 100644
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
                    className="me-secondary"
-@@ -1077,6 +1365,7 @@ export function Editor({
+@@ -1077,6 +1367,7 @@ export function Editor({
                  </button>
                ) : null}
                <CaptionsPanel
@@ -2929,7 +3177,7 @@ index e3563c9..a25003d 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,17 +1386,21 @@ export function Editor({
+@@ -1097,17 +1388,21 @@ export function Editor({
                />
              </>
            )}
@@ -2959,7 +3207,7 @@ index e3563c9..a25003d 100644
            {panel === "overlay" && (
              <LayerList
                layers={layers}
-@@ -1117,61 +1410,15 @@ export function Editor({
+@@ -1117,61 +1412,15 @@ export function Editor({
                addMedia={() => overlayInput.current?.click()}
              />
            )}
@@ -3025,7 +3273,7 @@ index e3563c9..a25003d 100644
                </button>
                <Range
                  title="Громкость голоса"
-@@ -1181,14 +1428,19 @@ export function Editor({
+@@ -1181,14 +1430,19 @@ export function Editor({
                  set={(v) => commit({ ...edit, voiceVolume: v / 100 })}
                />
                <button
@@ -3048,7 +3296,7 @@ index e3563c9..a25003d 100644
                    <Range
                      title="Начать с позиции файла, с"
                      min={0}
-@@ -1231,12 +1483,6 @@ export function Editor({
+@@ -1231,12 +1485,6 @@ export function Editor({
                        commit({ ...edit, sound: { ...edit.sound!, start } })
                      }
                    />
@@ -3061,7 +3309,7 @@ index e3563c9..a25003d 100644
                  </>
                )}
              </>
-@@ -1302,9 +1548,7 @@ export function Editor({
+@@ -1302,9 +1550,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -3072,7 +3320,7 @@ index e3563c9..a25003d 100644
                }}
              />
            )}
-@@ -1365,15 +1609,16 @@ export function Editor({
+@@ -1365,15 +1611,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -3100,7 +3348,7 @@ index e3563c9..a25003d 100644
                    Сохранить кадр для обложки
 diff --git a/frontend/src/studio/FontPicker.tsx b/frontend/src/studio/FontPicker.tsx
 new file mode 100644
-index 0000000..6a2a210
+index 0000000..b7f8ad3
 --- /dev/null
 +++ b/frontend/src/studio/FontPicker.tsx
 @@ -0,0 +1,88 @@
@@ -3121,7 +3369,7 @@ index 0000000..6a2a210
 +  { name: "Lepka", family: "Lepka", specimen: lepka, local: true },
 +  { name: "Steelfish", family: "Steelfish", specimen: steelfish, local: true },
 +  { name: "Nauryz", family: "NauryzRedKeds", specimen: nauryz },
-+  ...["Georgia", "Arial", "Courier New", "Times New Roman", "Verdana"].map(family => ({ name: family, family })),
++  ...["Playfair Display", "Georgia", "Arial", "Courier New", "Times New Roman", "Verdana"].map(family => ({ name: family, family })),
 +];
 +const filters = ["Все", "Сохранённые", "Мои шрифты"] as const;
 +const normalise = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -3777,27 +4025,45 @@ index f798018..1eda2ed 100644
        ))}
 diff --git a/frontend/src/studio/MontagePicker.tsx b/frontend/src/studio/MontagePicker.tsx
 new file mode 100644
-index 0000000..b3fb322
+index 0000000..bbb85d1
 --- /dev/null
 +++ b/frontend/src/studio/MontagePicker.tsx
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,190 @@
 +import type { Rulebook, ReferenceRules } from "./reference-rules";
-+import { useMemo, useEffect, useRef, useState } from "react";
-+import { Play, TickSquare } from "react-iconly";
-+import { makeLayer, type Layer } from "./layers";
-+import { accents, accentCaption, captionPreset, montageStyles, type MontageStyle } from "./montage-styles";
++import { type CSSProperties, useMemo, useEffect, useRef, useState } from "react";
++import { Filter, Play, TickSquare } from "react-iconly";
++import { makeLayer } from "./layers";
++import { arrange, captionPreset, montageStyles, type MontageStyle } from "./montage-styles";
 +import { drawText } from "./layer-render";
 +import { textFrame } from "./caption-motion";
-+import type { Project } from "./model";
++import { defaults, makeEdit, type Edit, type Project } from "./model";
++import { motionScene, unit } from "./motion-scene";
++import { profileFor, type Design } from "./motion-profiles";
++import { titleFonts } from "./title-art";
++import catImage from "../editor-kit/studio/assets/cat.png";
 +
-+function sample(mode: MontageStyle, ref: ReferenceRules = {}) {
-+  const cue = { ...makeLayer("caption", 0, 2.45), ...captionPreset(mode, ref),
-+    text: { clean: "Так выглядит монтаж", pulse: "Всё в ритме речи", facts: "Сняли за 10 минут", meme: "Я этого не ожидал", story: "С чего начать?" }[mode].split(" ").slice(0, ref.wordsPerCue).join(" ") };
-+  return [mode === "pulse" ? accentCaption(cue, ref) : cue, ...accents(mode, cue, 2.45, 0)];
++const cycle = 3.8;
++
++// The picker uses the same director, clip compositor and type engine as MP4.
++// Synthetic cues exist only here, before speech recognition has run.
++function sample(mode: MontageStyle, captions: boolean, ref: ReferenceRules = {}) {
++  const edit = makeEdit(false, cycle, defaults, .5);
++  const cues = ["Как снять ролик?", "За 10 минут"].map((words, i) => ({
++    ...makeLayer("caption",i ? 2.15 : 0,i ? cycle : 2.15), ...captionPreset(mode,ref),
++    anchor: edit.clips[0].id, text:words.split(" ").slice(0,ref.wordsPerCue).join(" "),
++  }));
++  edit.layers = captions ? cues : [];
++  if (mode==="clean") return edit;
++  return arrange(edit,mode,cues,[],ref);
 +}
-+function renderSample(ctx: CanvasRenderingContext2D, scene: Layer[], t: number, cat: HTMLImageElement) {
++
++function renderSample(ctx: CanvasRenderingContext2D, edit: Edit, still: HTMLCanvasElement, t: number, cat: HTMLImageElement) {
 +  const { width, height } = ctx.canvas;
-+  for (const layer of scene) {
++  const clip = edit.clips[0], layers = edit.layers ?? [];
++  const active = layers.filter(l => l.start<=t && t<l.end);
++  if (clip.motion) motionScene(ctx,clip,t,still,still.width,still.height,1,edit.pan,"",active.find(l=>l.treatment)?.treatment);
++  else ctx.drawImage(still,0,0);
++  for (const layer of active) {
 +    ctx.save();
 +    ctx.translate(width * layer.pos.x / 100, height * layer.pos.y / 100);
 +    ctx.rotate(layer.angle * Math.PI / 180);
@@ -3805,38 +4071,51 @@ index 0000000..b3fb322
 +      const w = width * layer.width / 100;
 +      if (cat.naturalWidth) ctx.drawImage(cat,-w/2,-w/2,w,w);
 +    } else {
-+      const l = { ...layer, style: { ...layer.style, size: layer.style.size * 1.24 } };
-+      drawText(ctx, l, width * l.width / 100, textFrame(l, l.animation ?? "Без анимации", t));
++      drawText(ctx, layer, width * layer.width / 100, textFrame(layer, layer.animation ?? "Без анимации", t),
++        unit((t-layer.start)/(layer.end-layer.start)));
 +    }
 +    ctx.restore();
 +  }
 +}
 +
-+export function MontagePicker({ project, value, choose, busy, book }: {
-+  book: Rulebook;
++export function MontagePicker({ project, value, choose, busy, book, captions, change }: {
++  book: Rulebook; captions:boolean;
++  change: (id:Design, patch:Pick<ReferenceRules,"cameraZoom"|"textScale"|"accentInterval"> | null)=>void;
 +  project: Project; value: MontageStyle; choose: (value: MontageStyle) => void; busy: boolean;
 +}) {
-+  const scenes = useMemo(() => montageStyles.map(item => sample(item.id, book[item.id])), [book]);
++  const scenes = useMemo(() => montageStyles.map(item => sample(item.id, captions, book[item.id])), [book,captions]);
++  const current = useRef(scenes);
++  const repaint = useRef(() => {});
 +  const row = useRef<HTMLDivElement>(null);
 +  const decoder = useRef<HTMLVideoElement>(null);
 +  const [playing, setPlaying] = useState(() => !matchMedia("(prefers-reduced-motion: reduce)").matches);
++  const [tuning,setTuning] = useState(false);
++  const spec = profileFor(value);
++  const prefs = book[value];
++  const clock = useRef(playing ? 0 : 1.65);
++  useEffect(() => {
++    current.current = scenes;
++    repaint.current();
++  }, [scenes]);
 +  useEffect(() => {
 +    const preference = matchMedia("(prefers-reduced-motion: reduce)");
 +    const changed = () => setPlaying(!preference.matches);
 +    preference.addEventListener("change", changed);
 +    return () => preference.removeEventListener("change", changed);
 +  }, []);
++  const running=useRef(playing);
++  const updatePlaying=useRef(()=>{});
++  useEffect(() => { running.current=playing; updatePlaying.current(); },[playing]);
 +  useEffect(() => {
 +    const container = row.current;
 +    if (!container || busy) return;
 +    const visible = new Set<Element>();
 +    const cat = new Image(), poster = new Image();
-+    cat.src = scenes.flat().find(l => l.kind === "image")!.src!;
++    cat.src = catImage;
 +    if (project.poster) poster.src = project.poster;
 +    const canvases = Array.from(container.querySelectorAll("canvas"));
 +    const contexts = canvases.map(c => c.getContext("2d"));
-+    // Decode the source once for all cards. The transcript is not available yet.
-+    // A detached video can stay at t=0 indefinitely in WKWebView.
++    // A single, in-viewport decoder for every visible card, including iOS.
 +    const video = decoder.current!;
 +    video.playsInline = video.muted = video.loop = true;
 +    video.preload = "auto";
@@ -3846,9 +4125,13 @@ index 0000000..b3fb322
 +    still.width = 270;
 +    still.height = 480;
 +    const bg = still.getContext("2d")!;
-+    const start = performance.now();
++    let last = performance.now(), disposed=false;
 +    function draw() {
-+      const t = playing ? ((performance.now() - start) / 1000) % 2.45 : 1.65;
++      if (disposed || document.hidden || !visible.size) return;
++      const now=performance.now();
++      if (running.current) clock.current=(clock.current+Math.min(150,now-last)/1000)%cycle;
++      last=now;
++      const t=clock.current;
 +      const frame = video.readyState >= 2 && video.videoWidth ? video : poster;
 +      const w = frame === video ? video.videoWidth : poster.naturalWidth;
 +      const h = frame === video ? video.videoHeight : poster.naturalHeight;
@@ -3857,21 +4140,17 @@ index 0000000..b3fb322
 +      if (w && h) {
 +        const factor = Math.max(270 / w, 480 / h);
 +        bg.drawImage(frame, (270 - w * factor)/2, (480 - h * factor)/2, w * factor, h * factor);
-+        bg.fillStyle = "rgba(0,0,0,.14)";
-+        bg.fillRect(0,0,270,480);
 +      }
 +      contexts.forEach((ctx, i) => {
-+        if (!ctx || !visible.has(canvases[i])) return;
-+        ctx.drawImage(still,0,0);
-+        renderSample(ctx, scenes[i], t, cat);
++        if (ctx && visible.has(canvases[i])) renderSample(ctx, current.current[i], still, t, cat);
 +      });
 +    }
 +    let timer: number | undefined;
 +    function update() {
 +      clearInterval(timer);
-+      if (visible.size && !document.hidden && playing) {
-+        if (source) void video.play().catch(() => {});
-+        timer = window.setInterval(draw, 1000 / 18);
++      if (visible.size && !document.hidden && running.current) {
++        if (source && video.paused) void video.play().catch(() => {});
++        timer = window.setInterval(draw, 1000 / 20);
 +      } else video.pause();
 +      draw();
 +    }
@@ -3881,8 +4160,12 @@ index 0000000..b3fb322
 +    });
 +    canvases.forEach(canvas => observer.observe(canvas));
 +    video.onloadeddata = poster.onload = cat.onload = draw;
++    repaint.current=draw;
++    updatePlaying.current=update;
++    void titleFonts().then(draw).catch(()=>{});
 +    document.addEventListener("visibilitychange",update);
 +    return () => {
++      disposed=true;
 +      observer.disconnect();
 +      document.removeEventListener("visibilitychange",update);
 +      clearInterval(timer);
@@ -3892,7 +4175,7 @@ index 0000000..b3fb322
 +      video.load();
 +      if (source) URL.revokeObjectURL(source);
 +    };
-+  }, [project, playing, busy, scenes]);
++  }, [project, busy]);
 +  return <section className="mp-picker" aria-label="Стиль монтажа">
 +    <div className="mp-heading"><h2>Стиль монтажа</h2>
 +      <button disabled={busy} onClick={() => setPlaying(!playing)} aria-label={playing ? "Остановить превью" : "Запустить превью"}>
@@ -3904,14 +4187,36 @@ index 0000000..b3fb322
 +      {montageStyles.map(item => <button key={item.id} disabled={busy} aria-pressed={value === item.id}
 +        aria-label={item.name} onClick={event => {
 +          choose(item.id);
++          setTuning(false);
++          if (running.current) clock.current=.18;
 +          event.currentTarget.scrollIntoView({ block:"nearest", inline:"nearest" });
 +        }}>
 +        <canvas aria-hidden="true" width="270" height="480"/>
-+        {value === item.id && <i><TickSquare label="" set="bold" size={20}/></i>}
++        {value === item.id && <i><TickSquare label="" set="bold" size={18}/></i>}
 +        <span>{item.name}</span>
 +      </button>)}
 +    </div>
-+    <p aria-live="polite">{montageStyles.find(s => s.id === value)?.note}</p>
++    <div className="mp-summary">
++      <p aria-live="polite">{montageStyles.find(s => s.id === value)?.note}</p>
++      {spec && <button aria-expanded={tuning} disabled={busy} aria-label="Настроить стиль" onClick={()=>setTuning(!tuning)}>
++        <Filter set="bold" label="" size={20}/>
++      </button>}
++    </div>
++    {spec && tuning && <div className="mp-tune" role="group" aria-label="Настройки стиля">
++      {([
++        ["cameraZoom","Приближение",0,35,1,spec.zoom],
++        ["accentInterval","Интервал акцентов",2,15,1,spec.interval],
++        ["textScale","Масштаб текста",.7,1.4,.05,1],
++      ] as const).map(([field,label,min,max,step,base])=>{
++        const n = prefs?.[field] ?? base;
++        return <label key={field}>{label}<output>{field==="accentInterval" ? n+" с" : Math.round(field==="textScale"?n*100:n)+"%"}</output>
++          <input type="range" min={min} max={max} step={step} value={n} aria-label={label} disabled={busy}
++            style={{"--range-fill": 100 * unit((n-min)/(max-min)) + "%"} as CSSProperties}
++            onChange={event=>change(spec.id,{[field]:Number(event.target.value)})}/>
++        </label>;
++      })}
++      <div>Сохраняется на устройстве<button disabled={busy} onClick={()=>change(spec.id,null)}>Сбросить</button></div>
++    </div>}
 +  </section>;
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
@@ -7511,16 +7816,18 @@ index 0000000..9cbcfe1
 +.me-editor .me-range input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #f7f7f8; }
 +.me-editor .me-range input[type="range"]:focus-visible { outline: 1px solid var(--ms-action-text); outline-offset: -2px; }
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..b69ab3b 100644
+index 9b0b1c5..b90cff7 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,7 @@
++import { motionScene, unit } from "./motion-scene";
++import { titleArt } from "./title-art";
 +import { textFrame, prefixAt, inkLength } from "./caption-motion";
 +import { frameSource } from "./media-frames";
  import { activeLayer, type Layer } from "./layers";
  import { type Clip, type Project, grade } from "./model";
  import { ColorRenderer } from "./color-render";
-@@ -44,6 +46,7 @@ export class LayerMedia {
+@@ -44,6 +48,7 @@ export class LayerMedia {
    private release(id: string, entry: Entry) {
      if (entry.element instanceof HTMLVideoElement) {
        entry.element.pause();
@@ -7528,7 +7835,7 @@ index 9b0b1c5..b69ab3b 100644
        entry.element.removeAttribute("src");
        entry.element.load();
      }
-@@ -63,12 +66,10 @@ export class LayerMedia {
+@@ -63,12 +68,10 @@ export class LayerMedia {
          const url =
            typeof asset === "string" ? asset : URL.createObjectURL(asset);
          const el =
@@ -7542,7 +7849,7 @@ index 9b0b1c5..b69ab3b 100644
            task = eventAfter(
              el,
              "loadeddata",
-@@ -172,11 +173,11 @@ function linesOf(
+@@ -172,12 +175,14 @@ function linesOf(
    }
    return result;
  }
@@ -7553,10 +7860,13 @@ index 9b0b1c5..b69ab3b 100644
    width: number,
 -  activeIndex = -1,
 +  frame: ReturnType<typeof textFrame>,
++  progress = .65,
  ) {
++  if (l.treatment) return titleArt(ctx, l, width, frame, progress);
    const style = l.style,
      fs = (ctx.canvas.width * style.size) / 100;
-@@ -187,52 +188,73 @@ function drawText(
+   ctx.font =
+@@ -187,52 +192,73 @@ function drawText(
      "px " +
      JSON.stringify(style.font) +
      ", sans-serif";
@@ -7663,7 +7973,7 @@ index 9b0b1c5..b69ab3b 100644
    });
    return [boxW, boxH];
  }
-@@ -246,61 +268,56 @@ export function paintScene(
+@@ -246,61 +272,63 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -7704,15 +8014,21 @@ index 9b0b1c5..b69ab3b 100644
 +    ctx.save();
 +    ctx.fillStyle = "#101010";
 +    ctx.fillRect(0, 0, w, h);
-+    if (!e.gradePlan && e.look !== "Оригинал")
-+      ctx.filter = grade(e.look, p.light);
-+    ctx.drawImage(
++    const filter = !e.gradePlan && e.look !== "Оригинал" ? grade(e.look, p.light) : "";
++    if (clip.motion) {
++      const title = layers.find(l => l.treatment && activeLayer(l, clip, source, t))?.treatment;
++      motionScene(ctx, clip, source, frame, video.videoWidth, video.videoHeight,
++        clip.zoom ?? e.zoom, pan, filter, title);
++    } else {
++      if (filter) ctx.filter = filter;
++      ctx.drawImage(
 +      frame,
 +      (w - dw) * (0.5 + pan.x / 100),
 +      (h - dh) * (0.5 + pan.y / 100),
 +      dw,
 +      dh,
-+    );
++      );
++    }
 +    ctx.restore();
 +  }
    for (const l of layers) {
@@ -7753,13 +8069,14 @@ index 9b0b1c5..b69ab3b 100644
 +      rise = frame.rise * w;
 +      shift = frame.shift * w;
 +      angle += frame.angle;
-+      [bw, bh] = drawText(ctx, l, width, frame);
++      const progress = l.id===editingId ? .65 : unit(((l.anchor ? source : t)-l.start)/Math.max(.001,l.end-l.start));
++      [bw, bh] = drawText(ctx, l, width, frame, progress);
 +      bw *= frame.scale;
 +      bh *= frame.scale;
      } else {
        const img = assets.get(l.id);
        const iw =
-@@ -320,7 +337,11 @@ export function paintScene(
+@@ -320,7 +348,11 @@ export function paintScene(
        }
      }
      ctx.restore();
@@ -7773,7 +8090,7 @@ index 9b0b1c5..b69ab3b 100644
    return bounds;
  }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..e526d23 100644
+index 897144b..9ae4acb 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
 @@ -1,5 +1,6 @@
@@ -7792,7 +8109,7 @@ index 897144b..e526d23 100644
  
  export type TextStyle = {
    highlight?: string;
-@@ -15,7 +18,11 @@ export type TextStyle = {
+@@ -15,12 +18,17 @@ export type TextStyle = {
    size: number;
    color: string;
    background: string;
@@ -7804,7 +8121,13 @@ index 897144b..e526d23 100644
    align: "left" | "center" | "right";
    bold: boolean;
    italic: boolean;
-@@ -33,6 +40,7 @@ export type Layer = {
+ };
+ export type Layer = {
++  treatment?: import("./motion-profiles").Design;
+   id: string;
+   kind: "caption" | "text" | "image" | "video";
+   name: string;
+@@ -33,6 +41,7 @@ export type Layer = {
    angle: number;
    opacity: number;
    hidden: boolean;
@@ -7812,7 +8135,7 @@ index 897144b..e526d23 100644
    style: TextStyle;
    text?: string;
    src?: string;
-@@ -106,6 +114,46 @@ export function readLayers(edit: Edit): Layer[] {
+@@ -106,6 +115,46 @@ export function readLayers(edit: Edit): Layer[] {
        });
    return layers;
  }
@@ -7859,7 +8182,7 @@ index 897144b..e526d23 100644
  export function sequence(clips: Clip[]) {
    let offset = 0;
    return clips.map((clip) => {
-@@ -140,9 +188,13 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
+@@ -140,9 +189,13 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
      cursor < l.end
    );
  }
@@ -7875,7 +8198,7 @@ index 897144b..e526d23 100644
    const right = { ...clip, id: uid(), start: source, flag: undefined };
    const clips = [...edit.clips];
    clips.splice(index, 1, { ...clip, end: source }, right);
-@@ -150,6 +202,18 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
+@@ -150,6 +203,18 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
      if (l.anchor !== clip.id) return [l];
      if (l.end <= source) return [l];
      if (l.start >= source) return [{ ...l, anchor: right.id }];
@@ -7894,7 +8217,7 @@ index 897144b..e526d23 100644
      return [
        { ...l, end: source },
        { ...l, id: uid(), anchor: right.id, start: source },
-@@ -198,8 +262,8 @@ export function trimClip(
+@@ -198,8 +263,8 @@ export function trimClip(
            ...c,
            [edge]:
              edge === "start"
@@ -7905,7 +8228,7 @@ index 897144b..e526d23 100644
          },
    );
    return { ...edit, layers: readLayers(edit), clips };
-@@ -209,7 +273,7 @@ export function importCaptions(
+@@ -209,7 +274,7 @@ export function importCaptions(
    cues: { start: number; end: number; text: string }[],
  ): Edit {
    const old = readLayers(edit),
@@ -7914,7 +8237,7 @@ index 897144b..e526d23 100644
    const fresh = edit.clips.flatMap((c) =>
      cues
        .filter((q) => q.end > c.start && q.start < c.end)
-@@ -221,9 +285,7 @@ export function importCaptions(
+@@ -221,9 +286,7 @@ export function importCaptions(
          ),
          anchor: c.id,
          text: q.text,
@@ -7925,7 +8248,7 @@ index 897144b..e526d23 100644
        })),
    );
    return {
-@@ -231,18 +293,25 @@ export function importCaptions(
+@@ -231,18 +294,25 @@ export function importCaptions(
      layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
    };
  }
@@ -7958,12 +8281,14 @@ index 897144b..e526d23 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..28b64fc 100644
+index 7d7b963..34a7cc3 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,16 @@
+@@ -1,13 +1,17 @@
+-import { useEffect, useRef, useState } from "react";
++import { readPreferences, storePreferences, tunedBook } from "./template-tuning";
 +import { loadBook, type Rulebook } from "./reference-rules";
- import { useEffect, useRef, useState } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
  import { createRoot } from "react-dom/client";
  import {
    ArrowRight,
@@ -7981,7 +8306,7 @@ index 7d7b963..28b64fc 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -21,7 +24,9 @@ import {
+@@ -21,7 +25,9 @@ import {
    type Tab,
    type ToolKey,
  } from "./components";
@@ -7991,7 +8316,7 @@ index 7d7b963..28b64fc 100644
  import {
    defaults,
    length,
-@@ -33,16 +38,19 @@ import {
+@@ -33,16 +39,19 @@ import {
    type Rules,
    type Look,
  } from "./model";
@@ -8014,7 +8339,7 @@ index 7d7b963..28b64fc 100644
  import { setPartition } from "./media";
  import { setMaterialsPartition } from "./studio-materials";
  function demo(): Project {
-@@ -149,7 +157,7 @@ function Kit({
+@@ -149,7 +158,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -8023,7 +8348,7 @@ index 7d7b963..28b64fc 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +269,12 @@ function Kit({
+@@ -261,8 +270,12 @@ function Kit({
      </div>
    );
  }
@@ -8037,7 +8362,7 @@ index 7d7b963..28b64fc 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -284,26 +296,33 @@ function App() {
+@@ -284,26 +297,35 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -8050,6 +8375,8 @@ index 7d7b963..28b64fc 100644
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
 +  const [montageStyle, setMontageStyle] = useState<MontageStyle>("clean");
++  const [tuning, setTuning] = useState(() => readPreferences());
++  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
 +  const [movie, setMovie] = useState<Movie | null>(null);
 +  const [progress, setProgress] = useState<number | null>(null);
    const uploadRetry = useRef<Project | null>(null);
@@ -8075,7 +8402,15 @@ index 7d7b963..28b64fc 100644
    }
    useEffect(() => {
      if (api.hosted)
-@@ -371,6 +390,7 @@ function App() {
+@@ -312,6 +334,7 @@ function App() {
+         .then((a) => {
+           setPartition(a.uid);
+           setMaterialsPartition(a.uid);
++          setTuning(readPreferences(a.uid));
+           setAccount(a);
+         })
+         .catch((e) => setAuthError(e.message));
+@@ -371,6 +394,7 @@ function App() {
    }, []);
    function start(mode: "upload" | "grade" = "upload") {
      setIntent(mode);
@@ -8083,7 +8418,7 @@ index 7d7b963..28b64fc 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +412,24 @@ function App() {
+@@ -392,35 +416,24 @@ function App() {
      );
      setStage("editor");
    }
@@ -8128,7 +8463,7 @@ index 7d7b963..28b64fc 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -459,7 +468,12 @@ function App() {
+@@ -459,7 +472,12 @@ function App() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -8137,11 +8472,11 @@ index 7d7b963..28b64fc 100644
      try {
 +      const current = await profiles;
 +      controller.signal.throwIfAborted();
-+      const ref = current[montageStyle];
++      const ref = tunedBook(current,tuning)[montageStyle];
        const p = {
          ...pending,
          rules: { ...rules },
-@@ -469,66 +483,86 @@ function App() {
+@@ -469,66 +487,86 @@ function App() {
        if (!p.demo && p.file) {
          if (p.remote) await save(p);
          let data;
@@ -8270,7 +8605,7 @@ index 7d7b963..28b64fc 100644
      }
    }
    const byId = new Map(projects.map((p) => [p.id, p]));
-@@ -581,9 +615,10 @@ function App() {
+@@ -581,9 +619,10 @@ function App() {
            seed.words = run.data.words;
            seed.quiet = run.data.quiet;
            seed.mode = run.mode;
@@ -8283,7 +8618,7 @@ index 7d7b963..28b64fc 100644
            );
            seed.updated = Date.now();
            await api.saveRemote(seed);
-@@ -621,6 +656,20 @@ function App() {
+@@ -621,6 +660,20 @@ function App() {
        </div>
      );
  
@@ -8304,7 +8639,7 @@ index 7d7b963..28b64fc 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,11 +689,12 @@ function App() {
+@@ -640,11 +693,12 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -8318,7 +8653,7 @@ index 7d7b963..28b64fc 100644
            initial={initial}
            runningJob={remoteJob}
            exit={() => {
-@@ -657,7 +707,7 @@ function App() {
+@@ -657,7 +711,7 @@ function App() {
              {message} ×
            </button>
          )}
@@ -8327,7 +8662,7 @@ index 7d7b963..28b64fc 100644
      );
    if (stage === "home")
      return (
-@@ -701,90 +751,32 @@ function App() {
+@@ -701,90 +755,40 @@ function App() {
        />
      );
    return (
@@ -8426,7 +8761,15 @@ index 7d7b963..28b64fc 100644
 +      </> : pending && <>
 +        <h1>Настройки монтажа</h1>
 +        <div className="mp-source"><span>{pending.name}</span><span>{time(pending.duration)}</span></div>
-+        <MontagePicker book={book} project={pending} value={montageStyle} choose={setMontageStyle} busy={busy}/>
++        <MontagePicker book={personal} captions={rules.captions}
++          change={(id, patch) => {
++            const next = {...tuning};
++            if (patch) next[id] = {...next[id], ...patch};
++            else delete next[id];
++            setTuning(next);
++            if (!storePreferences(account?.uid,next)) say("Настройки доступны только до закрытия приложения.");
++          }}
++          project={pending} value={montageStyle} choose={setMontageStyle} busy={busy}/>
 +        <RulePanel rules={rules} set={setRules} disabled={busy} colorAtExport/>
 +        {pending.mode === "trial" && <p className="mp-message">Пробный проект · до 30 секунд готового видео</p>}
 +      </>}
@@ -8667,7 +9010,7 @@ index bf10d8e..4e0be28 100644
 -  }
 -}
 diff --git a/frontend/src/studio/model.ts b/frontend/src/studio/model.ts
-index b619ed9..59662d7 100644
+index b619ed9..2b61776 100644
 --- a/frontend/src/studio/model.ts
 +++ b/frontend/src/studio/model.ts
 @@ -1,6 +1,7 @@
@@ -8679,7 +9022,7 @@ index b619ed9..59662d7 100644
  import type { GradePlan } from "./grade-profile";
  export type Rules = {
    pauses: boolean;
-@@ -12,7 +13,7 @@ export type Rules = {
+@@ -12,18 +13,21 @@ export type Rules = {
  };
  export const defaults: Rules = {
    pauses: true,
@@ -8688,7 +9031,12 @@ index b619ed9..59662d7 100644
    takes: true,
    review: true,
    captions: true,
-@@ -24,6 +25,8 @@ export type Clip = {
+   grade: true,
+ };
+ export type Clip = {
++  motion?: import("./motion-profiles").Motion;
+   id: string;
+   start: number;
    end: number;
    text: string;
    flag?: string;
@@ -8697,7 +9045,7 @@ index b619ed9..59662d7 100644
  };
  export type Position = { x: number; y: number };
  export type Look = "Оригинал" | "Нейтральный" | "Светлее" | "Теплее";
-@@ -32,6 +35,7 @@ export type Edit = {
+@@ -32,6 +36,7 @@ export type Edit = {
    layers?: Layer[];
    decisions?: Decision[];
    captionStyle?: string;
@@ -8705,7 +9053,7 @@ index b619ed9..59662d7 100644
    voiceVolume?: number;
    gradePlan?: GradePlan;
    sound?: Sound;
-@@ -41,7 +45,7 @@ export type Edit = {
+@@ -41,7 +46,7 @@ export type Edit = {
    pan: Position;
    look: Look;
    overlay?: { url: string; pos: Position };
@@ -8714,7 +9062,7 @@ index b619ed9..59662d7 100644
  };
  export type Project = {
    id: string;
-@@ -67,6 +71,15 @@ export const uid = () =>
+@@ -67,6 +72,15 @@ export const uid = () =>
  export const clamp = (v: number, lo: number, hi: number) =>
    Math.max(lo, Math.min(v, hi));
  export const length = (c: Clip) => c.end - c.start;
@@ -8732,10 +9080,10 @@ index b619ed9..59662d7 100644
  export function time(t: number, decimal = false) {
 diff --git a/frontend/src/studio/montage-flow.css b/frontend/src/studio/montage-flow.css
 new file mode 100644
-index 0000000..39b4ba0
+index 0000000..52cd23a
 --- /dev/null
 +++ b/frontend/src/studio/montage-flow.css
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,131 @@
 +.ms-studio.mp-flow {
 +  --mp-inset: 20px;
 +  --mp-bottom: max(16px, var(--ms-bottom));
@@ -8799,14 +9147,43 @@ index 0000000..39b4ba0
 +  scrollbar-width: none; user-select: none; -webkit-user-select: none;
 +}
 +.mp-options button {
-+  position: relative; flex: 0 0 clamp(98px,27.5vw,120px); min-width: 0; padding: 0 0 5px;
++  position: relative; flex: 0 0 calc((100% - 24px) / 3); min-width: 0; padding: 0 0 5px;
 +  background: transparent; color: #bcbcc2; font: 500 12px/16px var(--ms-font);
 +}
 +.mp-options canvas { width: 100%; aspect-ratio: 9/16; border-radius: 16px; background: #191919; margin-bottom: 9px; }
 +.mp-options button[aria-pressed=true] canvas { outline: 3px solid var(--ms-primary); outline-offset: -3px; }
 +.mp-options button[aria-pressed=true] { color: white; }
-+.mp-options button i { position: absolute; top: 8px; right: 8px; padding: 1px; border-radius: 8px; background: var(--ms-primary); }
++.mp-options button i { position: absolute; top: 6px; right: 6px; padding: 1px; border-radius: 8px; background: var(--ms-primary); }
 +.mp-picker p, .mp-actions p { font-size: 13px; line-height: 18px; color: var(--sub); margin: 8px 0 12px; }
++.mp-summary, .mp-tune > div {
++  display:flex; align-items:center; justify-content:space-between; gap:12px;
++}
++.mp-summary { min-height:54px; }
++.mp-summary p { margin:6px 0; }
++.mp-summary button {
++  flex:none; width:42px; height:42px; display:grid; place-items:center;
++  border-radius:14px; background:#282828; color:white;
++}
++.mp-summary button[aria-expanded=true] { color:var(--ms-action-text); }
++.mp-tune { padding:10px 0 2px; }
++.mp-tune label { display:grid; grid-template-columns:1fr auto; color:white; font-size:14px; }
++.mp-tune output { font-variant-numeric:tabular-nums; }
++.mp-tune input {
++  grid-column:1/-1; width:100%; margin:0 0 4px; height:36px; cursor:pointer;
++  appearance:none; border:0; background:transparent; accent-color:var(--ms-primary);
++}
++.mp-tune input::-webkit-slider-runnable-track {
++  height:4px; border-radius:2px;
++  background:linear-gradient(to right, var(--ms-primary) var(--range-fill), #282828 var(--range-fill));
++}
++.mp-tune input::-webkit-slider-thumb {
++  appearance:none; width:16px; height:16px; margin-top:-6px; border:0; border-radius:50%; background:#f7f7f8;
++}
++.mp-tune input::-moz-range-track { height:4px; background:#282828; }
++.mp-tune input::-moz-range-progress { height:4px; background:var(--ms-primary); }
++.mp-tune input::-moz-range-thumb { width:16px; height:16px; border:0; border-radius:50%; background:#f7f7f8; }
++.mp-tune > div { color:var(--sub); font-size:12px; }
++.mp-tune button { color:var(--ms-action-text); font-size:14px; min-height:40px; }
 +.mp-flow .st-rule-panel { margin: 4px 0 16px; background: none; border: 0; border-radius: 0; }
 +.mp-flow .st-toggle-row { min-height: 52px; padding: 11px 0; border: 0; border-top: 1px solid #222; background: none; }
 +.mp-flow .st-toggle-row b { font: 500 15px/1.3 var(--ms-font); }
@@ -8836,7 +9213,7 @@ index 0000000..39b4ba0
 +  .mp-source { margin-bottom: 8px; }
 +  .mp-flow .st-toggle-row b { font-size: 14px; }
 +  .mp-flow .st-toggle-row { min-height: 46px; }
-+  .mp-options button { flex-basis: 95px; }
++  .mp-options button { font-size: 11px; }
 +}
 diff --git a/frontend/src/studio/montage-policy.json b/frontend/src/studio/montage-policy.json
 index 2fdf456..7490e71 100644
@@ -8857,10 +9234,11 @@ index 2fdf456..7490e71 100644
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage-styles.ts b/frontend/src/studio/montage-styles.ts
 new file mode 100644
-index 0000000..9ef4b77
+index 0000000..daf4cf6
 --- /dev/null
 +++ b/frontend/src/studio/montage-styles.ts
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,175 @@
++import { direct, motionProfiles, profileFor, profilePreset, type Meaning as Score } from "./motion-profiles";
 +import type { ReferenceRules } from "./reference-rules";
 +import { captions } from "./auto-edit";
 +import { makeLayer, readLayers, sequence, type Layer } from "./layers";
@@ -8870,6 +9248,7 @@ index 0000000..9ef4b77
 +
 +export const montageStyles = [
 +  { id: "clean", name: "Обычный", note: "Чистая нарезка и спокойные субтитры" },
++  ...motionProfiles,
 +  { id: "pulse", name: "Динамичный", note: "Слова в ритме речи, с акцентом на главном" },
 +  { id: "facts", name: "Инфографика", note: "Цифры и ключевые фразы на отдельных плашках" },
 +  { id: "meme", name: "Мемы", note: "Стикеры и реакции в эмоциональных моментах" },
@@ -8878,6 +9257,8 @@ index 0000000..9ef4b77
 +export type MontageStyle = typeof montageStyles[number]["id"];
 +
 +export function captionPreset(mode: MontageStyle, ref: ReferenceRules = {}): Preset {
++  const spec = profileFor(mode);
++  if (spec) return profilePreset(spec.id, ref);
 +  const base = basePreset(mode);
 +  return {
 +    ...base,
@@ -8901,7 +9282,6 @@ index 0000000..9ef4b77
 +  }
 +}
 +
-+type Score = { relevance: number; previous: number; fact: number; point: number; question: number; reaction: number };
 +
 +async function analyze(texts: string[], signal: AbortSignal, report: (s: string) => void): Promise<Score[]> {
 +  signal.throwIfAborted();
@@ -8981,6 +9361,8 @@ index 0000000..9ef4b77
 +// Use montage time to space highlights, but anchor each generated layer to its
 +// source clip so trimming, duplicating or moving the shot also moves the accent.
 +export function arrange(edit: Edit, mode: MontageStyle, cues: Layer[], scores: Score[], ref: ReferenceRules = {}): Edit {
++  const spec = profileFor(mode);
++  if (spec) return direct(edit, spec.id, cues, scores, ref);
 +  const shots = new Map(sequence(edit.clips).map(slot => [slot.clip.id, slot]));
 +  const ranked = cues.flatMap((cue,i) => {
 +    const slot = shots.get(cue.anchor ?? "");
@@ -9015,9 +9397,11 @@ index 0000000..9ef4b77
 +
 +export async function finishMontage(p: Project, mode: MontageStyle, signal: AbortSignal, report: (s: string) => void, ref: ReferenceRules = {}) {
 +  const edit = applyStyle(p.edit, captionPreset(mode, ref));
-+  if (mode === "clean" || !p.words?.length) return { edit, analysis: "" };
++  if (mode === "clean") return { edit, analysis: "" };
++  const spec = profileFor(mode);
++  if (!p.words?.length) return { edit: spec ? direct(edit, spec.id, [], [], ref) : edit, analysis: "" };
 +  const cues = p.rules.captions ? readLayers(edit).filter(l => l.kind === "caption") : captions(p.words, edit.clips, ref);
-+  if (!cues.length || (!p.rules.captions && mode === "pulse")) return { edit, analysis: "" };
++  if (!cues.length || (!p.rules.captions && mode === "pulse")) return { edit: spec ? direct(edit, spec.id, [], [], ref) : edit, analysis: "" };
 +  report("Ищем главные фразы");
 +  let scores: Score[] = [];
 +  try {
@@ -9752,6 +10136,440 @@ index 5152c11..cf3e96a 100644
 +  border: 1px dashed rgb(255 255 255 / 90%);
 +  pointer-events: none;
 +}
+diff --git a/frontend/src/studio/motion-profiles.ts b/frontend/src/studio/motion-profiles.ts
+new file mode 100644
+index 0000000..bd2518c
+--- /dev/null
++++ b/frontend/src/studio/motion-profiles.ts
+@@ -0,0 +1,119 @@
++import type { TextAnimation } from "./caption-motion";
++import type { Clip, Edit } from "./model";
++import type { Layer } from "./layers";
++import type { ReferenceRules } from "./reference-rules";
++import type { Preset } from "./styles";
++
++// Geometry in percent of the portrait master. The first pair is for body copy,
++// the second pair for accent shots. Each shot retains its source time.
++type Profile = {
++  id: string; name: string; note: string; body: [number, number]; title: [number, number];
++  motion: TextAnimation; entry: TextAnimation; interval: number; zoom: number; color?: string;
++};
++export const motionProfiles = [
++  { id: "collage", name: "Коллаж", note: "Бумага, вырезки и маркер на ключевых фразах", body: [71,7.4], title: [74,10.6],
++    motion: "По словам", entry: "По словам", interval: 5, zoom: 10 },
++  { id: "editorial", name: "Журнал", note: "Заголовки над головой, курсив и плавный наезд", body: [17,7], title: [18,9.6],
++    motion: "Одно слово", entry: "По словам", interval: 7, zoom: 8 },
++  { id: "neon", name: "Разбор", note: "Цифры и тезисы в лаймовых карточках над кадром", body: [70,7.2], title: [16,9.4],
++    motion: "Караоке", entry: "Подъём", interval: 5, zoom: 11 },
++  { id: "minimal", name: "Минимал", note: "Короткие строки и белые перебивки с текстом", body: [63,6.6], title: [50,8.2],
++    motion: "По словам", entry: "Из центра", interval: 8, zoom: 5 },
++  { id: "poster", name: "Афиша", note: "Красная геометрия, контрастный кадр и крупный шрифт", body: [68,8.2], title: [75,10.5],
++    motion: "Ударение", entry: "Слева", interval: 4, zoom: 18 },
++  { id: "note", name: "Заметки", note: "Листки со скрепкой и печатный текст", body: [19,7], title: [72,8.5],
++    motion: "Одно слово", entry: "Печать", interval: 6, zoom: 12, color: "#fff8bf" },
++  { id: "mint", name: "Акцент", note: "Зелёный курсив и обводка от руки в такт речи", body: [68,7.6], title: [68,9.2],
++    motion: "Смена слов", entry: "По словам", interval: 4, zoom: 14 },
++  { id: "album", name: "Альбом", note: "Кадры исходника складываются в стопку снимков", body: [19,6.8], title: [16,8.8],
++    motion: "Одно слово", entry: "Проявка", interval: 6, zoom: 9, color: "#fffac6" },
++  { id: "headline", name: "По слову", note: "Крупные слова сверху и резкие приближения", body: [16,10.4], title: [16,12],
++    motion: "Одно слово", entry: "Ударение", interval: 3, zoom: 19 },
++  { id: "glass", name: "Стекло", note: "Отъезд в экран телефона и всплывающий тезис", body: [70,7], title: [74,8.2],
++    motion: "По словам", entry: "Подъём", interval: 6, zoom: 12 },
++] as const satisfies readonly Profile[];
++
++export type Design = typeof motionProfiles[number]["id"];
++export type Accent = {start: number; end: number; index: number};
++export type Motion = { design: Design; zoom: number; accents: Accent[] };
++export const profileFor = (id: string) => motionProfiles.find(s => s.id === id);
++export function profilePreset(id: Design, ref: ReferenceRules, title = false): Preset {
++  const spec: Profile = profileFor(id)!;
++  const [y, size] = title ? spec.title : spec.body;
++  const paper = title && (id === "collage" || id === "minimal" || id === "note");
++  const color = paper ? (id === "note" ? "#143078" : "#161510") : spec.color ?? "#ffffff";
++  return {
++    name: spec.name, width: id === "note" || id === "glass" ? 75 : 84,
++    pos: {x: 50, y: ref.textY ?? y},
++    style: {
++      font: title && id === "editorial" ? "Playfair Display" : "Inter",
++      size: Math.min(20, (ref.textSize ?? size) * (ref.textScale ?? 1)),
++      color: ref.textColor ?? color, background: ref.background ?? "transparent",
++      bold: id !== "minimal", italic: false, align: "center", outline: false,
++      shadowColor: paper ? "transparent" : "#171411",
++      highlight: id === "neon" ? "#ddff38" : undefined,
++    },
++    animation: ref.animation ?? (title ? spec.entry : spec.motion),
++  };
++}
++
++export type Meaning = { relevance: number; previous: number; fact: number; point: number; question: number; reaction: number };
++const numeral = /\d|\b(one|two|three)\b|(?:^|\s)(?:один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|двадцать|тридцать|сто|процент\p{L}*|тысяч\p{L}*|миллион\p{L}*)(?=[^\p{L}]|$)/iu;
++
++// Semantic selection operates on the *assembled* clock. Save only source-local
++// beats so trim, copy, split and reorder never detach a shot from its footage.
++export function direct(edit: Edit, design: Design, cues: Layer[], scores: Meaning[], ref: ReferenceRules): Edit {
++  const spec = profileFor(design)!;
++  const spacing = ref.accentInterval ?? spec.interval;
++  const zoom = ref.cameraZoom ?? spec.zoom;
++  const shots = new Map<string,{ at: number; clip: Clip; accents: Accent[] }>();
++  let time = 0;
++  for (const clip of edit.clips) {
++    shots.set(clip.id, { at: time, clip, accents: [] });
++    time += clip.end - clip.start;
++  }
++  const candidates = cues.flatMap((cue,i) => {
++    const shot = shots.get(cue.anchor ?? "");
++    const text = cue.text?.trim();
++    if (!shot || !text || cue.end - cue.start < .42) return [];
++    const s = scores[i];
++    const topic = design === "neon" || design === "note" ? "fact" :
++      design === "editorial" ? "question" : design === "headline" ? "reaction" : "point";
++    const relevance = s ? s[topic] + .24 * s.relevance - .25 * s.previous : 0;
++    const bonus = design === "neon" && numeral.test(text) ? 1 :
++      design === "editorial" && text.includes("?") ? .5 : 0;
++    const pos = shot.at + cue.start - shot.clip.start;
++    const weight = relevance + bonus + Math.min(.25, (cue.end - cue.start)*.12) + (pos < .65 ? .22 : 0);
++    return [{cue, pos, weight, shot}];
++  }).sort((a,b) => b.weight - a.weight);
++  const picks: typeof candidates = [];
++  for (const item of candidates) {
++    if (!picks.some(p => Math.abs(p.pos - item.pos) < spacing)) picks.push(item);
++  }
++  const titles = new Set<string>();
++  picks.sort((a,b) => a.pos-b.pos).forEach(({cue,shot},index) => {
++    titles.add(cue.id);
++    shot.accents.push({start: cue.start, end: cue.end, index});
++  });
++  // Silent clips still have camera movement. Only use compositions that
++  // work without a title. In particular never cut to an empty white page.
++  if (!cues.length && ["album","poster","collage","glass"].includes(design)) {
++    let next = 0, index = 0;
++    for (const {clip,at,accents} of shots.values()) {
++      const length = clip.end-clip.start;
++      for (let offset=Math.max(0,next-at); offset+.65<=length; offset+=spacing) {
++        const start = clip.start+offset;
++        accents.push({start, end: Math.min(clip.end, start+Math.min(spacing,1.9)), index:index++});
++        next = at + offset + spacing;
++      }
++    }
++  }
++  return {
++    ...edit,
++    clips: edit.clips.map(c => ({...c, motion: {design, zoom, accents:shots.get(c.id)!.accents}})),
++    layers: edit.layers?.map(l => !titles.has(l.id) ? l : {
++      ...l, ...profilePreset(design, ref, true), treatment: design,
++      ...(design === "note" ? {angle: -4} : {}),
++    }),
++  };
++}
+diff --git a/frontend/src/studio/motion-scene.ts b/frontend/src/studio/motion-scene.ts
+new file mode 100644
+index 0000000..5f72ecf
+--- /dev/null
++++ b/frontend/src/studio/motion-scene.ts
+@@ -0,0 +1,82 @@
++import type { Clip, Position } from "./model";
++import { paperScene } from "./paper-scenes";
++import { type Design, profileFor } from "./motion-profiles";
++
++export const unit = (v: number) => Math.min(1, Math.max(0, v));
++const ease = (v:number) => 1 - (1-unit(v)) ** 3;
++type Ctx = CanvasRenderingContext2D;
++
++function shade(c: Ctx, top: boolean) {
++  const g = c.createLinearGradient(0,top ? 0 : 640,0,top ? 230 : 290);
++  g.addColorStop(0,"#0000008c");
++  g.addColorStop(1,"#00000000");
++  c.fillStyle = g;
++  c.fillRect(0,0,360,640);
++}
++
++// All animation is a function of source time. No transitions depend on a
++// previously decoded frame, even when seeking backwards or changing clips.
++export function motionScene(
++  c: Ctx, clip: Clip, source: number, image: CanvasImageSource, sw: number, sh: number,
++  crop: number, pan: Position, filter: string, title?: Design,
++) {
++  const motion = clip.motion!;
++  const kind = motion.design;
++  const shot = motion.accents.find(a => source >= a.start - .00001 && source < a.end);
++  const t = shot ? unit((source-shot.start) / (shot.end-shot.start)) : 0;
++  const enter = ease(t*5), exit = ease((1-t)*5);
++  const gain = motion.zoom / 100;
++  const sharp = kind==="headline" || kind==="poster" || kind==="mint";
++  const pulse = shot ? (sharp ? enter * exit : Math.sin(t*Math.PI)) : 0;
++  const breathing = .5 - .5*Math.cos((source-clip.start)*Math.PI/2.5);
++  const zoom = 1 + gain * (.34*breathing + .66*pulse);
++
++  // Scale authored camera paths with the same control as full-frame shots.
++  // Never apply the zoom twice to the full-frame or phone foreground.
++  const pathStrength = motion.zoom / profileFor(kind)!.zoom;
++  const video = (x:number,y:number,w:number,h:number,magnification?:number) => {
++    const camera = magnification == null ? zoom : 1 + Math.min(.5,(magnification-1)*pathStrength);
++    const factor = Math.max(w/sw,h/sh)*crop*camera;
++    const dw=sw*factor, dh=sh*factor;
++    c.save();
++    c.beginPath(); c.rect(x,y,w,h); c.clip();
++    if (filter) c.filter = filter;
++    c.drawImage(image, x+(w-dw)*(.5+pan.x/100), y+(h-dh)*(.5+pan.y/100), dw, dh);
++    c.restore();
++  };
++  c.save();
++  c.scale(c.canvas.width/360, c.canvas.height/640);
++  if (shot && (kind === "collage" || kind === "poster" || kind === "album")) {
++    paperScene(c, kind, video, t, shot.index);
++  } else if (shot && kind==="glass") {
++    video(0,0,360,640,1.25);
++    const shrink = enter*exit;
++    c.fillStyle = "rgba(10,12,22," + .82*shrink + ")";
++    c.fillRect(0,0,360,640);
++    const w=360-128*shrink, h=w*16/9, x=(360-w)/2, y=(640-h)/2 - 44*shrink;
++    c.save();
++    c.beginPath(); c.roundRect(x,y,w,h,34*shrink); c.clip();
++    video(x,y,w,h);
++    c.restore();
++    c.lineWidth=2; c.strokeStyle="#ffffff99"; c.stroke();
++    c.fillStyle = "#0e0e0f"; c.beginPath(); c.roundRect(149,y+8,62,12,10); c.fill();
++  } else {
++    video(0,0,360,640);
++    shade(c, ["editorial","headline","note","album"].includes(kind) || title==="neon");
++    if (shot && kind==="minimal" && title===kind) {
++      // A contracting iris reveals the next frame, without a second decoder.
++      c.beginPath(); c.arc(180,320,380 * enter * exit,0,Math.PI*2);
++      c.fillStyle = "#faf9f7"; c.fill();
++    }
++    if (shot && kind==="editorial") {
++      const golden = c.createLinearGradient(0,0,360,0);
++      golden.addColorStop(0,"#ffaf60"); golden.addColorStop(1,"#ffcf9700");
++      c.globalAlpha=.3*(1-enter); c.fillStyle=golden; c.fillRect(0,0,360,640);
++    }
++    if (shot && kind==="headline") {
++      const x=180 - 35*enter;
++      c.fillStyle="#ffffff"; c.fillRect(x,170,70*enter*exit,3);
++    }
++  }
++  c.restore();
++}
+diff --git a/frontend/src/studio/paper-scenes.ts b/frontend/src/studio/paper-scenes.ts
+new file mode 100644
+index 0000000..4ad5c32
+--- /dev/null
++++ b/frontend/src/studio/paper-scenes.ts
+@@ -0,0 +1,215 @@
++// All artwork uses a 360 × 640 design space. The caller supplies the same
++// object-cover draw function for picker, editor and exported frames.
++type Context = CanvasRenderingContext2D;
++type Video = (x: number, y: number, width: number, height: number, zoom?: number) => void;
++const tau = Math.PI * 2;
++const ease = (n: number) => 1 - (1 - Math.max(0, Math.min(1, n))) ** 3;
++
++function disk(c: Context, x: number, y: number, r: number, color: string) {
++  c.fillStyle = color;
++  c.beginPath();
++  c.arc(x, y, r, 0, tau);
++  c.fill();
++}
++
++// A repeatable torn edge and paper grain. Make the matte once, never read
++// back video pixels and never generate different noise on a paused seek.
++let matte: HTMLCanvasElement | undefined;
++function tornPaper(c: Context) {
++  if (!matte) {
++    matte = document.createElement("canvas");
++    matte.width = 720;
++    matte.height = 1280;
++    const p = matte.getContext("2d")!;
++    let seed = 937;
++    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
++    const grain = p.createImageData(720, 1280);
++    for (let i = 0; i < grain.data.length; i += 4) {
++      const shade = 224 + random() * 30;
++      grain.data[i] = shade + 5;
++      grain.data[i + 1] = shade;
++      grain.data[i + 2] = shade - 13;
++      grain.data[i + 3] = 255;
++    }
++    p.putImageData(grain, 0, 0);
++    p.scale(2, 2);
++    for (let i = 0; i < 330; i++) {
++      const x = random() * 360, y = random() * 640;
++      const dx = random() * 95 - 47, dy = random() * 95 - 47;
++      const fold = p.createLinearGradient(x, y, x + dy * .25, y - dx * .25);
++      fold.addColorStop(0, "#6348211a");
++      fold.addColorStop(1, "#ffffff00");
++      p.fillStyle = fold;
++      p.beginPath();
++      p.moveTo(x, y);
++      p.lineTo(x + dx, y + dy);
++      p.lineTo(x + dx * .65 + dy * .25, y + dy * .65 - dx * .25);
++      p.fill();
++    }
++    // Exposed kraft binding and a second, dark sheet at the bottom.
++    for (const [k, color] of ["#bba181", "#1a1816", "#121110"].entries()) {
++      p.fillStyle = color;
++      p.beginPath();
++      p.moveTo(0, 640);
++      const binding = k === 0;
++      for (let i = 0; i <= (binding ? 640 : 360); i++) {
++        const n = Math.sin(i / 21) * 4 + Math.sin(i / 6) * 2 + random() * 6;
++        if (binding) p.lineTo(9 + n, i);
++        else p.lineTo(i, 605 + (k === 1 ? i : 360 - i) * .19 + n);
++      }
++      if (!binding) p.lineTo(360, 640);
++      p.fill();
++    }
++  }
++  c.drawImage(matte, 0, 0, 360, 640);
++}
++
++function tape(c: Context, x: number, y: number, angle: number, color: string) {
++  c.save();
++  c.translate(x, y);
++  c.rotate(angle);
++  c.fillStyle = color;
++  c.beginPath();
++  for (let i = 0; i <= 10; i++) c.lineTo(-42 + i % 2 * 2, i * 2 - 10);
++  for (let i = 10; i >= 0; i--) c.lineTo(42 - i % 2 * 2, i * 2 - 10);
++  c.fill();
++  c.fillStyle = "#fff3";
++  c.fillRect(-39, -7, 78, 1);
++  c.fillRect(-39, 3, 78, .7);
++  c.restore();
++}
++
++function collage(c: Context, video: Video, t: number, side: number) {
++  tornPaper(c);
++  const settle = 1 - ease(t * 4);
++  disk(c, 180 + side * 33, 155, 140 * ease(t * 6 + .2), "#ffca09");
++  c.save();
++  c.translate(183 + 63 * side * settle, 210 - settle * 29);
++  c.rotate(side * (.046 + .21 * settle - t * .026));
++  c.shadowColor = "#34240e66";
++  c.shadowOffsetY = 4;
++  c.shadowBlur = 9;
++  c.fillStyle = "#fffef8";
++  c.fillRect(-130, -158, 260, 316);
++  c.shadowColor = "transparent";
++  video(-125, -153, 250, 306, 1.025 + t * .075);
++  tape(c, -96 * side, -146, -.42 * side, "#ffcb00da");
++  tape(c, 96 * side, 143, -.51 * side, "#171819ee");
++  c.restore();
++  tape(c, 14, 608, -.52, "#ffc400c9");
++  c.save();
++  c.translate(180, 0);
++  c.scale(side, 1);
++  c.strokeStyle = "#ed3725";
++  c.lineWidth = 3.4;
++  c.lineCap = "round";
++  const mark = ease((t - .13) * 4);
++  c.setLineDash([178 * mark, 190]);
++  c.beginPath();
++  c.moveTo(-145, 317);
++  c.bezierCurveTo(-158, 363, -137, 383, -78, 385);
++  c.lineTo(-95, 374);
++  c.moveTo(-78, 385);
++  c.lineTo(-99, 395);
++  if (mark) c.stroke();
++  c.restore();
++  // Marker pen dragged across the page, beneath the title.
++  c.save();
++  c.translate(68, 563);
++  c.scale(ease((t - .07) * 3), 1);
++  c.fillStyle = "#ffca04";
++  c.fill(new Path2D("M0 0 L229 -9 L225 -4 L234 1 L225 3 L229 7 L3 14 L8 9 L-4 5 Z"));
++  c.restore();
++}
++
++function poster(c: Context, video: Video, t: number, side: number) {
++  const ink = "#101011", red = "#d40723";
++  const entry = ease(t * 4);
++  const wash = c.createRadialGradient(170, 190, 30, 180, 210, 290);
++  wash.addColorStop(0, "#fffbf6");
++  wash.addColorStop(1, "#bdb5b2");
++  c.fillStyle = wash;
++  c.fillRect(0, 0, 360, 640);
++  const cx = 180 + side * (44 + (1 - entry) * 92);
++  disk(c, cx, 163, 126 + 24 * t, red);
++  c.save();
++  c.translate(180, 240);
++  c.rotate(t * side * 1.4);
++  c.strokeStyle = ink;
++  c.lineWidth = 1.2;
++  c.setLineDash([1.5, 6]);
++  c.beginPath();
++  c.arc(0, 0, 159, 0, tau);
++  c.stroke();
++  c.restore();
++  const x = 70 - side * (22 - t * 11);
++  const y = 55 + 55 * (1 - entry);
++  c.save();
++  c.beginPath();
++  c.roundRect(x, y, 220, 355, [110, 110, 0, 0]);
++  c.clip();
++  video(x, y, 220, 355, 1 + .11 * t);
++  // Composite inside the arch even on WebKit without Canvas filters.
++  c.globalCompositeOperation = "saturation";
++  c.fillStyle = "#777";
++  c.fillRect(x, y, 220, 355);
++  c.restore();
++  c.fillStyle = ink;
++  c.fillRect(0, 392 - (1 - entry) * 26, 360, 278);
++  disk(c, 180 + side * 124, 357, 16, red);
++  c.strokeStyle = "#171718";
++  c.lineWidth = .8;
++  c.strokeRect(16, 16, 328, 358);
++  c.fillStyle = "#efede8";
++  c.fillRect(22, 581, 316, .8);
++  c.fillRect(22, 581, 316 * t, 3);
++  for (let i = 0; i < 26; i++) {
++    c.fillRect(22 + i * 3.2, 594, 1 + i * 13 % 3 * .55, 14);
++  }
++  for (let i = 0; i < 3; i++) disk(c, 310 + 12 * i, 601, 4, i === 1 ? red : "#efede8");
++}
++
++function album(c: Context, video: Video, t: number, side: number) {
++  // A full-bleed exposure behind the print keeps the palette of the source.
++  video(0, 0, 360, 640, 1.24 - .12 * t);
++  const tint = c.createLinearGradient(0, 0, 0, 640);
++  tint.addColorStop(0, "#211714ec");
++  tint.addColorStop(.28, "#211714ce");
++  tint.addColorStop(.8, "#21171465");
++  tint.addColorStop(1, "#2117149d");
++  c.fillStyle = tint;
++  c.fillRect(0, 0, 360, 640);
++  for (let i = 2; i >= 0; i--) {
++    const inFlight = 1 - ease((t - (2 - i) * .038) * 4.7);
++    const angle = [-.07, .11, -.23][i] * side;
++    c.save();
++    c.translate(180 + (i === 1 ? 14 : -i * 6) * side + side * inFlight * 192, 390 + 87 * inFlight);
++    c.rotate(angle + side * (.25 * inFlight + t * .04));
++    c.shadowBlur = 13;
++    c.shadowColor = "#160c0a80";
++    c.shadowOffsetY = 5;
++    c.fillStyle = ["#fffaf0", "#f0e2ca", "#fff4df"][i];
++    c.fillRect(-133, -202, 266, 404);
++    c.shadowColor = "transparent";
++    if (i === 0) {
++      video(-123, -192, 246, 349, 1.1 - t * .08);
++      tape(c, -14, -199, -.1, "#dcc095bc");
++    } else {
++      c.fillStyle = i === 1 ? "#725348" : "#c28d64";
++      c.fillRect(-123, -192, 246, 349);
++    }
++    c.restore();
++  }
++}
++
++export function paperScene(ctx: Context, kind: "collage" | "poster" | "album",
++  drawVideo: Video, progress: number, index: number): void {
++  const side = index % 2 ? -1 : 1;
++  ctx.save();
++  ctx.beginPath();
++  ctx.rect(0, 0, 360, 640);
++  ctx.clip();
++  const draw = kind === "collage" ? collage : kind === "poster" ? poster : album;
++  draw(ctx, drawVideo, Math.max(0, Math.min(1, progress)), side);
++  ctx.restore();
++}
 diff --git a/frontend/src/studio/project-files.ts b/frontend/src/studio/project-files.ts
 new file mode 100644
 index 0000000..a0440ce
@@ -9805,10 +10623,11 @@ index 0000000..a0440ce
 +}
 diff --git a/frontend/src/studio/reference-rules.ts b/frontend/src/studio/reference-rules.ts
 new file mode 100644
-index 0000000..65b9e8b
+index 0000000..ed2dfc7
 --- /dev/null
 +++ b/frontend/src/studio/reference-rules.ts
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,56 @@
++import { motionProfiles } from "./motion-profiles";
 +import { animations, type TextAnimation } from "./caption-motion";
 +import type { MontageStyle } from "./montage-styles";
 +
@@ -9816,6 +10635,7 @@ index 0000000..65b9e8b
 +const bounds = {
 +  minPauseSeconds: [.22, 3], keepBeforePhraseSeconds: [.04, .6], keepAfterPhraseSeconds: [.04, .6],
 +  wordsPerCue: [1, 12], cueSeconds: [.35, 6], textY: [5, 95], textSize: [2, 16],
++  cameraZoom: [0, 35], textScale: [.7, 1.4],
 +  accentInterval: [1, 60], accentHold: [.35, 5],
 +};
 +export type ReferenceRules = Partial<Record<keyof typeof bounds, number>> & {
@@ -9847,7 +10667,7 @@ index 0000000..65b9e8b
 +  const book: Rulebook = {};
 +  if (!Number.isSafeInteger(raw.version) || !raw.version || raw.version < 1) return book;
 +  book.version = raw.version;
-+  for (const mode of ["clean", "pulse", "facts", "meme", "story"] as const)
++  for (const mode of ["clean", "pulse", "facts", "meme", "story", ...motionProfiles.map(s => s.id)] as const)
 +    book[mode] = { ...validated(raw.defaults), ...validated(raw.styles?.[mode]) };
 +  return book;
 +}
@@ -9864,17 +10684,18 @@ index 0000000..65b9e8b
 +  } finally { clearTimeout(timer); }
 +}
 diff --git a/frontend/src/studio/render.ts b/frontend/src/studio/render.ts
-index 1a72c9b..a562aeb 100644
+index 1a72c9b..bb47c6e 100644
 --- a/frontend/src/studio/render.ts
 +++ b/frontend/src/studio/render.ts
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
 -import { length, total, type Project } from "./model";
++import { titleFonts } from "./title-art";
 +import { frameSource } from "./media-frames";
 +import { editFps, length, locate, total, type Project } from "./model";
  import { readLayers } from "./layers";
  import { ColorRenderer } from "./color-render";
  import { LayerMedia, paintScene } from "./layer-render";
-@@ -17,23 +18,85 @@ export function exportFormat() {
+@@ -17,23 +19,86 @@ export function exportFormat() {
      "video/webm",
    ].find((s) => MediaRecorder.isTypeSupported(s));
  }
@@ -9939,6 +10760,7 @@ index 1a72c9b..a562aeb 100644
    signal: AbortSignal,
 +  automatic = false,
  ) {
++  if (p.edit.clips.some(c=>c.motion)) await titleFonts();
 +  const typefaces = new Map<string, string>();
 +  for (const layer of readLayers(p.edit)) {
 +    if (layer.hidden || !layer.text || (layer.kind !== "caption" && layer.kind !== "text")) continue;
@@ -9966,7 +10788,7 @@ index 1a72c9b..a562aeb 100644
    const audio = new AudioContext(),
      dest = audio.createMediaStreamDestination(),
      voice = audio.createMediaElementSource(video);
-@@ -75,31 +138,18 @@ export async function renderFile(
+@@ -75,31 +140,18 @@ export async function renderFile(
      if (!playing) bed.pause();
    }
    try {
@@ -10006,7 +10828,7 @@ index 1a72c9b..a562aeb 100644
      recorder = new MediaRecorder(stream, {
        mimeType: mime,
        videoBitsPerSecond: 4800000,
-@@ -196,6 +246,7 @@ export async function renderFile(
+@@ -196,6 +248,7 @@ export async function renderFile(
          el.pause();
          el.removeAttribute("src");
          el.load();
@@ -10810,10 +11632,49 @@ index 9134a1f..fbeb8bb 100644
    return new Promise<IDBDatabase>((ok, fail) => {
      const r = indexedDB.open("montazhnaya-materials" + partition, 1);
 diff --git a/frontend/src/studio/studio.css b/frontend/src/studio/studio.css
-index 5caa42e..ea85c31 100644
+index 5caa42e..f22d1fc 100644
 --- a/frontend/src/studio/studio.css
 +++ b/frontend/src/studio/studio.css
-@@ -1113,3 +1113,6 @@ h2 {
+@@ -15,6 +15,38 @@
+   font-display: swap;
+   unicode-range: U+0000-00FF, U+2000-206F;
+ }
++@font-face {
++  font-family: "Playfair Display";
++  src: url("@fontsource/playfair-display/files/playfair-display-latin-700-normal.woff2") format("woff2");
++  font-style: normal;
++  font-weight: 700;
++  font-display: swap;
++  unicode-range: U+0000-00FF, U+2000-206F;
++}
++@font-face {
++  font-family: "Playfair Display";
++  src: url("@fontsource/playfair-display/files/playfair-display-latin-700-italic.woff2") format("woff2");
++  font-style: italic;
++  font-weight: 700;
++  font-display: swap;
++  unicode-range: U+0000-00FF, U+2000-206F;
++}
++@font-face {
++  font-family: "Playfair Display";
++  src: url("@fontsource/playfair-display/files/playfair-display-cyrillic-700-normal.woff2") format("woff2");
++  font-style: normal;
++  font-weight: 700;
++  font-display: swap;
++  unicode-range: U+0400-052F, U+2116;
++}
++@font-face {
++  font-family: "Playfair Display";
++  src: url("@fontsource/playfair-display/files/playfair-display-cyrillic-700-italic.woff2") format("woff2");
++  font-style: italic;
++  font-weight: 700;
++  font-display: swap;
++  unicode-range: U+0400-052F, U+2116;
++}
+ :root {
+   --ink: #221f2d;
+   --sub: #696677;
+@@ -1113,3 +1145,6 @@ h2 {
      font-size: clamp(29px, 8.2vw, 36px);
    }
  }
@@ -10821,7 +11682,7 @@ index 5caa42e..ea85c31 100644
 +html.tg-studio, html.tg-studio body { overscroll-behavior-y: none; }
 +.tg-studio .ms-scroll, .tg-studio .st-sheet { overscroll-behavior-y: contain; }
 diff --git a/frontend/src/studio/styles.ts b/frontend/src/studio/styles.ts
-index 7ed8f73..944127d 100644
+index 7ed8f73..6d14d9d 100644
 --- a/frontend/src/studio/styles.ts
 +++ b/frontend/src/studio/styles.ts
 @@ -1,10 +1,12 @@
@@ -10901,7 +11762,7 @@ index 7ed8f73..944127d 100644
 +    ...(!onlyId && mode !== "style" ? { caption: preset.pos } : {}),
 +    ...(!onlyId && mode === "template" ? { animation: preset.animation } : {}),
 +    layers: readLayers(edit).map(layer =>
-+      (onlyId ? layer.id === onlyId : layer.kind === "caption") ? apply(layer) : layer),
++      (onlyId ? layer.id === onlyId : layer.kind === "caption") ? (layer.treatment ? { ...apply(layer), treatment: undefined } : apply(layer)) : layer),
    };
  }
 -export function captureStyle(edit: Edit, name: string): Preset {
@@ -10919,6 +11780,49 @@ index 7ed8f73..944127d 100644
 +    animation: sample?.animation ?? (sample && "kind" in sample && sample.kind === "text" ? "Без анимации" : edit.animation),
    };
  }
+diff --git a/frontend/src/studio/template-tuning.ts b/frontend/src/studio/template-tuning.ts
+new file mode 100644
+index 0000000..bd20a1f
+--- /dev/null
++++ b/frontend/src/studio/template-tuning.ts
+@@ -0,0 +1,37 @@
++import { profileFor, type Design } from "./motion-profiles";
++import { parseBook, type ReferenceRules, type Rulebook } from "./reference-rules";
++
++type Tuning = Pick<ReferenceRules, "cameraZoom" | "textScale" | "accentInterval">;
++export type Preferences = Partial<Record<Design, Tuning>>;
++const key = (uid?:number) => "yapme.motion.v1."+(uid ?? "local");
++
++export function readPreferences(uid?:number): Preferences {
++  try {
++    const styles = JSON.parse(localStorage.getItem(key(uid)) || "{}");
++    const book = parseBook({version:1,styles});
++    const result: Preferences = {};
++    for (const id of Object.keys(styles) as Design[]) {
++      const row = book[id];
++      if (!profileFor(id) || !row) continue;
++      const clean:Tuning = {};
++      for (const k of ["cameraZoom","textScale","accentInterval"] as const)
++        if (row[k] != null) clean[k]=row[k];
++      result[id]=clean;
++    }
++    return result;
++  } catch { return {}; }
++}
++
++export function storePreferences(uid:number | undefined, values:Preferences) {
++  try {
++    localStorage.setItem(key(uid), JSON.stringify(values));
++    return true;
++  } catch { return false; }
++}
++
++export function tunedBook(book:Rulebook, preferences:Preferences):Rulebook {
++  const result={...book};
++  for (const id of Object.keys(preferences) as Design[])
++    result[id]={...book[id],...preferences[id]};
++  return result;
++}
 diff --git a/frontend/src/studio/text-inspector.css b/frontend/src/studio/text-inspector.css
 new file mode 100644
 index 0000000..bc3b296
@@ -11090,6 +11994,142 @@ index 0000000..bc3b296
 +  .me-editor.editing-text { grid-template-rows: auto minmax(0,1fr) 44px minmax(0,53%); }
 +  .me-phrase-bar { padding-block: 8px; }
 +  .me-cue-footer { min-height: max(46px,calc(32px + var(--me-bottom))); }
++}
+diff --git a/frontend/src/studio/title-art.ts b/frontend/src/studio/title-art.ts
+new file mode 100644
+index 0000000..b39bdb8
+--- /dev/null
++++ b/frontend/src/studio/title-art.ts
+@@ -0,0 +1,130 @@
++import type { Layer } from "./layers";
++import { inkLength, prefixAt, type textFrame } from "./caption-motion";
++import { unit } from "./motion-scene";
++
++type Ctx = CanvasRenderingContext2D;
++type Frame = ReturnType<typeof textFrame>;
++
++// Preload both scripts even when a short cue happens to contain only digits.
++export async function titleFonts() {
++  await Promise.all(["italic 700 24px 'Playfair Display'", "700 24px 'Playfair Display'",
++    "700 24px Inter", "400 24px Inter"].map(face => document.fonts.load(face, "Кадр ABC 123")));
++}
++
++function card(c: Ctx, fill: string, w: number, h: number, radius: number) {
++  c.fillStyle = fill;
++  c.beginPath(); c.roundRect(-w/2,-h/2,w,h,radius); c.fill();
++}
++
++function splitAt(words: string[]) {
++  // Avoid leaving a short preposition alone. Balance by glyph count, not
++  // a fixed word index; a full title can also consist of one long word.
++  if (words.length < 2) return words.length;
++  const half = inkLength(words.join(""))/2;
++  let best = 1, cost = Infinity;
++  for (let i=1;i<words.length;i++) {
++    const score = Math.abs(inkLength(words.slice(0,i).join(""))-half) + (words[i-1].length<3 ? 5 : 0);
++    if (score<cost) { best=i; cost=score; }
++  }
++  return best;
++}
++
++// Draw the same editable caption as two coordinated lines. Reserve its final
++// bounds throughout a word-by-word reveal so completed words never reflow.
++export function titleArt(c: Ctx, l: Layer, width: number, f: Frame, progress: number) {
++  const id = l.treatment!, s=l.style, w=c.canvas.width;
++  const tokens=f.text.trim().split(/\s+/u);
++  const pivot=splitAt(tokens);
++  const lines=[tokens.slice(0,pivot).join(" "),tokens.slice(pivot).join(" ")].filter(Boolean);
++  const block = id==="collage" || id==="poster" || id==="note";
++  const accent = id==="mint" || id==="editorial";
++  const size=s.size*w/100;
++  const shown=unit(progress*5), tail=unit((1-progress)*5);
++  const grow=1-(1-shown)**3;
++  const maxH = (id==="album" || id==="editorial" ? .28 : .36)*w;
++  const layout = lines.map((str,i) => {
++    const large = i===lines.length-1, special=large && accent;
++    const italic=s.italic || (id==="editorial" && !large) || (id==="mint" && large);
++    const font = id==="mint" && large && s.font==="Inter" ? "Playfair Display" :
++      id==="editorial" && !large && s.font==="Playfair Display" ? "Inter" : s.font;
++    const scale=large ? special ? 1.24 : 1 : (accent || id==="poster" || id==="neon") ? .68 : .9;
++    const px = size*scale;
++    const weight=s.bold ? block && font==="Inter" ? "900 " : "700 " : "400 ";
++    const typeface = (italic ? "italic " : "") + weight + px + "px " + JSON.stringify(font) + ", sans-serif";
++    c.font=typeface;
++    const upper=id==="collage" || id==="note" || (id==="editorial" && large);
++    const value=upper ? str.toUpperCase() : str;
++    return {str,large,px,typeface,upper,width:c.measureText(value).width,height:px*(special ? 1.33 : 1.12)};
++  });
++  const widest = Math.max(size,...layout.map(v=>v.width)), total=layout.reduce((a,b)=>a+b.height,0);
++  const fit=Math.min(1,width/widest,maxH/Math.max(1,total));
++  const padX = size*(id==="neon" || id==="glass" || id==="note" ? .53 : .2);
++  const boxW=widest+2*padX, boxH=total+.52*size;
++  if (!lines.length || !f.visible) return [boxW*fit,boxH*fit];
++  c.globalAlpha *= f.opacity;
++  c.translate(f.shift*w, f.rise*w);
++  c.rotate(f.angle*Math.PI/180);
++  c.scale(fit*f.scale, fit*f.scale);
++  if (f.left>0 || f.right<1) {
++    c.beginPath(); c.rect((f.left-.5)*boxW,-boxH,(f.right-f.left)*boxW,boxH*2); c.clip();
++  }
++  if (id==="note") {
++    c.save();
++    c.shadowColor="#12101070"; c.shadowBlur=size*.42; c.shadowOffsetY=size*.12;
++    c.fillStyle="#fff6e3"; c.beginPath();
++    c.moveTo(-boxW/2,-boxH/2); c.lineTo(boxW/2,-boxH/2);
++    for(let i=0;i<=54;i++) c.lineTo((.5-i/54)*boxW,boxH/2+size*.095*Math.sin(i*42));
++    c.closePath(); c.fill(); c.restore();
++    c.save(); c.translate(boxW*.37,-boxH*.53); c.rotate(.22); c.lineWidth=.055*size; c.strokeStyle="#414959";
++    c.scale(size,size);
++    c.stroke(new Path2D("M.12 .29V-.25Q.12 -.45 -.04 -.45Q-.2 -.45 -.2 -.25V.34Q-.2 .47 -.09 .47Q.02 .47 .02 .34V-.02"));
++    c.restore();
++  } else if (id==="neon") {
++    card(c,"#13160ff5",boxW,boxH,size*.42);
++    c.strokeStyle="#d6fe35"; c.lineWidth=size*.045; c.stroke();
++    c.fillStyle="#d6fe35"; c.fillRect(-boxW*.35,boxH/2-size*.04,boxW*.7*grow,size*.08);
++  } else if (id==="glass") {
++    const g=c.createLinearGradient(-boxW/2,-boxH/2,boxW/2,boxH/2);
++    g.addColorStop(0,"#727886e0"); g.addColorStop(1,"#1b1f2de8");
++    c.fillStyle=g; c.beginPath(); c.roundRect(-boxW/2,-boxH/2,boxW,boxH,size*.72); c.fill();
++    c.lineWidth=size*.04; c.strokeStyle="#ffffff99"; c.stroke();
++  }
++  if (s.background!=="transparent") card(c,s.background,boxW,boxH,size*.18);
++  let y=-total/2, remaining=f.visible;
++  c.textBaseline="middle"; c.textAlign="left"; c.lineJoin="round";
++  for (const row of layout) {
++    c.font=row.typeface;
++    const prefix=prefixAt(row.str,remaining);
++    remaining-=inkLength(row.str);
++    const x=s.align==="left" ? -widest/2 : s.align==="right" ? widest/2-row.width : -row.width/2;
++    const text=row.upper ? prefix.toUpperCase() : prefix;
++    const center=y+row.height/2;
++    const ink=s.color.toLowerCase();
++    c.fillStyle = row.large && ink==="#ffffff" ? id==="mint" ? "#73ffbc" : id==="neon" ? "#dbff32" : s.color : s.color;
++    c.save();
++    if (s.outline) {
++      c.lineWidth=row.px*(s.strokeWidth??9)/100; c.strokeStyle=s.strokeColor??"#141414"; c.strokeText(text,x,center);
++    }
++    if (s.shadowColor && s.shadowColor!=="transparent") {
++      c.shadowColor=s.shadowColor; c.shadowBlur=size*.19; c.shadowOffsetY=size*.045;
++    }
++    c.fillText(text,x,center);
++    c.restore();
++    if (row.large && text && (id==="mint" || id==="collage" || id==="editorial")) {
++      c.lineWidth=size*(id==="collage"?.085:.043); c.lineCap="round";
++      const r=row.width/2;
++      c.strokeStyle=id==="mint"?"#73ffbc":id==="collage"?"#e13120":s.color;
++      c.beginPath();
++      const p=unit((progress-.25)*2.5);
++      if (id==="mint") c.ellipse(x+r,center,r+size*.3,row.px*.68,-.06,-.25,-.25+p*6.28);
++      else {
++        const base=center+row.px*.58;
++        c.moveTo(x,base); c.lineTo(x+2*r*p,base-size*.08*p);
++      }
++      c.globalAlpha*=tail;
++      c.stroke();
++    }
++    y+=row.height;
++  }
++  return [boxW*fit,boxH*fit];
 +}
 diff --git a/frontend/src/studio/useClipCrop.ts b/frontend/src/studio/useClipCrop.ts
 new file mode 100644
@@ -11499,17 +12539,18 @@ index 0000000..e64f08d
 +  "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
 +}
 diff --git a/frontend/src/studio/worker-render.ts b/frontend/src/studio/worker-render.ts
-index 15607fc..fb0f883 100644
+index 15607fc..5402603 100644
 --- a/frontend/src/studio/worker-render.ts
 +++ b/frontend/src/studio/worker-render.ts
-@@ -1,5 +1,5 @@
+@@ -1,5 +1,6 @@
++import { titleFonts } from "./title-art";
  import "./studio.css";
 -import { locate, total, type Project } from "./model";
 +import { editFps, locate, total, type Project } from "./model";
  import { readLayers } from "./layers";
  import { LayerMedia, paintScene } from "./layer-render";
  import { eventAfter, analyzeColor } from "./color-analysis";
-@@ -23,7 +23,7 @@ function header(width: number, height: number, fps: number, count: number) {
+@@ -23,7 +24,7 @@ function header(width: number, height: number, fps: number, count: number) {
  type Input = { project: Project; fonts: Record<string, string> };
  async function render(input: Input) {
    const p = input.project,
@@ -11518,6 +12559,15 @@ index 15607fc..fb0f883 100644
      count = Math.ceil(total(p.edit.clips) * fps);
    const c = document.createElement("canvas");
    c.width = 720;
+@@ -64,7 +65,7 @@ async function render(input: Input) {
+       }),
+     );
+     await Promise.all([
+-      document.fonts.load("700 36px Inter", "Привет"),
++      titleFonts(),
+       media.sync(layers),
+       eventAfter(
+         source,
 diff --git a/frontend/studio.html b/frontend/studio.html
 index 8a41cce..7241622 100644
 --- a/frontend/studio.html
@@ -11598,12 +12648,12 @@ index 0000000..3d2c141
 +    assert target.get_attribute("aria-pressed") == "true"
 diff --git a/frontend/tests/montage-flow.py b/frontend/tests/montage-flow.py
 new file mode 100644
-index 0000000..35fb02e
+index 0000000..8cf0d91
 --- /dev/null
 +++ b/frontend/tests/montage-flow.py
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,101 @@
 +"""Run against the static studio with Playwright and FFmpeg.
-+python tests/montage-flow.py <url> [chromium|webkit] [optional short Russian speech clip]
++python tests/montage-flow.py <url> [chromium|webkit] [optional short Russian speech clip] [facts|collage]
 +"""
 +import json
 +import os
@@ -11615,7 +12665,8 @@ index 0000000..35fb02e
 +from playwright.sync_api import sync_playwright
 +
 +
-+def check(url, engine, speech=None):
++def check(url, engine, speech=None, style="facts"):
++    assert style in ("facts", "collage")
 +    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
 +        launch = {}
 +        if engine == "chromium" and os.getenv("CHROMIUM_PATH"):
@@ -11624,7 +12675,7 @@ index 0000000..35fb02e
 +            p = br.new_page(viewport={"width": 320, "height": 640}, is_mobile=True, has_touch=True)
 +            errors = []
 +            p.on("pageerror", lambda e: errors.append(str(e)))
-+            if speech:
++            if speech and style == "facts":
 +                p.route("**/assets/montage-rules.json", lambda route: route.fulfill(json={
 +                    "version": 7, "styles": {"facts": {"textColor": "#18aabb", "wordsPerCue": 2}}
 +                }))
@@ -11658,7 +12709,14 @@ index 0000000..35fb02e
 +            if speech:
 +                button("Назад").tap()
 +                p.locator("input[type=file]").set_input_files(Path(speech))
-+                button("Инфографика").tap()
++                if style == "collage":
++                    button("Коллаж").tap()
++                    button("Настроить стиль").tap()
++                    zoom = p.get_by_role("slider", name="Приближение")
++                    zoom.fill("24")
++                    button("Настроить стиль").tap()
++                else:
++                    button("Инфографика").tap()
 +                button("Смонтировать").tap()
 +                p.get_by_text("Ролик готов", exact=True).wait_for(timeout=360000)
 +                p.wait_for_function("document.querySelector('.mp-result video')?.readyState >= 2")
@@ -11674,27 +12732,32 @@ index 0000000..35fb02e
 +                button("Изменить").tap()
 +                p.locator(".me-cue").first.wait_for()
 +                p.locator(".me-clip").first.wait_for()
-+                assert p.evaluate("""async() => {
++                assert p.evaluate("""async style => {
 +                  const db=await new Promise(r=>indexedDB.open('montazhnaya-v1').onsuccess=e=>r(e.target.result));
 +                  const all=await new Promise(r=>db.transaction('projects').objectStore('projects')
 +                    .getAll().onsuccess=e=>r(e.target.result));
++                  if(style==="collage") return all.some(p=>
++                    p.engine?.includes("rubert-tiny2-int8") && p.engine.includes("/ref-") &&
++                    p.edit.clips.every(c=>c.motion?.design==="collage" && c.motion.zoom===24) &&
++                    p.edit.clips.some(c=>c.motion.accents.length) &&
++                    p.edit.layers.some(l=>l.kind==="caption" && l.treatment==="collage" && l.text && l.anchor));
 +                  return all.some(p=>p.engine?.includes("rubert-tiny2-int8") &&
 +                    p.engine.includes("/ref-7") &&
 +                    p.edit.layers.filter(l=>l.kind==="caption").every(l=>
 +                      l.style.color==="#18aabb" && l.text.split(" ").length<=2) &&
 +                    p.edit.layers.some(l=>l.kind==="text" && l.anchor && l.text));
-+                }""")
-+                print(engine, "editable AI accents, saved captions and playable MP4", streams)
++                }""", style)
++                print(engine, style, "editable AI accents, saved captions and playable MP4", streams)
 +            assert not errors, errors
 +
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/montage.test.mjs b/frontend/tests/montage.test.mjs
-index b85d64f..20801e9 100644
+index b85d64f..2e21672 100644
 --- a/frontend/tests/montage.test.mjs
 +++ b/frontend/tests/montage.test.mjs
-@@ -24,8 +24,83 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
+@@ -24,8 +24,155 @@ const { measure, makeLUT, toneAt, chooseGrade } = await server.ssrLoadModule(
    "/src/studio/grade-profile.ts",
  );
  
@@ -11703,6 +12766,8 @@ index b85d64f..20801e9 100644
  const styles = await server.ssrLoadModule("/src/studio/styles.ts");
 +const montage = await server.ssrLoadModule("/src/studio/montage-styles.ts");
 +const { parseBook } = await server.ssrLoadModule("/src/studio/reference-rules.ts");
++const { motionProfiles } = await server.ssrLoadModule("/src/studio/motion-profiles.ts");
++const { tunedBook } = await server.ssrLoadModule("/src/studio/template-tuning.ts");
 +
 +const { speechRate, speechWindow, speechTimings } = await server.ssrLoadModule(
 +  "/src/studio/speech-timings.ts",
@@ -11733,6 +12798,76 @@ index b85d64f..20801e9 100644
 +    .layers.filter(l=>l.kind==="text");
 +  assert.equal(accents().length,1);
 +  assert.equal(accents(book.facts).length,2);
++});
++
++test("all 15 styles are addressable and each motion profile directs a silent clip without fake text", async () => {
++  const ids = montage.montageStyles.map(s => s.id);
++  assert.equal(new Set(ids).size, 15);
++  assert.equal(motionProfiles.length, 10);
++  const book = parseBook({version: 1, defaults: {wordsPerCue: 4}});
++  for (const id of ids) assert.equal(book[id].wordsPerCue, 4, id);
++  const project = {edit: makeEdit(false, 8, {}, .4), words: [], rules: {captions: true}};
++  for (const {id, zoom} of motionProfiles) {
++    assert.ok(ids.includes(id));
++    const {edit, analysis} = await montage.finishMontage(project, id, new AbortController().signal,
++      () => assert.fail("Silent footage must not request semantic inference"));
++    assert.equal(analysis, "");
++    assert.deepEqual(readLayers(edit), []);
++    const {motion} = edit.clips[0];
++    assert.deepEqual([motion.design, motion.zoom], [id, zoom]);
++    assert.equal(motion.accents.length > 0, ["collage","poster","album","glass"].includes(id), id);
++    assert.ok(motion.accents.every(a => 0 <= a.start && a.start < a.end && a.end <= 8));
++  }
++  assert.equal(project.edit.clips[0].motion, undefined);
++});
++
++test("numeric and question titles use the right cue even without the language model", () => {
++  const base = makeEdit(false, 5, {}, .4);
++  const cues = auto.captions(["Первый шаг.", "Цена 350 рублей.", "Когда начинать?"].map(
++    (text,i) => ({text, start: i*1.5, end: i*1.5+1})), base.clips);
++  const pick = (mode, lines, scores = []) => {
++    const edit = montage.arrange({...base, layers: lines}, mode, lines, scores);
++    const titles = edit.layers.filter(l => l.treatment === mode);
++    assert.equal(titles.length, 1);
++    assert.deepEqual(edit.layers.map(l => l.text), lines.map(l => l.text));
++    assert.deepEqual(edit.clips[0].motion.accents.map(a => [a.start, a.end]),
++      titles.map(l => [l.start, l.end]));
++    return titles[0].text;
++  };
++  assert.equal(pick("neon", cues), "Цена 350 рублей.");
++  assert.equal(pick("editorial", cues), "Когда начинать?");
++  // Recognition can omit both punctuation and digits. Test the score path separately.
++  const plain = cues.map((l,i) => ({...l, text:["Начнём", "Кто готов", "Уже декабрь"][i]}));
++  const scores = cues.map((_,i) => ({relevance:0, previous:0, point:0, reaction:0,
++    question: +(i===1), fact: +(i===2)}));
++  assert.equal(pick("editorial", plain, scores), "Кто готов");
++  assert.equal(pick("note", plain, scores), "Уже декабрь");
++});
++
++test("personal camera, type and spacing settings affect one profile and survive splitting and reordering", () => {
++  const book = parseBook({version:1, styles:{collage:{textSize:8, accentInterval:8}, neon:{cameraZoom:12}}});
++  const prefs = tunedBook(book, {collage: {textScale:1.25, cameraZoom:0, accentInterval:3}});
++  assert.equal(book.collage.accentInterval, 8);
++  assert.deepEqual(prefs.neon, {cameraZoom:12});
++  const base = makeEdit(false, 8, {}, .4);
++  const cues = auto.captions([{text:"Начало.",start:1,end:2}, {text:"Финал.",start:5,end:6}], base.clips);
++  const apply = ref => montage.arrange({...base, layers:cues}, "collage", cues, [], ref);
++  assert.equal(apply(book.collage).clips[0].motion.accents.length, 1);
++  const directed = apply(prefs.collage);
++  assert.deepEqual(directed.layers.map(l => l.style.size), [10,10]);
++  const moved = moveClip(splitWithLayers(directed, 4), 1, 0);
++  const seq = sequence(moved.clips);
++  const ranges = seq.map(({clip, start}) => {
++    assert.equal(clip.motion.zoom, 0);
++    const layer = moved.layers.find(l => l.anchor === clip.id);
++    assert.equal(layer.treatment, "collage");
++    const beats = clip.motion.accents.filter(a => a.start >= clip.start && a.end <= clip.end);
++    assert.deepEqual(beats.map(a => [a.start,a.end]), [[layer.start,layer.end]]);
++    const range = layerRange(layer, seq, total(moved.clips));
++    assert.equal(range[0], start + beats[0].start - clip.start);
++    return [layer.text, ...range];
++  });
++  assert.deepEqual(ranges, [["Финал.",1,2], ["Начало.",5,6]]);
 +});
 +
 +test("only the two halves of the cropped shot inherit its scale and position", () => {
@@ -11778,7 +12913,7 @@ index b85d64f..20801e9 100644
  test("SRT keeps the cut list intact and follows each copy of a shot", () => {
    const base = makeEdit(false, 8, {}, 0.4);
    const twoShots = splitWithLayers(base, 4);
-@@ -172,7 +247,7 @@ test("trial limit is applied after cuts", () => {
+@@ -172,7 +319,7 @@ test("trial limit is applied after cuts", () => {
        data,
        true,
      );
@@ -11787,7 +12922,7 @@ index b85d64f..20801e9 100644
    assert.ok(edit.clips.at(-1).end > 30);
  });
  
-@@ -230,3 +305,207 @@ test("a color correction is scoped to the source scene and zero strength is iden
+@@ -230,3 +377,207 @@ test("a color correction is scoped to the source scene and zero strength is iden
      sat: 1,
    });
  });
@@ -11995,6 +13130,185 @@ index b85d64f..20801e9 100644
 +  const changed = { ...cue, text: "Новая фраза" };
 +  assert.equal(textFrame(changed,"Одно слово",5.25,words).text,"фраза");
 +});
+diff --git a/frontend/tests/style-gallery.py b/frontend/tests/style-gallery.py
+new file mode 100644
+index 0000000..7d49a72
+--- /dev/null
++++ b/frontend/tests/style-gallery.py
+@@ -0,0 +1,173 @@
++"""Mobile style picker regression. Requires Playwright and FFmpeg.
++python tests/style-gallery.py http://localhost:3081/ [webkit|chromium]
++"""
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++from playwright.sync_api import sync_playwright
++
++
++def source(path, moving):
++    pattern = "testsrc2=" if moving else "color=c=0x284963:"
++    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
++                    f"{pattern}s=180x320:r=24:d=7", "-an", "-c:v", "libx264",
++                    "-pix_fmt", "yuv420p", str(path)], check=True)
++
++
++def sample(row, count=10):
++    # Compare actual rendered pixels, independent of CSS and decoder playback.
++    return row.evaluate("""async (row, count) => {
++        const rect = row.getBoundingClientRect();
++        const cards = [...row.querySelectorAll('button[aria-pressed] canvas')].filter(c => {
++            const b = c.getBoundingClientRect();
++            return b.width > 0 && b.height > 0 && b.left >= rect.left-1 &&
++                b.right <= rect.right+1 && b.top >= 0 && b.bottom <= innerHeight;
++        }).slice(0,3);
++        const probe = document.createElement('canvas');
++        probe.width = 72; probe.height = 128;
++        const ctx = probe.getContext('2d');
++        const frames = cards.map(() => new Set());
++        let distinct = 0;
++        for (let i = 0; i < count; i++) {
++            const pixels = cards.map(c => {
++                ctx.clearRect(0,0,72,128);
++                ctx.drawImage(c,0,0,72,128);
++                return probe.toDataURL();
++            });
++            pixels.forEach((v,index) => frames[index].add(v));
++            distinct = Math.max(distinct,new Set(pixels).size);
++            if (i+1 < count) await new Promise(resolve => setTimeout(resolve, 190));
++        }
++        return {names: cards.map(c => c.closest('button').getAttribute('aria-label')),
++                changes: frames.map(s => s.size), distinct};
++    }""", count)
++
++
++def swipe(page, row, engine):
++    box = row.bounding_box()
++    width, y = box["width"], box["y"] + box["height"] / 2
++    if engine == "chromium":
++        session = page.context.new_cdp_session(page)
++        for i in range(13):
++            point = {"x": box["x"] + width*(.86 - i*.06), "y": y, "id": 0}
++            session.send("Input.dispatchTouchEvent", {
++                "type": "touchMove" if i else "touchStart", "touchPoints": [point]})
++            page.wait_for_timeout(24)
++        session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
++        session.detach()
++    else:
++        # Playwright exposes taps but no native touchscreen swipe in WebKit.
++        row.evaluate("r => r.scrollBy(r.clientWidth * .75, 0)")
++    page.wait_for_function("document.querySelector('.mp-options').scrollLeft > 60")
++
++
++def tuning(page, path):
++    button = lambda name: page.get_by_role("button", name=name, exact=True)
++    panel = page.get_by_role("group", name="Настройки стиля")
++    labels = ["Приближение", "Интервал акцентов", "Масштаб текста"]
++    sliders = [panel.get_by_role("slider", name=s, exact=True) for s in labels]
++
++    def values(style):
++        button(style).tap()
++        button("Настроить стиль").tap()
++        panel.wait_for()
++        assert page.locator(".mp-flow").evaluate("s => s.scrollWidth <= s.clientWidth + 1")
++        return [s.input_value() for s in sliders]
++
++    defaults = values("Коллаж")
++    for slider in sliders:
++        slider.press("ArrowRight")
++    changed = [s.input_value() for s in sliders]
++    assert all(a != b for a,b in zip(defaults, changed)), (defaults, changed)
++    other = values("Журнал")
++    assert values("Коллаж") == changed
++    page.reload()
++    button("Загрузить ролик").tap()
++    page.locator("input[type=file]").set_input_files(path)
++    assert values("Коллаж") == changed
++    button("Сбросить").tap()
++    assert values("Журнал") == other
++    assert values("Коллаж") == defaults
++
++
++def check(url, engine="webkit"):
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
++        launch = {}
++        if engine == "chromium" and os.getenv("CHROMIUM_PATH"):
++            launch["executable_path"] = os.environ["CHROMIUM_PATH"]
++        with getattr(pw, engine).launch(**launch) as browser:
++            for width, height, moving in [(320, 568, True), (390, 812, False)]:
++                path = Path(tmp) / f"clip-{width}.mp4"
++                source(path, moving)
++                p = browser.new_page(viewport={"width": width, "height": height},
++                                     has_touch=True, is_mobile=True)
++                errors = []
++                p.on("pageerror", lambda error: errors.append(str(error)))
++                p.goto(url)
++                button = lambda name: p.get_by_role("button", name=name, exact=True)
++                button("Загрузить ролик").tap()
++                p.locator("input[type=file]").set_input_files(path)
++                row = p.locator(".mp-options")
++                cards = row.locator("button[aria-pressed]")
++                row.wait_for()
++                names = cards.evaluate_all("buttons => buttons.map(b => b.getAttribute('aria-label'))")
++                assert len(set(names)) == len(names) >= 15 and all(names), names
++                assert row.evaluate("r => r.scrollWidth > r.clientWidth")
++                p.wait_for_function("document.querySelector('.mp-decoder').currentTime > .15")
++                first = sample(row, 10 if moving else 18)
++                print(engine, width, first, flush=True)
++                assert first["distinct"] == 3, first
++                # A static background isolates motion generated by the templates.
++                if moving:
++                    assert min(first["changes"]) > 2, first
++                else:
++                    assert sum(n > 1 for n in first["changes"]) >= 2, first
++                button("Остановить превью").tap()
++                p.wait_for_function("document.querySelector('.mp-decoder').paused")
++                p.wait_for_timeout(300)
++                paused = sample(row, 4)
++                assert paused["changes"] == [1, 1, 1], paused
++                button("Запустить превью").tap()
++                p.wait_for_function("document.querySelector('.mp-decoder').currentTime > .15")
++                assert max(sample(row)["changes"]) > 1
++                cards.nth(1).tap()
++                assert cards.nth(1).get_attribute("aria-pressed") == "true"
++                assert row.evaluate("r => r.scrollLeft < 10")
++                swipe(p, row, engine)
++                assert cards.nth(1).get_attribute("aria-pressed") == "true"
++                if not moving:
++                    # Check every new template, including those outside the initial viewport.
++                    seen = set(first["names"])
++                    for offset in range(3, len(names)-3, 3):
++                        cards.nth(offset).evaluate(
++                            "b => b.scrollIntoView({block:'nearest',inline:'start',behavior:'instant'})")
++                        p.wait_for_timeout(250)
++                        group = sample(row, 18)
++                        print(engine, width, group, flush=True)
++                        assert group["distinct"] == 3 and min(group["changes"]) > 1, group
++                        seen.update(group["names"])
++                row.evaluate("r => {r.scrollLeft = r.scrollWidth}")
++                p.wait_for_timeout(300)
++                last = sample(row, 9 if moving else 18)
++                print(engine, width, last, flush=True)
++                assert last["distinct"] == 3 and last["names"] != first["names"], last
++                assert min(last["changes"]) > 1, last
++                if not moving:
++                    assert seen.union(last["names"]) == set(names), names
++                for index in reversed(range(len(names))):
++                    cards.nth(index).tap()
++                    assert cards.nth(index).get_attribute("aria-pressed") == "true", names[index]
++                    assert row.locator("button[aria-pressed=true]").count() == 1
++                    assert p.locator(".mp-flow").evaluate("s => s.scrollWidth <= s.clientWidth + 1")
++                    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
++                tuning(p, path)
++                assert not errors, errors
++                print(engine, width, len(names), "styles, pause/resume and selection passed", flush=True)
++                p.close()
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
 diff --git a/frontend/tests/text-templates.py b/frontend/tests/text-templates.py
 new file mode 100644
 index 0000000..e7092f1
