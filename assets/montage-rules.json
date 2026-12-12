@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "defaults": {
+    "minPauseSeconds": 0.52,
+    "keepAfterPhraseSeconds": 0.1,
+    "keepBeforePhraseSeconds": 0.14,
+    "wordsPerCue": 6,
+    "cueSeconds": 2.3
+  },
+  "styles": {
+    "clean": {},
+    "pulse": { "accentInterval": 3 },
+    "facts": { "accentInterval": 7, "accentHold": 1.6 },
+    "meme": { "accentInterval": 9, "accentHold": 1.15 },
+    "story": { "accentInterval": 12, "accentHold": 1.6 }
+  }
+}
