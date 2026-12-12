@@ -12648,10 +12648,10 @@ index 0000000..3d2c141
 +    assert target.get_attribute("aria-pressed") == "true"
 diff --git a/frontend/tests/montage-flow.py b/frontend/tests/montage-flow.py
 new file mode 100644
-index 0000000..8cf0d91
+index 0000000..fc45061
 --- /dev/null
 +++ b/frontend/tests/montage-flow.py
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,102 @@
 +"""Run against the static studio with Playwright and FFmpeg.
 +python tests/montage-flow.py <url> [chromium|webkit] [optional short Russian speech clip] [facts|collage]
 +"""
@@ -12697,9 +12697,9 @@ index 0000000..8cf0d91
 +                .getContext('2d').getImageData(5,5,1,1).data[0] > 170""")
 +            for width in [320,390,440]:
 +                p.set_viewport_size({"width":width, "height":int(width*2.1)})
-+                for style in ["Обычный", "Динамичный", "Инфографика", "Мемы", "Интервью"]:
-+                    button(style).tap()
-+                    assert button(style).get_attribute("aria-pressed") == "true"
++                for option in ["Обычный", "Динамичный", "Инфографика", "Мемы", "Интервью"]:
++                    button(option).tap()
++                    assert button(option).get_attribute("aria-pressed") == "true"
 +                    assert p.locator(".mp-flow").evaluate("s=>s.scrollWidth === s.clientWidth")
 +            button("Остановить превью").tap()
 +            p.wait_for_function("document.querySelector('.mp-decoder').paused")
@@ -12714,6 +12714,7 @@ index 0000000..8cf0d91
 +                    button("Настроить стиль").tap()
 +                    zoom = p.get_by_role("slider", name="Приближение")
 +                    zoom.fill("24")
++                    assert p.locator(".mp-tune output").first.inner_text() == "24%"
 +                    button("Настроить стиль").tap()
 +                else:
 +                    button("Инфографика").tap()
