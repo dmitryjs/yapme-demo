@@ -452,7 +452,7 @@ index eaaef42..d31dcbf 100644
  
  class Draft(BaseModel):
 diff --git a/frontend/README.md b/frontend/README.md
-index 8e59700..d54fb78 100644
+index 8e59700..526d68d 100644
 --- a/frontend/README.md
 +++ b/frontend/README.md
 @@ -56,8 +56,27 @@
@@ -468,7 +468,7 @@ index 8e59700..d54fb78 100644
 -Лимит исходника составляет 100 МБ и 5 минут. Браузер кодирует вертикальное видео 720 × 1280 со звуком при открытой вкладке. Контейнер зависит от доступного кодека (MP4 или WebM). Можно добавить отдельный аудиофайл и настроить его громкость и начало. Серверное продолжение после закрытия приложения, синхронизация проектов между устройствами, платный доступ в этом локальном редакторе и гарантированное воспроизведение HDR требуют отдельной интеграции.
 +Чтобы изменить кадрирование, выбери видео на таймлайне. Разведи два пальца на изображении, затем сдвинь кадр. Чтобы вернуть исходный масштаб, сведи пальцы. Кадрирование применяется только к выбранному фрагменту и сохраняется в MP4.
 +
-+Иконка Instagram рядом с полноэкранным режимом включает ориентир для Reels. Держи важный текст и лица внутри пунктирной рамки. Запас под интерфейс Instagram приблизительный и зависит от устройства и длины описания. Рамка видна только в редакторе.
++Иконка Instagram рядом с полноэкранным режимом включает ориентир для Reels. Держи важный текст и лица в прозрачной части кадра за пределами синих зон. Запас под интерфейс Instagram приблизительный и зависит от устройства и длины описания. Разметка видна только в редакторе.
 +
 +Настройки новых монтажей хранятся в `public/assets/montage-rules.json`. [Навык работы с референсами](../.agents/skills/yapme-montage/SKILL.md) описывает, как изменить один из 15 стилей. При недоступности JSON действуют встроенные настройки.
 +
@@ -1784,7 +1784,7 @@ index 25865b0..afb5f08 100644
    color: var(--ms-text);
    color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..2c35d2a 100644
+index e3563c9..300724b 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,23 +1,18 @@
@@ -2642,7 +2642,7 @@ index e3563c9..2c35d2a 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,77 +971,233 @@ export function Editor({
+@@ -751,77 +971,247 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -2819,7 +2819,21 @@ index e3563c9..2c35d2a 100644
 -            onPointerUp={(e) => canvasUp(e)}
 -            onPointerCancel={(e) => canvasUp(e, true)}
            />
-+          {reels && <div className="me-reels-guide" aria-hidden="true"/>}
++          {reels && <svg className="me-reels-guide" aria-hidden="true" viewBox="0 0 736 1308" preserveAspectRatio="none">
++            <g fill="#4a55ff" fillOpacity=".405">
++              <path d="M0 0H33V1308H0ZM703 0H736V1308H703Z"/>
++              <path d="M0 0H736V79H0ZM0 1053H605V747H736V1308H0Z"/>
++            </g>
++            <g fill="none" stroke="#4a55ff" strokeWidth="4.5" strokeLinejoin="round" strokeLinecap="round" opacity=".42">
++              <path d="M657 809C651 804 635 793 635 783C635 771 648 767 657 776C666 767 679 771 679 783C679 793 663 804 657 809Z"/>
++              <path d="M679 939L668 936A23 22 0 1 1 677 927Z"/>
++              <path d="M636 1027H679L654 1065L650 1042ZM650 1042L679 1027"/>
++            </g>
++            <g fill="#4a55ff" opacity=".42">
++              <circle cx="657" cy="1115" r="3.5"/><circle cx="657" cy="1127" r="3.5"/><circle cx="657" cy="1139" r="3.5"/>
++              <rect x="625" y="1187" width="65" height="66" rx="15"/>
++            </g>
++          </svg>}
 +          {sampleTarget && <button className="me-eyedropper" aria-label="Выбрать цвет на кадре"
 +            onPointerDown={event => event.stopPropagation()}
 +            onClick={event => {
@@ -2908,7 +2922,7 @@ index e3563c9..2c35d2a 100644
              <Pause size={21} fill="currentColor" />
            ) : (
              <SvgIcon src={playIcon} />
-@@ -840,15 +1216,29 @@ export function Editor({
+@@ -840,15 +1230,29 @@ export function Editor({
              <SvgIcon src={undoIcon} />
            </button>
          </div>
@@ -2942,7 +2956,7 @@ index e3563c9..2c35d2a 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1251,10 @@ export function Editor({
+@@ -861,7 +1265,10 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -2954,7 +2968,7 @@ index e3563c9..2c35d2a 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,29 +1266,47 @@ export function Editor({
+@@ -873,29 +1280,47 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -3012,7 +3026,7 @@ index e3563c9..2c35d2a 100644
          </div>
        )}
        {!panel && errors}
-@@ -923,8 +1334,16 @@ export function Editor({
+@@ -923,8 +1348,16 @@ export function Editor({
            if (f) void importSound(f);
          }}
        />
@@ -3031,7 +3045,7 @@ index e3563c9..2c35d2a 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -937,137 +1356,8 @@ export function Editor({
+@@ -937,137 +1370,8 @@ export function Editor({
            }
            close={closePanel}
          >
@@ -3169,7 +3183,7 @@ index e3563c9..2c35d2a 100644
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
                    className="me-secondary"
-@@ -1077,6 +1367,7 @@ export function Editor({
+@@ -1077,6 +1381,7 @@ export function Editor({
                  </button>
                ) : null}
                <CaptionsPanel
@@ -3177,7 +3191,7 @@ index e3563c9..2c35d2a 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,17 +1388,21 @@ export function Editor({
+@@ -1097,17 +1402,21 @@ export function Editor({
                />
              </>
            )}
@@ -3207,7 +3221,7 @@ index e3563c9..2c35d2a 100644
            {panel === "overlay" && (
              <LayerList
                layers={layers}
-@@ -1117,61 +1412,15 @@ export function Editor({
+@@ -1117,61 +1426,15 @@ export function Editor({
                addMedia={() => overlayInput.current?.click()}
              />
            )}
@@ -3273,7 +3287,7 @@ index e3563c9..2c35d2a 100644
                </button>
                <Range
                  title="Громкость голоса"
-@@ -1181,14 +1430,19 @@ export function Editor({
+@@ -1181,14 +1444,19 @@ export function Editor({
                  set={(v) => commit({ ...edit, voiceVolume: v / 100 })}
                />
                <button
@@ -3296,7 +3310,7 @@ index e3563c9..2c35d2a 100644
                    <Range
                      title="Начать с позиции файла, с"
                      min={0}
-@@ -1231,12 +1485,6 @@ export function Editor({
+@@ -1231,12 +1499,6 @@ export function Editor({
                        commit({ ...edit, sound: { ...edit.sound!, start } })
                      }
                    />
@@ -3309,7 +3323,7 @@ index e3563c9..2c35d2a 100644
                  </>
                )}
              </>
-@@ -1302,9 +1550,7 @@ export function Editor({
+@@ -1302,9 +1564,7 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -3320,7 +3334,7 @@ index e3563c9..2c35d2a 100644
                }}
              />
            )}
-@@ -1365,15 +1611,16 @@ export function Editor({
+@@ -1365,15 +1625,16 @@ export function Editor({
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -9414,7 +9428,7 @@ index 0000000..daf4cf6
 +  return { edit: arrange(edit, mode, cues, scores, ref), analysis: "rubert-tiny2-int8" };
 +}
 diff --git a/frontend/src/studio/montage.css b/frontend/src/studio/montage.css
-index 5152c11..cf3e96a 100644
+index 5152c11..edcdd1b 100644
 --- a/frontend/src/studio/montage.css
 +++ b/frontend/src/studio/montage.css
 @@ -2,26 +2,30 @@ body:has(.me-editor) {
@@ -10131,9 +10145,9 @@ index 5152c11..cf3e96a 100644
 +.me-transport .me-reels[aria-pressed=true] { color: var(--text-outline); }
 +.me-reels-guide {
 +  position: absolute;
-+  inset: 14% 16% 35% 6%;
-+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 44%), inset 0 0 0 1px rgb(0 0 0 / 22%);
-+  border: 1px dashed rgb(255 255 255 / 90%);
++  inset: 0;
++  width: 100%;
++  height: 100%;
 +  pointer-events: none;
 +}
 diff --git a/frontend/src/studio/motion-profiles.ts b/frontend/src/studio/motion-profiles.ts
