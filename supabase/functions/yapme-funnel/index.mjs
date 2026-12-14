@@ -5,7 +5,8 @@ const key = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}").default || 
 const db = createClient(Deno.env.get("SUPABASE_URL"), key, {auth:{persistSession:false,autoRefreshToken:false}});
 const origins = ["https://yapme-studio.vercel.app", "https://dmitryjs.github.io"];
 const path = ["open","upload","selected","setup","start","ready","export_start","export_done"];
-const allowed = [...path,"upload_error","edit_error","export_error","chat_revision","revision_error","ai_fallback"];
+const allowed = [...path,"upload_error","edit_error","export_error","chat_revision","revision_error","ai_fallback",
+  "draft_ready","draft_edit","draft_confirm","suggestion","materials"];
 
 Deno.serve(async req => {
   const origin = req.headers.get("origin");

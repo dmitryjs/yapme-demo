@@ -190,3 +190,87 @@ test('Model, brief and user isolate plan revisions, exact cached retries do not 
   process.env.POLZA_TIERS_JSON='{"403":"plus"}';
   assert.equal((await plan(403,max)).code,403);
 });
+
+// Synthetic 16×16 red JPEG with APP0 + encoder comment, no user media.
+const jpg = Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABMAAEBAAAAAAAAAAAAAAAAAAAABgEBAQAAAAAAAAAAAAAAAAAABgcQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAAQABADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCLAFF/f//Z','base64');
+const asImage = buf => 'data:image/jpeg;base64,'+buf.toString('base64');
+const cuePlan = (assets,id=701) => call('plan',{
+  style:'story',cues:['Привет','Расскажу про цвет','Пока'],assets,
+},launch(id));
+
+function mockPlan(t,id) {
+  const orig = process.env;
+  t.after(()=>{process.env=orig;});
+  process.env={TELEGRAM_BOT_ID:bot,POLZA_API_KEY:'fixture',PILOT_TELEGRAM_IDS:String(id)};
+  const state={calls:[],result:{fact:[],question:[],reaction:[],point:[]}};
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    state.calls.push({url,body:JSON.parse(options.body)});
+    return Response.json({choices:[{message:{content:JSON.stringify(state.result)}}]});
+  });
+  return state;
+}
+
+test('Plan uses only selected thumbnails, labels and cues in one request. Cached revisions account for images and labels',async t=>{
+  const state=mockPlan(t,701);
+  const assets=[{label:'Без изображения'},{label:'Красный',image:asImage(jpg),filename:'PRIVATE.jpg',id:'PRIVATE-id'}];
+  state.result.placements=[{asset:1,cue:1}];
+  const result=await cuePlan(assets);
+  assert.equal(result.code,200);
+  assert.deepEqual(result.data.placements,[{asset:1,cue:1}]);
+  assert.equal(result.data.scores.length,3);
+  assert.equal(state.calls.length,1);
+  const {url,body}=state.calls[0];
+  assert.equal(url,'https://polza.ai/api/v1/chat/completions');
+  assert.doesNotMatch(JSON.stringify(body),/PRIVATE|signature/);
+  const parts=body.messages[1].content;
+  assert.deepEqual(JSON.parse(parts[0].text).assets,[
+    {label:'Без изображения',asset:0,hasImage:false},{label:'Красный',asset:1,hasImage:true},
+  ]);
+  assert.equal(parts[2].type,'image_url');
+  const sent=Buffer.from(parts[2].image_url.url.split(',')[1],'base64');
+  assert.equal(sent.includes('Lavc'),false);
+  assert.equal(sent.readUInt16BE(0),0xffd8);
+  assert.deepEqual((await cuePlan(assets)).data,result.data);
+  assert.equal(state.calls.length,1);
+  state.result.placements=[];
+  assets[1].label='Не подходит';
+  assert.deepEqual((await cuePlan(assets)).data.placements,[]);
+  assert.equal(state.calls.length,2);
+  const changed=Buffer.from(jpg);
+  changed[changed.length-5]^=1;
+  assets[1].image=asImage(changed);
+  assert.equal((await cuePlan(assets)).code,200);
+  assert.equal(state.calls.length,3);
+});
+
+test('Reject large, malformed or external plan assets before invoking a model',async t=>{
+  const state=mockPlan(t,702);
+  const oversized=Buffer.from(jpg);
+  oversized.writeUInt16BE(321,oversized.indexOf(Buffer.from([0xff,0xc0]))+7);
+  for (const image of ['https://example.test/clip.jpg','data:image/png;base64,AAAA',
+    asImage(Buffer.alloc(96*1024+1)),asImage(oversized),asImage(jpg.subarray(0,-2)),
+    asImage(Buffer.concat([jpg,jpg])),asImage(Buffer.from('not a jpeg'))])
+    assert.equal((await cuePlan([{label:'Фото',image}],702)).code,400);
+  for (const assets of [null,[null],[{label:'x'.repeat(181)}],Array(5).fill({label:'Фото'})])
+    assert.equal((await cuePlan(assets,702)).code,400);
+  assert.equal((await cuePlan([{label:'Фото',image:'x'.repeat(860000)}],702)).code,413);
+  assert.equal(state.calls.length,0);
+});
+
+test('Labels only, omitted, duplicate and out-of-bounds placements retain scoring and local fallback',async t=>{
+  const state=mockPlan(t,703);
+  state.result.point=[0];
+  let rev=0;
+  for (const rows of [undefined, [{asset:0,cue:2},{asset:0,cue:1}],[{asset:0,cue:2},{asset:1,cue:2}],
+    [{asset:2,cue:0}],[{asset:0,cue:3}],[{asset:'0',cue:1}],[{asset:-1,cue:1}],[{asset:1,cue:1.5}]]) {
+    state.result.placements=rows;
+    const result=await cuePlan([{label:'Фото '+rev++},{label:'Видео'}],703);
+    assert.equal(result.code,200);
+    assert.equal(result.data.scores[0].point,1);
+    assert.equal('placements' in result.data,false);
+  }
+  assert.equal(typeof state.calls[0].body.messages[1].content,'string');
+  state.result.placements=[{asset:0,cue:0},{asset:1,cue:2}];
+  assert.deepEqual((await cuePlan([{label:'А'},{label:'Б'}],703)).data.placements,state.result.placements);
+  assert.equal('placements' in (await cuePlan([],703)).data,false);
+});
