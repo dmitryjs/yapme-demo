@@ -18508,7 +18508,7 @@ index 6d1edcc..6d3f7ce 100644
      worker.terminate();
      URL.revokeObjectURL(url);
 diff --git a/frontend/src/studio/studio-home.css b/frontend/src/studio/studio-home.css
-index c08674f..1c2567e 100644
+index c08674f..20672c7 100644
 --- a/frontend/src/studio/studio-home.css
 +++ b/frontend/src/studio/studio-home.css
 @@ -13,10 +13,10 @@ body:has(.ms-studio) {
@@ -18553,7 +18553,7 @@ index c08674f..1c2567e 100644
  }
  .ms-inset,
  .ms-subpage {
-@@ -47,93 +61,158 @@ body:has(.ms-studio) {
+@@ -47,93 +61,161 @@ body:has(.ms-studio) {
    gap: 8px;
    margin-top: 32px;
  }
@@ -18685,7 +18685,10 @@ index c08674f..1c2567e 100644
 +  overflow-wrap: anywhere;
 +  overflow: auto;
  }
-+.ms-dashboard .ms-material[data-kind=font] {
++.ms-dashboard .ms-inset .ms-material { width: 100%; height: auto; aspect-ratio: 1; }
++.ms-dashboard .ms-inset .ms-material small { display: none; }
++.ms-dashboard .ms-inset .ms-material .ms-font-mark { top: 50%; transform: translate(-50%, -50%); }
++.ms-dashboard .ms-subpage .ms-material[data-kind=font] {
 +  background: none;
 +  display: flex;
 +  align-items: center;
@@ -18693,15 +18696,15 @@ index c08674f..1c2567e 100644
 +  gap: 6px;
 +  overflow: visible;
 +}
-+.ms-dashboard .ms-material[data-kind=font]::before {
++.ms-dashboard .ms-subpage .ms-material[data-kind=font]::before {
 +  content: "";
 +  background: var(--ms-material);
 +  width: 100%;
 +  flex: 1;
 +  border-radius: var(--ms-tile-radius);
 +}
-+.ms-dashboard .ms-material small { position: static; max-width: 100%; }
-+.ms-dashboard .ms-material .ms-font-mark { top: calc(50% - 11px); transform: translate(-50%, -50%); }
++.ms-dashboard .ms-subpage .ms-material small { position: static; max-width: 100%; }
++.ms-dashboard .ms-subpage .ms-material .ms-font-mark { top: calc(50% - 11px); transform: translate(-50%, -50%); }
 +.ms-dashboard .ms-subpage .ms-materials { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px 8px; }
 +.ms-dashboard .ms-subpage .ms-material { height: auto; aspect-ratio: 1; }
 +.ms-dashboard .ms-subpage .ms-material[data-kind=font] { aspect-ratio: auto; }
