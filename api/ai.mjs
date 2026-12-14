@@ -168,6 +168,12 @@ async function invoke(path, body, key) {
 
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','private, no-store');
+  if (req.headers.origin === 'https://dmitryjs.github.io') {
+    res.setHeader('Access-Control-Allow-Origin',req.headers.origin);
+    res.setHeader('Access-Control-Allow-Headers','Content-Type');
+    res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+  }
   const fail = status => res.status(status).json({error:'unavailable'});
   if (req.method !== 'POST') return fail(405);
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return fail(415);

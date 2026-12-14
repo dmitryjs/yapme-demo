@@ -3324,6 +3324,87 @@ index 25865b0..afb5f08 100644
    font-family: var(--ms-font);
    color: var(--ms-text);
    color-scheme: dark;
+diff --git a/frontend/src/studio/DeviceImport.tsx b/frontend/src/studio/DeviceImport.tsx
+new file mode 100644
+index 0000000..9e41016
+--- /dev/null
++++ b/frontend/src/studio/DeviceImport.tsx
+@@ -0,0 +1,75 @@
++import { useEffect, useState } from "react";
++import { cloudEnabled, cloudIndex, cloudSave, cloudPut } from "./cloud";
++import { savedProjects } from "./media";
++import { listMaterials } from "./studio-materials";
++
++type Source = {key:string; title:string; size:number; save:()=>Promise<void>};
++
++// Guest drafts predate Telegram account partitions. Never attach them to a
++// signed-in user in the background, even if this device has only one account.
++export function DeviceImport({refresh}:{refresh:()=>void}) {
++  const [present,setPresent] = useState(false);
++  const [open,setOpen] = useState(false);
++  const [rows,setRows] = useState<Source[]>([]);
++  const [busy,setBusy] = useState("");
++  const [message,setMessage] = useState("");
++  useEffect(()=>{
++    let live=true;
++    async function check() {
++      if (!indexedDB.databases) return true;
++      const all = await indexedDB.databases();
++      return all.some(row=>row.name==="montazhnaya-v1" || row.name==="montazhnaya-materials");
++    }
++    void check().then(found=>{if(live) setPresent(found)}).catch(()=>{});
++    return ()=>{live=false};
++  },[]);
++  async function show() {
++    if (open) { setRows([]); setOpen(false); return; }
++    setOpen(true);
++    setBusy("scan");
++    setMessage("Проверяем файлы на устройстве…");
++    try {
++      const [projects,materials,edits,library] = await Promise.all([
++        savedProjects(""),listMaterials(""),cloudIndex("project"),cloudIndex("material")
++      ]);
++      const files:Source[] = [];
++      for (const p of projects) {
++        if (!p.file || p.demo || p.remote || edits.some(e=>e.id===p.id && e.updated>=p.updated)) continue;
++        files.push({key:"p"+p.id,title:p.name,size:p.file.size,save:()=>cloudSave(p)});
++      }
++      for (const m of materials) {
++        if (library.some(e=>e.id===m.id)) continue;
++        files.push({key:"m"+m.id,title:m.name,size:m.file.size,save:()=>cloudPut("material",m.id,m.created,m)});
++      }
++      setRows(files);
++      setMessage(files.length ? "Выбери проект или материал. Копия сохранится в твоём аккаунте, оригинал останется на устройстве." : "Новых файлов для переноса нет");
++    } catch { setMessage("Не удалось проверить файлы. Открой список ещё раз."); }
++    finally { setBusy(""); }
++  }
++  async function upload(row:Source) {
++    setBusy(row.key);
++    setMessage("Оставь окно открытым до завершения");
++    try {
++      await row.save();
++      if (!cloudEnabled()) return;
++      setRows(current=>current.filter(x=>x.key!==row.key));
++      setMessage("«"+row.title+"» сохранено в облаке");
++      refresh();
++    } catch { setMessage("Не удалось перенести файл. Оригинал остался на устройстве."); }
++    finally { setBusy(""); }
++  }
++  if (!present) return null;
++  return <div className="ms-transfer">
++    <button type="button" className="ms-profile-row" disabled={!!busy} onClick={show} aria-expanded={open}>
++      {open ? "Скрыть файлы" : "Перенести с устройства"}
++    </button>
++    {open && <>
++      <p role="status">{message}</p>
++      {rows.map(row=><button type="button" key={row.key} className="ms-profile-row" disabled={!!busy}
++        aria-label={"Перенести «"+row.title+"»"} onClick={()=>void upload(row)}>
++        <strong>{row.title}</strong>
++        <span>{busy===row.key ? "Загрузка…" : Math.max(1,Math.ceil(row.size/1e6))+" МБ"}</span>
++      </button>)}
++    </>}
++  </div>;
++}
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
 index e3563c9..44c9464 100644
 --- a/frontend/src/studio/Editor.tsx
@@ -8589,18 +8670,19 @@ index 8829538..417c302 100644
  }
 diff --git a/frontend/src/studio/StudioProfile.tsx b/frontend/src/studio/StudioProfile.tsx
 new file mode 100644
-index 0000000..2509f51
+index 0000000..ffd2a51
 --- /dev/null
 +++ b/frontend/src/studio/StudioProfile.tsx
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,229 @@
 +import { useEffect, useRef, useState, type FormEvent } from "react";
 +import { Bag, Edit, Message, TicketStar, Upload, User, Video } from "react-iconly";
 +import right from "../editor-kit/studio/assets/right.svg";
 +import "./studio-profile.css";
 +
++import { DeviceImport } from "./DeviceImport";
 +import { cloudEnabled, cloudProfile, cloudSaveProfile } from "./cloud";
 +
-+export type ProfileSync = { enabled: boolean; toggle: () => void };
++export type ProfileSync = { enabled: boolean; toggle: () => void; refresh: () => void };
 +type ProfileProps = {
 +  sync?: ProfileSync;
 +  uid?: number;
@@ -8797,6 +8879,7 @@ index 0000000..2509f51
 +          <i className="st-switch" aria-hidden="true"><i /></i>
 +        </button>
 +        <p id="ms-sync-info">Новые проекты, готовые ролики, материалы и профиль сохраняются в облаке</p>
++        {sync.enabled && <DeviceImport refresh={sync.refresh} />}
 +        {(restoring || syncIssue) && <p className="ms-profile-state" role="status">
 +          {restoring ? "Обновляем профиль…" : syncIssue}
 +        </p>}
@@ -11411,10 +11494,10 @@ index 0000000..1dba731
 +export const inkLength = glyphs;
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..0dde7c7
+index 0000000..9361783
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,141 @@
 +import type { Account, planMontage } from "./service";
 +import type { Recognition, Word } from "./auto-edit";
 +import type { GradeAdjustments, GradePlan, Stats } from "./grade-profile";
@@ -11431,13 +11514,14 @@ index 0000000..0dde7c7
 +async function request<T>(action: string, data: object, signal: AbortSignal): Promise<T> {
 +  const initData = launchData();
 +  signal.throwIfAborted();
-+  if (!initData || !document.querySelector('meta[name="yapme-cloud"]')) throw Error("Нет доступа к Polza.ai");
++  const pages = location.origin === "https://dmitryjs.github.io" && location.pathname.startsWith("/yapme-demo/") && !new URLSearchParams(location.search).has("local");
++  if (!initData || (!pages && !document.querySelector('meta[name="yapme-cloud"]'))) throw Error("Нет доступа к Polza.ai");
 +  const ctrl = new AbortController();
 +  const cancel = () => ctrl.abort();
 +  const timer = setTimeout(cancel, action === "status" ? 6000 : 55000);
 +  signal.addEventListener("abort", cancel, { once: true });
 +  try {
-+    const reply = await fetch("/api/ai", {
++    const reply = await fetch(pages ? "https://yapme-studio.vercel.app/api/ai" : "/api/ai", {
 +      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal,
 +      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ initData, action, ...data }),
 +    });
@@ -11661,10 +11745,10 @@ index 0000000..9dbcba3
 +}
 diff --git a/frontend/src/studio/cloud.ts b/frontend/src/studio/cloud.ts
 new file mode 100644
-index 0000000..5b31b6e
+index 0000000..6ff41af
 --- /dev/null
 +++ b/frontend/src/studio/cloud.ts
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,217 @@
 +import { defaults, makeEdit, type Project } from "./model";
 +
 +type Kind = "project" | "export" | "material" | "profile";
@@ -11673,7 +11757,10 @@ index 0000000..5b31b6e
 +type Piece = { $yapmeFile: string[]; size: number; type: string; name?: string; lastModified?: number };
 +const size = 5 * 1024 * 1024;
 +const flag = document.querySelector<HTMLMetaElement>('meta[name="yapme-cloud"]');
-+const base = flag?.content ?? "";
++// The old bot URL can move selected browser drafts into the same verified account.
++const legacy = typeof location !== "undefined" && location.origin === "https://dmitryjs.github.io" && location.pathname.startsWith("/yapme-demo/");
++const base = flag?.content || (legacy && !new URLSearchParams(location.search).has("local")
++  ? "https://ejgrmglpklmihmuqouxn.supabase.co" : "");
 +const endpoint = base + "/functions/v1/yapme-sync";
 +let session: Session | null = null;
 +let enabled = false;
@@ -13696,7 +13783,7 @@ index 897144b..7b248ee 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..a5019f7 100644
+index 7d7b963..4923aa1 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,24 @@
@@ -13817,7 +13904,7 @@ index 7d7b963..a5019f7 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -284,27 +319,142 @@ function App() {
+@@ -284,27 +319,143 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -13834,6 +13921,7 @@ index 7d7b963..a5019f7 100644
 +  const owner = account?.uid ?? cloudUid ?? undefined;
 +  const [sync, setSync] = useState(false);
 +  const [cloudProjects, setCloudProjects] = useState<Project[]>([]);
++  const [importRevision, imported] = useState(0);
 +  const [materialRevision, setMaterialRevision] = useState(0);
 +  const [cloudWarning, setCloudWarning] = useState("");
    const [entries, setEntries] = useState<api.Entry[]>([]),
@@ -13943,7 +14031,7 @@ index 7d7b963..a5019f7 100644
 +      if (live) setMaterialRevision(n => n + 1);
 +    });
 +    return () => { live = false; window.removeEventListener("yapme:sync-warning", warning); };
-+  }, [sync]);
++  }, [sync, importRevision]);
 +
 +  useEffect(() => {
 +    if (stage !== "home" || !cloudWarning || message) return;
@@ -13960,12 +14048,12 @@ index 7d7b963..a5019f7 100644
 +      if (live) setCloudWarning("Облачные проекты недоступны. На устройстве можно продолжить монтаж.");
 +    });
 +    return () => { live = false; };
-+  }, [stage, sync]);
++  }, [stage, sync, importRevision]);
 +
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +462,18 @@ function App() {
+@@ -312,16 +463,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -13986,7 +14074,7 @@ index 7d7b963..a5019f7 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +483,12 @@ function App() {
+@@ -331,11 +484,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -14000,7 +14088,7 @@ index 7d7b963..a5019f7 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +503,10 @@ function App() {
+@@ -350,9 +504,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -14014,7 +14102,7 @@ index 7d7b963..a5019f7 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +523,22 @@ function App() {
+@@ -369,8 +524,22 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -14037,7 +14125,7 @@ index 7d7b963..a5019f7 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +560,30 @@ function App() {
+@@ -392,35 +561,30 @@ function App() {
      );
      setStage("editor");
    }
@@ -14089,7 +14177,7 @@ index 7d7b963..a5019f7 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +599,188 @@ function App() {
+@@ -436,102 +600,188 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -14328,7 +14416,7 @@ index 7d7b963..a5019f7 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +796,30 @@ function App() {
+@@ -547,14 +797,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -14361,7 +14449,7 @@ index 7d7b963..a5019f7 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +827,11 @@ function App() {
+@@ -562,10 +828,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -14374,7 +14462,7 @@ index 7d7b963..a5019f7 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +841,29 @@ function App() {
+@@ -575,21 +842,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -14407,7 +14495,7 @@ index 7d7b963..a5019f7 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +872,64 @@ function App() {
+@@ -598,29 +873,64 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -14485,7 +14573,7 @@ index 7d7b963..a5019f7 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +949,15 @@ function App() {
+@@ -640,13 +950,15 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -14502,7 +14590,7 @@ index 7d7b963..a5019f7 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +968,22 @@ function App() {
+@@ -657,13 +969,22 @@ function App() {
              {message} ×
            </button>
          )}
@@ -14515,7 +14603,7 @@ index 7d7b963..a5019f7 100644
 +        origin={projectOrigin}
 +        uid={owner}
 +        guest={guest}
-+        sync={cloudUid ? { enabled: sync, toggle: toggleCloud } : undefined}
++        sync={cloudUid ? { enabled: sync, toggle: toggleCloud, refresh: () => imported(n => n + 1) } : undefined}
 +        materialRevision={materialRevision}
          page={page}
 -        navigate={setPage}
@@ -14527,7 +14615,7 @@ index 7d7b963..a5019f7 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1017,50 @@ function App() {
+@@ -697,94 +1018,50 @@ function App() {
              </button>
            ))}
          start={start}
@@ -14683,10 +14771,10 @@ index 0000000..d4d81e2
 +  return video;
 +}
 diff --git a/frontend/src/studio/media.ts b/frontend/src/studio/media.ts
-index bf10d8e..4e0be28 100644
+index bf10d8e..031dc18 100644
 --- a/frontend/src/studio/media.ts
 +++ b/frontend/src/studio/media.ts
-@@ -1,11 +1,13 @@
+@@ -1,73 +1,106 @@
 -import { clamp, type Project } from "./model";
 +import { encodeProject, decodeProject, type StoredProject } from "./project-files";
 +import { clamp, maxSourceSeconds, type Project } from "./model";
@@ -14703,7 +14791,13 @@ index bf10d8e..4e0be28 100644
      r.onupgradeneeded = () =>
        r.result.createObjectStore("projects", { keyPath: "id" });
      r.onsuccess = () => resolve(r.result);
-@@ -17,57 +19,88 @@ export async function savedProjects(): Promise<Project[]> {
+     r.onerror = () => reject(r.error);
+   });
+ }
+-export async function savedProjects(): Promise<Project[]> {
+-  const db = await openDB();
++export async function savedProjects(part = partition): Promise<Project[]> {
++  const db = await openDB(part);
    return new Promise((ok, no) => {
      const tx = db.transaction("projects");
      const r = tx.objectStore("projects").getAll();
@@ -18676,10 +18770,10 @@ index c08674f..1c2567e 100644
 +  cursor: pointer;
 +}
 diff --git a/frontend/src/studio/studio-materials.ts b/frontend/src/studio/studio-materials.ts
-index 9134a1f..047baa0 100644
+index 9134a1f..7c2e10b 100644
 --- a/frontend/src/studio/studio-materials.ts
 +++ b/frontend/src/studio/studio-materials.ts
-@@ -1,15 +1,41 @@
+@@ -1,46 +1,100 @@
 -import type { Material } from "../editor-kit/studio/components";
 +import { sampleMaterials, type Material } from "../editor-kit/studio/components";
 +import { frameSource } from "./media-frames";
@@ -18711,6 +18805,7 @@ index 9134a1f..047baa0 100644
  export function setMaterialsPartition(uid: number) {
    partition = "-user-" + uid;
  }
+-async function database() {
 +export function savedFontFamilies(): string[] {
 +  try {
 +    const value: unknown = JSON.parse(localStorage.getItem("yapme-fonts" + partition) ?? "[]");
@@ -18720,10 +18815,21 @@ index 9134a1f..047baa0 100644
 +export function saveFontFamilies(families: string[]) {
 +  localStorage.setItem("yapme-fonts" + partition, JSON.stringify(families));
 +}
- async function database() {
++async function database(part = partition) {
    return new Promise<IDBDatabase>((ok, fail) => {
-     const r = indexedDB.open("montazhnaya-materials" + partition, 1);
-@@ -25,22 +51,50 @@ export async function listMaterials() {
+-    const r = indexedDB.open("montazhnaya-materials" + partition, 1);
++    const r = indexedDB.open("montazhnaya-materials" + part, 1);
+     r.onupgradeneeded = () =>
+       r.result.createObjectStore("materials", { keyPath: "id" });
+     r.onsuccess = () => ok(r.result);
+     r.onerror = () => fail(r.error);
+   });
+ }
+-export async function listMaterials() {
+-  const db = await database();
++export async function listMaterials(part = partition) {
++  const db = await database(part);
+   try {
      return await new Promise<Stored[]>((ok, fail) => {
        const r = db.transaction("materials").objectStore("materials").getAll();
        r.onsuccess = () =>
@@ -18909,10 +19015,10 @@ index 9134a1f..047baa0 100644
    } catch (e) {
 diff --git a/frontend/src/studio/studio-profile.css b/frontend/src/studio/studio-profile.css
 new file mode 100644
-index 0000000..f102568
+index 0000000..d5c10ba
 --- /dev/null
 +++ b/frontend/src/studio/studio-profile.css
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,139 @@
 +.ms-profile {
 +  --profile-secondary: rgb(255 255 255 / 68%);
 +  font: 500 15px/1.35 var(--ms-font);
@@ -19048,6 +19154,10 @@ index 0000000..f102568
 +  .ms-profile .ms-sync { min-height: 44px; padding-top: 10px; }
 +  .ms-profile #ms-sync-info { margin-bottom: 10px; }
 +}
++.ms-transfer button { color: var(--ms-action-text); }
++.ms-transfer p { font-size: 13px; line-height: 1.4; color: var(--profile-secondary); margin-bottom: 10px; overflow-wrap: anywhere; }
++.ms-transfer strong { font-weight: 500; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; min-width: 0; }
++.ms-transfer span { flex-shrink: 0; }
 diff --git a/frontend/src/studio/studio.css b/frontend/src/studio/studio.css
 index 5caa42e..f22d1fc 100644
 --- a/frontend/src/studio/studio.css
