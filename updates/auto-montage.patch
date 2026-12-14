@@ -301,15 +301,19 @@ index 5e3e01f..1481e67 100644
  USER 11001:11001
  CMD ["uvicorn","app.api:app","--host","0.0.0.0","--port","8000","--no-access-log","--no-proxy-headers"]
 diff --git a/README.md b/README.md
-index dc860c2..6174ce0 100644
+index dc860c2..af13792 100644
 --- a/README.md
 +++ b/README.md
-@@ -1,15 +1,29 @@
+@@ -1,15 +1,33 @@
 -# Yapme · первая итерация
 +# YAPme · тестовая версия
  
 -Telegram Mini App для разговорного видео на русском. Один исходник даёт один монтаж. Стили «Чистый», «Акцент» и «Титры» меняют оформление субтитров, их положение и анимацию. Личный стиль сохраняется в аккаунте. Выбор стиля сохраняет ручные правки и использует готовую расшифровку.
 +Редактор разговорных видео на русском. Подготовьте запись до 10 минут, выберите один из 15 стилей и укажите пожелания. Например, «Крупные белые субтитры, цифры жёлтым, без зумов». В раздел «Пожелания к монтажу» можно добавить до четырёх материалов из библиотеки. Значок закладки сохраняет настройки на этом устройстве. После сборки «Уточнить монтаж» позволяет изменить задание и заново собрать этот проект из того же исходника.
++
++В «Библиотеке» нажми «Добавить материал». Коснись миниатюры, чтобы рассмотреть картинку или шрифт, запустить видео или посмотреть GIF. Видео из библиотеки можно выбрать и для монтажа, и для цветокора. В «Профиле» доступны твои проекты, имя и почта. Изменения имени и почты хранятся на устройстве. В тестовой версии нет списаний.
++
++На главных вкладках переключайся через нижнее меню. Внутри разделов используй «Назад» в шапке Telegram. Если клиент не поддерживает эту кнопку, она появится в самой студии.
 +
 +## Первый запуск с ключом
 +
@@ -341,7 +345,7 @@ index dc860c2..6174ce0 100644
  
  ## Что подключать
  
-@@ -17,6 +31,7 @@ Telegram Mini App для разговорного видео на русском
+@@ -17,6 +35,7 @@ Telegram Mini App для разговорного видео на русском
  | --- | --- |
  | Telegram | Бот, HTTPS-адрес Mini App в BotFather и серверный `BOT_TOKEN`. Секреты хранятся на сервере. |
  | Речь | В образе обработчика устанавливаются `faster-whisper`, Silero VAD и проверенные по SHA-256 публичные веса Whisper small. Сборка загружает модель порядка 0,5 ГБ. Обработка исходников работает без сети и без ключа платного ИИ. |
@@ -349,7 +353,7 @@ index dc860c2..6174ce0 100644
  | Цвет и экспорт | Обученный детектор лиц Viola–Jones, расчёт тональных кривых, Chromium и FFmpeg входят в сборку. Нагрузка ложится на CPU, память и диск сервера. |
  | Пилот | `PILOT_TELEGRAM_IDS` — список числовых ID с полным экспортом. Для остальных подписанных пользователей действует один пробный проект и предел 30 секунд готового монтажа. Для него анализируем начало исходника до 75 секунд. Платёжный адаптер по умолчанию выключен. |
  
-@@ -46,11 +61,11 @@ npm run build --prefix frontend
+@@ -46,11 +65,11 @@ npm run build --prefix frontend
  
  ## Как улучшать качество
  
@@ -364,7 +368,7 @@ index dc860c2..6174ce0 100644
  
  Пороги пауз, границы уверенности, экспозиция и версия правил находятся в `frontend/src/studio/montage-policy.json`. Логика распознавания — `app/speech_engine.py`, решения по склейкам — `frontend/src/studio/auto-edit.ts`, цвет — `frontend/src/studio/grade-profile.ts`. Изменение проверяется на сохранённых примерах и отложенных исходниках других записей. Затем повышается версия правил. Замечание автора само по себе веса модели не меняет.
  
-@@ -66,13 +81,9 @@ npm run quality --prefix frontend -- /absolute/path/yapme-quality.json
+@@ -66,13 +85,9 @@ npm run quality --prefix frontend -- /absolute/path/yapme-quality.json
  
  `/api/studio` обслуживает каталог, возобновляемые загрузки, сохранённый монтаж с номером версии, распознавание, анализ цвета, пресеты и фоновые экспорты. Медиа и состояние выдаются по проверенной серверной сессии владельца. Старые маршруты технического превью и тестового биллинга сохранены для существующих клиентов.
  
@@ -381,9 +385,18 @@ index dc860c2..6174ce0 100644
  ## Эксплуатация и восстановление
  
 diff --git a/app/api.py b/app/api.py
-index bdafc30..f7b1dbf 100644
+index bdafc30..605549c 100644
 --- a/app/api.py
 +++ b/app/api.py
+@@ -128,7 +128,7 @@ def create(p:NewProject,uid:UID):
+     pid=key()
+     with tx(write=True) as db:
+         if db.execute("SELECT COUNT(*) FROM projects WHERE uid=?",(uid,)).fetchone()[0]>=20:
+-            raise HTTPException(429,"Pilot project limit reached")
++            raise HTTPException(429,"В тестовой версии доступно 20 проектов. Открой сохранённый ролик в разделе «Проекты».")
+         db.execute("INSERT INTO projects(id,uid,title) VALUES(?,?,?)",(pid,uid,p.title))
+     return {"id":pid}
+ 
 @@ -310,10 +310,12 @@ def cancel_subscription(uid:UID):
  from pathlib import Path
  from fastapi.responses import HTMLResponse
@@ -3130,40 +3143,33 @@ index 0000000..97e6322
 +  await writeFile(local, data);
 +}
 diff --git a/frontend/src/editor-kit/studio/assets/heading.svg b/frontend/src/editor-kit/studio/assets/heading.svg
-index 903092c..c97ae30 100644
+index 903092c..c67ef65 100644
 --- a/frontend/src/editor-kit/studio/assets/heading.svg
 +++ b/frontend/src/editor-kit/studio/assets/heading.svg
-@@ -1 +1,26 @@
+@@ -1 +1,19 @@
 -<svg xmlns="http://www.w3.org/2000/svg" width="309" height="60" viewBox="0 0 309 60"><path fill="white" transform="translate(0.000 53) scale(0.05 -0.05)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/><path fill="white" transform="translate(16.656 53) scale(0.05 -0.05)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/><path fill="white" transform="translate(40.109 53) scale(0.05 -0.05)" d="M201 131C201 99 188 83 163 83C137 83 124 99 124 131V692C124 723 137 739 163 739C191 739 201 724 201 692V546H285V692C285 785 244 832 163 832C74 832 30 785 30 690V130C30 37 74 -9 163 -9C248 -9 285 36 285 132V302H201Z"/><path fill="white" transform="translate(55.609 53) scale(0.05 -0.05)" d="M421 0V823H295C255 453 238 330 225 215C212 332 196 451 156 823H33V0H118V240C118 348 117 454 114 562L186 0H266C303 291 321 427 340 562C337 454 336 348 336 240V0Z"/><path fill="white" transform="translate(78.312 53) scale(0.05 -0.05)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/><path fill="white" transform="translate(94.406 53) scale(0.05 -0.05)" d="M298 0V823H206V465H128V823H36V0H128V373H206V0Z"/><path fill="white" transform="translate(111.062 53) scale(0.05 -0.05)" d="M188 0V730H274V823H10V730H96V0Z"/><path fill="white" transform="translate(125.219 53) scale(0.05 -0.05)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/><path fill="white" transform="translate(141.875 53) scale(0.05 -0.05)" d="M218 536C218 499 201 481 167 481H128V730H166C203 730 218 712 218 675ZM128 0V391H167C264 391 309 435 309 539V674C309 778 266 823 166 823H36V0Z"/><path fill="white" transform="translate(157.625 53) scale(0.05 -0.05)" d="M328 823H238L175 441L109 823H8L135 256L115 152C105 99 74 92 23 92H13V0H23C147 0 179 24 199 132Z"/><path fill="white" transform="translate(174.422 53) scale(0.05 -0.05)" d="M263 0V92H128V373H215V466H128V730H258V823H36V0Z"/><path fill="white" transform="translate(188.469 53) scale(0.05 -0.05)" d="M188 0V730H274V823H10V730H96V0Z"/><path fill="white" transform="translate(209.422 53) scale(0.05 -0.05)" d="M196 131C196 100 185 83 156 83C131 83 118 99 118 131V292H25V130C25 46 68 -9 156 -9C245 -9 286 47 286 131V330C286 382 266 408 231 419C267 435 284 460 284 507V689C284 790 245 832 156 832C68 832 27 790 27 690V545H118V691C118 724 128 739 156 739C185 739 195 724 195 691V511C195 480 188 463 160 463H115V376H156C187 376 196 360 196 328Z"/><path fill="white" transform="translate(224.312 53) scale(0.05 -0.05)" d="M325 0 224 823H117L10 0H100C105 43 109 84 116 127H217L232 0ZM125 212C141 333 155 458 167 586C179 458 192 337 207 212Z"/><path fill="white" transform="translate(247.953 53) scale(0.05 -0.05)" d="M188 0V730H274V823H10V730H96V0Z"/><path fill="white" transform="translate(262.109 53) scale(0.05 -0.05)" d="M263 0V92H128V373H215V466H128V730H258V823H36V0Z"/><path fill="white" transform="translate(276.156 53) scale(0.05 -0.05)" d="M35 823V0H166C264 0 309 45 309 149V317C309 421 265 465 167 465H128V730H262V823ZM218 148C218 110 201 92 166 92H128V375H167C201 375 218 357 218 321Z"/><path fill="white" transform="translate(291.656 53) scale(0.05 -0.05)" d="M117 0 165 370H204V0H296V823H169C71 823 24 783 24 675V508C24 445 40 410 77 389L16 0ZM117 675C117 714 132 730 169 730H204V454H168C125 454 117 481 117 526Z"/></svg>
 \ No newline at end of file
-+<svg xmlns="http://www.w3.org/2000/svg" width="391" height="60" viewBox="0 0 7812 1200" fill="white" fill-rule="evenodd">
-+<g transform="translate(0 1060) scale(1 -1)">
++<svg xmlns="http://www.w3.org/2000/svg" width="325" height="68" viewBox="0 0 5384 1140" fill="white" fill-rule="evenodd">
++<g transform="translate(0 975) scale(1 -1)">
 +  <path transform="translate(0 0)" d="M421 0V823H295C255 453 238 330 225 215C212 332 196 451 156 823H33V0H118V240C118 348 117 454 114 562L186 0H266C303 291 321 427 340 562C337 454 336 348 336 240V0Z"/>
 +  <path transform="translate(454 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
 +  <path transform="translate(777 0)" d="M298 0V823H206V465H128V823H36V0H128V373H206V0Z"/>
 +  <path transform="translate(1111 0)" d="M188 0V730H274V823H10V730H96V0Z"/>
 +  <path transform="translate(1395 0)" d="M325 0 224 823H117L10 0H100C105 43 109 84 116 127H217L232 0ZM125 212C141 333 155 458 167 586C179 458 192 337 207 212Z"/>
 +  <path transform="translate(1730 0)" d="M108 0H9L113 422L15 823H112L195 443V823H287V443L370 823H467L369 422L473 0H374L287 401V0H195V401Z"/>
-+  <path transform="translate(2348 0)" d="M218 536C218 499 201 481 167 481H128V730H166C203 730 218 712 218 675ZM128 0V391H167C264 391 309 435 309 539V674C309 778 266 823 166 823H36V0Z"/>
-+  <path transform="translate(2664 0)" d="M325 0 224 823H117L10 0H100C105 43 109 84 116 127H217L232 0ZM125 212C141 333 155 458 167 586C179 458 192 337 207 212Z"/>
-+  <path transform="translate(2999 0)" d="M196 131C196 100 185 83 156 83C131 83 118 99 118 131V292H25V130C25 46 68 -9 156 -9C245 -9 286 47 286 131V330C286 382 266 408 231 419C267 435 284 460 284 507V689C284 790 245 832 156 832C68 832 27 790 27 690V545H118V691C118 724 128 739 156 739C185 739 195 724 195 691V511C195 480 188 463 160 463H115V376H156C187 376 196 360 196 328Z"/>
-+  <path transform="translate(3310 0)" d="M128 0V730H262V823H36V0Z"/>
-+  <path transform="translate(3582 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
-+  <path transform="translate(3905 0)" d="M36 0V823H163C258 823 301 781 301 677V533C301 466 281 436 246 420C284 404 310 371 310 305V149C310 45 265 0 167 0ZM128 730V465H161C195 465 209 482 209 522V675C209 713 195 730 162 730ZM128 373V92H166C201 92 218 110 218 148V315C218 353 201 373 167 373Z"/>
-+  <path transform="translate(4240 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
-+  <path transform="translate(4563 0)" d="M218 536C218 499 201 481 167 481H128V730H166C203 730 218 712 218 675ZM128 0V391H167C264 391 309 435 309 539V674C309 778 266 823 166 823H36V0Z"/>
-+  <path transform="translate(4879 0)" d="M298 0V823H206V465H128V823H36V0H128V373H206V0Z"/>
-+  <path transform="translate(5213 0)" d="M35 823V0H166C264 0 309 45 309 149V317C309 421 265 465 167 465H128V823ZM218 148C218 110 201 92 166 92H128V375H167C201 375 218 357 218 321ZM360 0V823H452V0Z"/>
-+  <path transform="translate(5700 0)" d="M8 0L118 415L14 823H111L172 535L230 823H324L220 418L328 0H232L166 301L103 0Z"/>
-+  <path transform="translate(6172 0)" d="M36 0V823H163C258 823 301 781 301 677V533C301 466 281 436 246 420C284 404 310 371 310 305V149C310 45 265 0 167 0ZM128 730V465H161C195 465 209 482 209 522V675C209 713 195 730 162 730ZM128 373V92H166C201 92 218 110 218 148V315C218 353 201 373 167 373Z"/>
-+  <path transform="translate(6507 0)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/>
-+  <path transform="translate(6840 0)" d="M106 0V-87H18V92H49C69 191 75 318 84 823H316V92H350V-87H262V0ZM139 92H224V730H170C164 360 159 213 139 92Z"/>
-+  <path transform="translate(7208 0)" d="M263 0V92H128V373H215V466H128V730H258V823H36V0Z"/>
-+  <path transform="translate(7489 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
++  <path transform="translate(2355 0)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/>
++  <path transform="translate(2835 0)" d="M36 823H128V92H206V823H298V92H326V-87H239V0H36Z"/>
++  <path transform="translate(3184 0)" d="M36 0V823H163C258 823 301 781 301 677V533C301 466 281 436 246 420C284 404 310 371 310 305V149C310 45 265 0 167 0ZM128 730V465H161C195 465 209 482 209 522V675C209 713 195 730 162 730ZM128 373V92H166C201 92 218 110 218 148V315C218 353 201 373 167 373Z"/>
++  <path transform="translate(3519 0)" d="M263 0V92H128V373H215V466H128V730H258V823H36V0Z"/>
++  <path transform="translate(3800 0)" d="M188 0V730H274V823H10V730H96V0Z"/>
++  <path transform="translate(4084 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
++  <path transform="translate(4407 0)" d="M36 0V823H128V483L220 823H317L203 435L324 0H224L128 382V0Z"/>
++  <path transform="translate(4745 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
++  <path transform="translate(5068 0)" d="M218 536C218 499 201 481 167 481H128V730H166C203 730 218 712 218 675ZM128 0V391H167C264 391 309 435 309 539V674C309 778 266 823 166 823H36V0Z"/>
 +</g>
 +</svg>
 diff --git a/frontend/src/editor-kit/studio/components.tsx b/frontend/src/editor-kit/studio/components.tsx
-index 0a96413..7372ce1 100644
+index 0a96413..08aa7eb 100644
 --- a/frontend/src/editor-kit/studio/components.tsx
 +++ b/frontend/src/editor-kit/studio/components.tsx
 @@ -21,7 +21,10 @@ export type StudioTab = "Студия" | "Библиотека" | "Профил
@@ -3188,17 +3194,28 @@ index 0a96413..7372ce1 100644
 -            width="309"
 -            height="60"
 -          />
-+          <img src={heading} alt="Монтаж разговорных видео" width="391" height="60" />
++          <img src={heading} alt="Монтаж и цветокор" width="325" height="68" />
          </h1>
 -        <p>
 -          Загрузи запись. ИИ уберёт паузы и дубли,
 -          <br />а ты решишь, что оставить.
 -        </p>
-+        <p>Загрузи ролик, чтобы убрать паузы и добавить субтитры</p>
++        <p>Уберём паузы, добавим субтитры и выровняем свет в кадре</p>
        </div>
      </header>
    );
-@@ -163,8 +158,17 @@ export function MaterialTile({
+@@ -154,17 +149,27 @@ export function MaterialTile({
+   onClick,
+ }: {
+   item: Material;
+-  onClick: () => void;
++  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+ }) {
+   return (
+     <button
+       type="button"
+       className="ms-material"
++      data-kind={item.kind}
        onClick={onClick}
        aria-label={"Открыть материал «" + item.name + "»"}
      >
@@ -3219,18 +3236,20 @@ index 0a96413..7372ce1 100644
          <>
            {item.sample ? (
 diff --git a/frontend/src/editor-kit/studio/studio-controls.css b/frontend/src/editor-kit/studio/studio-controls.css
-index 83c73b3..fb7185c 100644
+index 83c73b3..d1a34cb 100644
 --- a/frontend/src/editor-kit/studio/studio-controls.css
 +++ b/frontend/src/editor-kit/studio/studio-controls.css
-@@ -66,7 +66,7 @@
+@@ -66,8 +66,8 @@
  }
  .ms-hero h1 {
    margin: 0 auto;
 -  width: min(309px, 100%);
-+  width: min(391px, 100%);
-   height: 60px;
+-  height: 60px;
++  width: min(325px, 94%);
++  height: auto;
    display: grid;
    place-items: center;
+   line-height: 60px;
 @@ -79,6 +79,8 @@
  }
  .ms-hero p {
@@ -3261,6 +3280,24 @@ index 83c73b3..fb7185c 100644
  .ms-font-mark {
    position: absolute;
    width: 78px;
+@@ -222,7 +238,7 @@ img.ms-font-mark[data-sample="druk"] {
+   top: 73px;
+   left: 8px;
+   right: 8px;
+-  color: #ffffff80;
++  color: #ffffffa6;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+   overflow: hidden;
+@@ -256,7 +272,7 @@ img.ms-font-mark[data-sample="druk"] {
+   gap: 6px;
+   padding: 0;
+   color: white;
+-  opacity: 0.5;
++  opacity: 0.64;
+   font: 400 12px/15px var(--ms-font);
+   letter-spacing: 0;
+ }
 diff --git a/frontend/src/editor-kit/studio/studio-tokens.css b/frontend/src/editor-kit/studio/studio-tokens.css
 index 25865b0..afb5f08 100644
 --- a/frontend/src/editor-kit/studio/studio-tokens.css
@@ -3288,7 +3325,7 @@ index 25865b0..afb5f08 100644
    color: var(--ms-text);
    color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..bf70469 100644
+index e3563c9..7a2ba4d 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,23 +1,20 @@
@@ -3357,8 +3394,9 @@ index e3563c9..bf70469 100644
  import { ColorRenderer } from "./color-render";
  import { GradeSheet, type GradeCache } from "./GradeSheet";
  import type { GradePlan } from "./grade-profile";
+-import { hitLayer, LayerMedia, paintScene, type Bounds } from "./layer-render";
 +import { gifOverlay } from "./gif-overlay";
- import { hitLayer, LayerMedia, paintScene, type Bounds } from "./layer-render";
++import { hitLayer, LayerMedia, paintBase, paintLayers, paintScene, type Bounds } from "./layer-render";
  import { eventAfter } from "./color-analysis";
  import { MontageTimeline } from "./MontageTimeline";
  import { download } from "./media";
@@ -3481,7 +3519,7 @@ index e3563c9..bf70469 100644
 +  const [sampleTarget, setSampleTarget] = useState<PaintChannel | null>(null);
 +  const selectionBox = useRef<HTMLDivElement>(null);
 +  const layerSession = useRef<{ edit: Edit; past: Edit[]; future: Edit[] } | null>(null);
-+  const rangeGesture = useRef<{ next?: Edit } | null>(null);
++  const rangeGesture = useRef<{ pointerId: number; next?: Edit; save: (edit: Edit) => void } | null>(null);
    const [selected, select] = useState<string>(initialId ?? ""),
      [layerId, setLayerId] = useState(""),
      [playing, setPlaying] = useState(false),
@@ -3798,7 +3836,7 @@ index e3563c9..bf70469 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,48 +497,38 @@ export function Editor({
+@@ -239,54 +497,43 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -3866,7 +3904,15 @@ index e3563c9..bf70469 100644
    useEffect(() => {
      let on = true;
      void assets
-@@ -336,29 +584,56 @@ export function Editor({
+-      .sync(layers)
+-      .then(() => {
+-        if (on) assetsReady((v) => v + 1);
++      .sync(layers, () => {
++        if (active.current) assetsReady((v) => v + 1);
+       })
+       .catch(() => {
+         if (on) setError("Не удалось открыть один из слоёв.");
+@@ -336,29 +583,70 @@ export function Editor({
    useEffect(() => {
      setPos((v) => Math.min(v, limit));
    }, [limit]);
@@ -3874,33 +3920,52 @@ index e3563c9..bf70469 100644
 +  const cropGesture = useClipCrop(at.clip, edit, !panel && clipTools && at.clip.id === selected, commit);
 +  const { zoom, pan } = cropGesture.crop;
    const drawRef = useRef(() => {});
++  const pausedBase = useRef<{ canvas: HTMLCanvasElement; clip: string; source: number } | null>(null);
    drawRef.current = () => {
      const v = cam.current,
        c = canvas.current;
 -    if (!v || !c || v.readyState < 2) return;
 +    const box = selectionBox.current;
-+    if (!v || !c || v.readyState < 2) {
-+      if (box) box.hidden = true;
-+      return;
-+    }
++    if (!c) return;
      const ctx = c.getContext("2d");
      if (!ctx) return;
-     void assets.position(layers, at.clip, at.source, pos, playing);
-+    if (!edit.gradePlan) ctx.clearRect(0, 0, c.width, c.height);
-     hit.current = paintScene(
-       ctx,
-       { ...p, edit },
-       layers,
+-    void assets.position(layers, at.clip, at.source, pos, playing);
+-    hit.current = paintScene(
+-      ctx,
+-      { ...p, edit },
+-      layers,
 -      at.clip,
-+      { ...at.clip, zoom, pan },
-       v,
-       assets,
-       colors,
-       at.source,
-       pos,
-+      !!edit.gradePlan || !!at.clip.motion,
-+      textDock ? selectionId : "",
-     );
+-      v,
+-      assets,
+-      colors,
+-      at.source,
+-      pos,
+-    );
++    const project = { ...p, edit };
++    const clip = { ...at.clip, zoom, pan };
++    void assets.position(layers, clip, at.source, pos, playing);
++    // Opening the native picker can suspend the decoder on iOS. Never reuse
++    // a composited frame with the old sticker, or block hit testing on video.
++    // Keep only the clean paused frame when the canvas also draws the footage.
++    const drawBase = !!edit.gradePlan || !!clip.motion;
++    const cached = pausedBase.current;
++    if (drawBase && v && v.readyState >= 2 && v.videoWidth) {
++      paintBase(ctx, project, layers, clip, v, colors, at.source, pos);
++      if (!playing && !v.seeking) {
++        const still = cached?.canvas ?? document.createElement("canvas");
++        if (still.width !== c.width || still.height !== c.height) {
++          still.width = c.width;
++          still.height = c.height;
++        }
++        still.getContext("2d")?.drawImage(c, 0, 0);
++        pausedBase.current = { canvas: still, clip: clip.id, source: at.source };
++      }
++    } else if (drawBase && cached && cached.clip === clip.id && cached.source === at.source) {
++      ctx.drawImage(cached.canvas, 0, 0);
++    } else {
++      ctx.clearRect(0, 0, c.width, c.height);
++    }
++    hit.current = paintLayers(ctx, project, layers, clip, assets, at.source, pos, textDock ? selectionId : "");
 +    if (box) {
 +      const bound = hit.current.find(b => b.id === selectionId);
 +      box.hidden = !bound;
@@ -3921,12 +3986,18 @@ index e3563c9..bf70469 100644
 +    const repaint = () => drawRef.current();
 +    if (p.edit.clips.some(c => c.motion)) void titleFonts().then(repaint).catch(() => {});
 +    document.fonts.addEventListener("loadingdone", repaint);
-+    return () => document.fonts.removeEventListener("loadingdone", repaint);
++    document.addEventListener("visibilitychange", repaint);
++    window.addEventListener("pageshow", repaint);
++    return () => {
++      document.fonts.removeEventListener("loadingdone", repaint);
++      document.removeEventListener("visibilitychange", repaint);
++      window.removeEventListener("pageshow", repaint);
++    };
 +  }, []);
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +644,54 @@ export function Editor({
+@@ -369,81 +657,58 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -4027,11 +4098,15 @@ index e3563c9..bf70469 100644
 -    if (details) open("clip");
    }
 -  function showLayer(l: Layer) {
-+  function showLayer(l: Layer, inspect = true, tab?: InspectorTab) {
-+    setClipTools(false);
++  function focusLayerTime(l: Layer) {
      const range = layerRange(l, sequence(clips), limit);
      if (range && (pos < range[0] || pos >= range[1]))
        seek(range[0] + Math.min(0.02, (range[1] - range[0]) / 2));
++    else if (playing || starting) pause();
++  }
++  function showLayer(l: Layer, inspect = true, tab?: InspectorTab) {
++    setClipTools(false);
++    focusLayerTime(l);
      setLayerId(l.id);
      if (l.anchor) select(l.anchor);
 -    open("layer");
@@ -4045,7 +4120,7 @@ index e3563c9..bf70469 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +699,7 @@ export function Editor({
+@@ -451,6 +716,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -4053,13 +4128,16 @@ index e3563c9..bf70469 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +716,47 @@ export function Editor({
+@@ -467,6 +733,65 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
 +  function changeAppearance(changes: Appearance) {
 +    if (!layer) return;
-+    const next = applyAppearance(edit, layer, changes, singleCaption);
++    if (layer.kind === "image" || layer.kind === "video") focusLayerTime(layer);
++    changeRange(applyAppearance(edit, layer, changes, singleCaption));
++  }
++  function changeRange(next: Edit) {
 +    if (rangeGesture.current) {
 +      rangeGesture.current.next = next;
 +      setDraft(next);
@@ -4085,23 +4163,38 @@ index e3563c9..bf70469 100644
 +    setSampleTarget(null);
 +  }
 +  function beginRange(e: PointerEvent<HTMLElement>) {
-+    if (sampleTarget) setSampleTarget(null);
++    if (panel !== "layer" && panel !== "audio") return;
 +    const input = e.target as Element;
-+    if (!input.matches('input[type="range"]')) return;
-+    rangeGesture.current = {};
-+    input.setPointerCapture(e.pointerId);
++    if (sampleTarget && input.closest(".me-text-dock")) setSampleTarget(null);
++    if (!e.isPrimary || e.button !== 0 || !input.matches('input[type="range"]')) return;
++    rangeGesture.current = { pointerId: e.pointerId, save: commit };
 +  }
-+  function finishRange(cancel = false) {
-+    const run = rangeGesture.current;
-+    rangeGesture.current = null;
-+    if (!run?.next) return;
-+    if (cancel) setDraft(null);
-+    else commit(run.next);
-+  }
++  useEffect(() => {
++    if (panel !== "layer" && panel !== "audio") return;
++    // Explicit pointer capture on the input prevents WebKit's native thumb
++    // from moving. Observe release outside the control for a single undo step.
++    function finishRange(event?: Event) {
++      const run = rangeGesture.current;
++      if (!run || (event && "pointerId" in event && event.pointerId !== run.pointerId)) return;
++      rangeGesture.current = null;
++      if (!run.next) return;
++      if (event?.type === "pointerup") run.save(run.next);
++      else setDraft(null);
++    }
++    window.addEventListener("pointerup", finishRange, true);
++    window.addEventListener("pointercancel", finishRange, true);
++    window.addEventListener("blur", finishRange);
++    return () => {
++      window.removeEventListener("pointerup", finishRange, true);
++      window.removeEventListener("pointercancel", finishRange, true);
++      window.removeEventListener("blur", finishRange);
++      finishRange();
++    };
++  }, [panel]);
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -483,61 +773,50 @@ export function Editor({
+@@ -483,64 +808,60 @@ export function Editor({
    function removeLayer() {
      if (!layer) return;
      changeLayers(layers.filter((x) => x.id !== layer.id));
@@ -4201,8 +4294,37 @@ index e3563c9..bf70469 100644
 +      if (active.current && request === mediaRequest.current) setReading(false);
      }
    }
++  // Decoding may outlast other edits in the audio panel. Merge with the
++  // latest settings, and discard requests from closed or superseded panels.
++  const attachSound = useRef<(file: File) => void>(() => {});
++  attachSound.current = file => commit({
++    ...edit, sound: { name: file.name, file, volume: 0.7, start: 0 },
++  });
    async function importSound(file: File) {
-@@ -571,80 +850,108 @@ export function Editor({
++    const request = ++mediaRequest.current;
+     if (file.size > 35e6) {
+       setError("Аудиофайл должен быть меньше 35 МБ.");
+       return;
+@@ -556,95 +877,123 @@ export function Editor({
+         },
+         new AbortController().signal,
+       );
+-      if (active.current) {
+-        commit({
+-          ...edit,
+-          sound: { name: file.name, file, volume: 0.7, start: 0 },
+-        });
++      if (active.current && request === mediaRequest.current) {
++        attachSound.current(file);
+         setError("");
+       }
+     } catch {
+-      if (active.current) setError("Не удалось прочитать звуковую дорожку.");
++      if (active.current && request === mediaRequest.current)
++        setError("Не удалось прочитать звуковую дорожку.");
+     } finally {
+       a.removeAttribute("src");
+       a.load();
        URL.revokeObjectURL(url);
      }
    }
@@ -4249,8 +4371,10 @@ index e3563c9..bf70469 100644
 +      g.pinch = { pointer: e.pointerId, start: [g.last, xy], second: xy };
 +      return;
 +    }
-+    const hitId = hitLayer(hit.current, xy.x * c.width / 100, xy.y * c.height / 100, c.width, c.height);
-+    const id = transform?.id ?? (panel === "layer" && hitId !== selectionId ? null : hitId);
++    // A reaction label can cover the lower part of its image. During editing
++    // only the selected layer should win a drag, even underneath that label.
++    const targets = panel === "layer" ? hit.current.filter(b => b.id === selectionId) : hit.current;
++    const id = transform?.id ?? hitLayer(targets, xy.x * c.width / 100, xy.y * c.height / 100, c.width, c.height);
 +    if (cropGesture.down(e, !!id, cam.current)) {
 +      if (gesture.current?.moved) setDraft(null);
 +      gesture.current = null;
@@ -4374,7 +4498,16 @@ index e3563c9..bf70469 100644
    }
    function recordCase(n: Correction, next?: Edit) {
      if (next) {
-@@ -689,7 +996,7 @@ export function Editor({
+@@ -675,7 +1024,7 @@ export function Editor({
+       )
+       .then(async () => {
+         if (!alive) return;
+-        const blob = await api.output(serverJob.id);
++        const blob = await api.output(serverJob.id, ctrl.signal);
+         if (alive) setOutput({ blob, ext: "mp4" });
+       })
+       .catch((e) => {
+@@ -689,7 +1038,7 @@ export function Editor({
        ctrl.abort();
      };
    }, [serverJob?.id, panel]);
@@ -4383,7 +4516,7 @@ index e3563c9..bf70469 100644
      if (!source || controller.current) return;
      const ctrl = new AbortController();
      controller.current = ctrl;
-@@ -697,7 +1004,8 @@ export function Editor({
+@@ -697,7 +1046,8 @@ export function Editor({
      setProgress(0);
      setError("");
      setOutput(null);
@@ -4393,7 +4526,7 @@ index e3563c9..bf70469 100644
      try {
        if (p.remote) {
          const revised = { ...p, edit: next, updated: Date.now() };
-@@ -723,8 +1031,7 @@ export function Editor({
+@@ -723,8 +1073,7 @@ export function Editor({
          ctrl.signal,
        );
        if (!ctrl.signal.aborted && active.current) {
@@ -4403,7 +4536,7 @@ index e3563c9..bf70469 100644
          setOutput(result);
        }
      } catch (e) {
-@@ -738,6 +1045,11 @@ export function Editor({
+@@ -738,6 +1087,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -4415,7 +4548,7 @@ index e3563c9..bf70469 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,104 +1063,296 @@ export function Editor({
+@@ -751,104 +1105,294 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -4510,7 +4643,7 @@ index e3563c9..bf70469 100644
 +  }
    return (
 -    <div className={"me-editor" + (expanded ? " expanded" : "")}>
-+    <div className={"me-editor" + (textDock ? " editing-text" : expanded ? " expanded" : "")}>
++    <div className={"me-editor" + (textDock ? " editing-text" : expanded ? " expanded" : "")} onPointerDownCapture={beginRange}>
        <header className="me-head">
 +        {textDock && layer ? <>
 +          <button aria-label="Отменить правки текста" onClick={cancelText}><SvgIcon src={closeIcon}/></button>
@@ -4576,6 +4709,7 @@ index e3563c9..bf70469 100644
 +              else positionVideo(transport.current && !joined ? at.source : pausedSource(pos));
 +            }}
 +            onLoadedData={() => { setReady((n) => n + 1); drawRef.current(); }}
++            onCanPlay={() => drawRef.current()}
 +            onPlaying={started}
 +            onTimeUpdate={followMedia}
 +            onEnded={followMedia}
@@ -4729,10 +4863,7 @@ index e3563c9..bf70469 100644
 -      {!expanded && (
 +      </div>}
 +      {textDock && <section ref={dockRef} tabIndex={-1} className="me-text-dock" aria-label="Редактор текста"
-+        aria-busy={savingText} inert={savingText}
-+        onPointerDownCapture={beginRange}
-+        onPointerUp={() => finishRange()} onPointerCancel={() => finishRange(true)}
-+        onLostPointerCapture={() => finishRange()}>
++        aria-busy={savingText} inert={savingText}>
 +        {errors}
 +        {inspector}
 +      </section>}
@@ -4752,7 +4883,7 @@ index e3563c9..bf70469 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1365,9 @@ export function Editor({
+@@ -861,7 +1405,9 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -4763,7 +4894,7 @@ index e3563c9..bf70469 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,29 +1379,59 @@ export function Editor({
+@@ -873,29 +1419,59 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -4833,7 +4964,7 @@ index e3563c9..bf70469 100644
          </div>
        )}
        {!panel && errors}
-@@ -904,7 +1440,7 @@ export function Editor({
+@@ -904,11 +1480,11 @@ export function Editor({
          ref={overlayInput}
          type="file"
          aria-label="Файл наложения"
@@ -4842,8 +4973,17 @@ index e3563c9..bf70469 100644
          onChange={(e) => {
            const f = e.target.files?.[0];
            e.target.value = "";
-@@ -923,8 +1459,16 @@ export function Editor({
-           if (f) void importSound(f);
+-          if (f) void importMedia(f);
++          if (f && panel === "media") void importMedia(f);
+         }}
+       />
+       <input
+@@ -920,11 +1496,19 @@ export function Editor({
+         onChange={(e) => {
+           const f = e.target.files?.[0];
+           e.target.value = "";
+-          if (f) void importSound(f);
++          if (f && panel === "audio") void importSound(f);
          }}
        />
 -      {panel && (
@@ -4861,7 +5001,7 @@ index e3563c9..bf70469 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -937,137 +1481,8 @@ export function Editor({
+@@ -937,137 +1521,8 @@ export function Editor({
            }
            close={closePanel}
          >
@@ -4999,7 +5139,7 @@ index e3563c9..bf70469 100644
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
                    className="me-secondary"
-@@ -1077,6 +1492,7 @@ export function Editor({
+@@ -1077,6 +1532,7 @@ export function Editor({
                  </button>
                ) : null}
                <CaptionsPanel
@@ -5007,7 +5147,7 @@ index e3563c9..bf70469 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,81 +1513,45 @@ export function Editor({
+@@ -1097,98 +1553,68 @@ export function Editor({
                />
              </>
            )}
@@ -5092,9 +5232,7 @@ index e3563c9..bf70469 100644
 +              addMedia={() => pickMedia()}
              />
            )}
-+          {panel === "layer" && <div className="me-media-controls"
-+            onPointerDownCapture={beginRange} onPointerUp={() => finishRange()}
-+            onPointerCancel={() => finishRange(true)} onLostPointerCapture={() => finishRange()}>
++          {panel === "layer" && <div className="me-media-controls">
 +            {inspector}
 +          </div>}
            {panel === "audio" && (
@@ -5112,8 +5250,11 @@ index e3563c9..bf70469 100644
                </button>
                <Range
                  title="Громкость голоса"
-@@ -1181,14 +1561,19 @@ export function Editor({
-                 set={(v) => commit({ ...edit, voiceVolume: v / 100 })}
+                 min={0}
+                 max={100}
+                 value={Math.round((edit.voiceVolume ?? 1) * 100)}
+-                set={(v) => commit({ ...edit, voiceVolume: v / 100 })}
++                set={(v) => changeRange({ ...edit, voiceVolume: v / 100 })}
                />
                <button
 -                className="me-secondary"
@@ -5128,15 +5269,49 @@ index e3563c9..bf70469 100644
 -                  <p>{edit.sound.name}</p>
 +                  <div className="me-audio-name">
 +                    <span>{edit.sound.name}</span>
-+                    <button aria-label="Удалить аудиодорожку" onClick={() => commit({ ...edit, sound: undefined })}>
++                    <button aria-label="Удалить аудиодорожку" onClick={() => {
++                      mediaRequest.current++;
++                      commit({ ...edit, sound: undefined });
++                    }}>
 +                      <Delete set="bold" size={20} label=""/>
 +                    </button>
 +                  </div>
                    <Range
                      title="Начать с позиции файла, с"
                      min={0}
-@@ -1231,12 +1616,6 @@ export function Editor({
-                       commit({ ...edit, sound: { ...edit.sound!, start } })
+@@ -1196,7 +1622,7 @@ export function Editor({
+                     step={0.1}
+                     value={edit.sound.offset ?? 0}
+                     set={(offset) =>
+-                      commit({ ...edit, sound: { ...edit.sound!, offset } })
++                      changeRange({ ...edit, sound: { ...edit.sound!, offset } })
+                     }
+                   />
+                   <Range
+@@ -1206,7 +1632,7 @@ export function Editor({
+                     step={0.1}
+                     value={Math.min(limit, edit.sound.length ?? limit)}
+                     set={(length) =>
+-                      commit({ ...edit, sound: { ...edit.sound!, length } })
++                      changeRange({ ...edit, sound: { ...edit.sound!, length } })
+                     }
+                   />
+                   <Range
+@@ -1215,7 +1641,7 @@ export function Editor({
+                     max={100}
+                     value={Math.round(edit.sound.volume * 100)}
+                     set={(v) =>
+-                      commit({
++                      changeRange({
+                         ...edit,
+                         sound: { ...edit.sound!, volume: v / 100 },
+                       })
+@@ -1228,15 +1654,9 @@ export function Editor({
+                     step={0.05}
+                     value={edit.sound.start}
+                     set={(start) =>
+-                      commit({ ...edit, sound: { ...edit.sound!, start } })
++                      changeRange({ ...edit, sound: { ...edit.sound!, start } })
                      }
                    />
 -                  <button
@@ -5148,7 +5323,7 @@ index e3563c9..bf70469 100644
                  </>
                )}
              </>
-@@ -1302,20 +1681,26 @@ export function Editor({
+@@ -1302,20 +1722,26 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -5180,7 +5355,7 @@ index e3563c9..bf70469 100644
              />
            )}
            {panel === "export" && (
-@@ -1323,7 +1708,7 @@ export function Editor({
+@@ -1323,7 +1749,7 @@ export function Editor({
                <p className="me-note">
                  {p.name} ·{" "}
                  {time(p.mode === "trial" ? Math.min(limit, 30) : limit, true)} ·
@@ -5189,7 +5364,7 @@ index e3563c9..bf70469 100644
                  {p.remote && serverJob ? " · версия " + serverJob.revision : ""}
                </p>
                {progress !== null ? (
-@@ -1341,7 +1726,7 @@ export function Editor({
+@@ -1341,7 +1767,7 @@ export function Editor({
                        controller.current?.abort();
                        if (p.remote) {
                          exit();
@@ -5198,7 +5373,7 @@ index e3563c9..bf70469 100644
                      }}
                    >
                      {p.remote ? "В студию" : "Отменить экспорт"}
-@@ -1358,22 +1743,23 @@ export function Editor({
+@@ -1358,22 +1784,23 @@ export function Editor({
                    Скачать {output.ext.toUpperCase()}
                  </button>
                ) : (
@@ -6639,7 +6814,7 @@ index f798018..48616b1 100644
        ))}
 diff --git a/frontend/src/studio/MediaPicker.tsx b/frontend/src/studio/MediaPicker.tsx
 new file mode 100644
-index 0000000..1ff76fc
+index 0000000..85336f8
 --- /dev/null
 +++ b/frontend/src/studio/MediaPicker.tsx
 @@ -0,0 +1,46 @@
@@ -6657,7 +6832,7 @@ index 0000000..1ff76fc
 +    setUrl(src);
 +    return () => URL.revokeObjectURL(src);
 +  }, [file, poster]);
-+  const src = poster || url || ("src" in item && item.src);
++  const src = poster || (file ? url : "src" in item && item.src);
 +  return <span className="me-media-thumb" aria-hidden="true">
 +    {item.kind === "video" && !poster
 +      ? src && <video src={src + "#t=0.01"} muted playsInline preload="metadata"/>
@@ -7033,10 +7208,10 @@ index 0000000..883bde6
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
 new file mode 100644
-index 0000000..3886835
+index 0000000..afa4bb5
 --- /dev/null
 +++ b/frontend/src/studio/MontageResult.tsx
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,67 @@
 +import { useEffect, useState } from "react";
 +import { Download } from "react-iconly";
 +import { download } from "./media";
@@ -7055,7 +7230,7 @@ index 0000000..3886835
 +  message: string; refine: () => void; edit: () => void; home: () => void; saved?: boolean;
 +}) {
 +  const [url,setUrl] = useState("");
-+  useTelegram(home);
++  const { nativeBack } = useTelegram(home);
 +  useEffect(() => {
 +    if (!movie) return;
 +    const source = URL.createObjectURL(movie.blob);
@@ -7069,7 +7244,14 @@ index 0000000..3886835
 +    : !movie ? "Не удалось создать MP4. Открой ролик и нажми «Экспорт» ещё раз." : "";
 +  return <main className="ms-studio mp-flow mp-result">
 +    <header>
-+      <h1 aria-live="polite">{title}</h1>
++      <div className="mp-result-heading">
++        <h1 aria-live="polite">{title}</h1>
++        {!nativeBack && <button className="mp-close-result" aria-label="Закрыть результат" onClick={home}>
++          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
++            <path d="M5 5l14 14m0-14L5 19" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
++          </svg>
++        </button>}
++      </div>
 +      <div className="yp-result-meta">
 +        <p>{time(total(project.edit.clips), true)} · {fragmentCount(project.edit.clips.length)}</p>
 +        {!working && <button onClick={refine}>Уточнить монтаж</button>}
@@ -7901,10 +8083,23 @@ index 0000000..68a9fd7
 +  );
 +}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
-index 8829538..3376cec 100644
+index 8829538..37eb5dc 100644
 --- a/frontend/src/studio/StudioHome.tsx
 +++ b/frontend/src/studio/StudioHome.tsx
-@@ -19,117 +19,13 @@ import {
+@@ -1,4 +1,4 @@
+-import { hosted } from "./service";
++import { StudioProfile } from "./StudioProfile";
+ import { useEffect, useRef, useState } from "react";
+ import { Button } from "../components/ui/button";
+ import {
+@@ -13,123 +13,20 @@ import {
+   type StudioTab,
+   type Material,
+ } from "../editor-kit/studio/components";
++import addMaterial from "../editor-kit/studio/assets/plus.svg";
+ import right from "../editor-kit/studio/assets/right.svg";
+ import {
+   listMaterials,
    materialView,
    newMaterial,
    storeMaterial,
@@ -8024,7 +8219,41 @@ index 8829538..3376cec 100644
  function Back({ onClick }: { onClick: () => void }) {
    return (
      <Button className="ms-back" onClick={onClick}>
-@@ -169,7 +65,12 @@ export function StudioHome({
+@@ -139,7 +36,7 @@ function Back({ onClick }: { onClick: () => void }) {
+   );
+ }
+ export function StudioHome({
+-  page,
++  page, uid, cancel, origin,
+   navigate,
+   projects,
+   open,
+@@ -148,6 +45,9 @@ export function StudioHome({
+   work,
+ }: {
+   page: StudioPage;
++  origin: { current: StudioPage };
++  uid?: number;
++  cancel?: () => void;
+   navigate: (p: StudioPage) => void;
+   projects: Project[];
+   open: (p: Project) => void;
+@@ -157,19 +57,26 @@ export function StudioHome({
+ }) {
+   const [materials, setMaterials] = useState<Material[]>([]),
+     [detail, setDetail] = useState<Material | null>(null),
++    [adding, setAdding] = useState(false),
+     [error, setError] = useState("");
+   const file = useRef<HTMLInputElement>(null),
+     alive = useRef(true),
+     cleanup = useRef<(() => void)[]>([]),
+     scroll = useRef<HTMLDivElement>(null),
+-    offset = useRef(0);
++    offsets = useRef<Partial<Record<StudioPage, number>>>({}),
++    detailTrigger = useRef<string | null>(null);
+   useEffect(() => {
+     alive.current = true;
+     let active = true;
      listMaterials()
        .then(async (rows) => {
          for (const row of rows) {
@@ -8038,7 +8267,161 @@ index 8829538..3376cec 100644
            if (!active) {
              view.release();
              break;
-@@ -304,7 +205,7 @@ export function StudioHome({
+@@ -190,26 +97,37 @@ export function StudioHome({
+     };
+   }, []);
+   const back = () => {
+-    if (detail) {
+-      setDetail(null);
+-      return;
+-    }
+-    navigate("Студия");
++    if (detail) setDetail(null);
++    else go(origin.current);
+   };
+-  const inTelegram = useTelegram(
+-    detail || page !== "Студия" ? back : undefined,
++  const { host: inTelegram, nativeBack, user } = useTelegram(
++    cancel ?? (detail || page === "Проекты" ? back : undefined),
+   );
+   function go(p: StudioPage) {
+-    if (page === "Студия") offset.current = scroll.current?.scrollTop ?? 0;
++    if (!detail) offsets.current[page] = scroll.current?.scrollTop ?? 0;
++    if (p === "Проекты" && page !== p) origin.current = page;
+     setDetail(null);
+     setError("");
+     navigate(p);
+   }
+   useEffect(() => {
+-    if (scroll.current)
+-      scroll.current.scrollTop = page === "Студия" ? offset.current : 0;
++    if (scroll.current) scroll.current.scrollTop = detail ? 0 : (offsets.current[page] ?? 0);
++    if (!detail && detailTrigger.current) {
++      const match = detailTrigger.current;
++      const buttons = scroll.current?.querySelectorAll<HTMLButtonElement>(".ms-material");
++      Array.from(buttons ?? []).find(el => el.getAttribute("aria-label") === match)?.focus({ preventScroll: true });
++      detailTrigger.current = null;
++    }
++  }, [page, detail]);
++  useEffect(() => {
++    if (!detail && page !== "Проекты") return;
++    const dismiss = (event: KeyboardEvent) => { if (event.key === "Escape") back(); };
++    window.addEventListener("keydown", dismiss);
++    return () => window.removeEventListener("keydown", dismiss);
+   }, [page, detail]);
+   async function add(f: File) {
++    if (adding) return;
++    setAdding(true);
+     try {
+       setError("");
+       const row = newMaterial(f),
+@@ -226,16 +144,20 @@ export function StudioHome({
+       }
+       cleanup.current.push(view.release);
+       setMaterials((x) => [view.value, ...x]);
++      if (scroll.current) scroll.current.scrollTop = 0;
+     } catch (e) {
+       setError(
+-        (e instanceof Error && e.message.includes("файл")) ||
+-          (e instanceof Error && e.message.includes("МБ"))
++        e instanceof Error && /файл|МБ|видео|GIF|картинк/i.test(e.message)
+           ? (e as Error).message
+           : "Не удалось сохранить файл. Проверь формат и свободное место.",
+       );
++    } finally {
++      if (alive.current) setAdding(false);
+     }
+   }
+-  const allMaterials = hosted ? materials : [...materials, ...sampleMaterials];
++  const allMaterials = [...materials, ...sampleMaterials];
++  const own = projects.filter(p => !p.id.startsWith("studio-sample-") || !!p.updated);
++  const recent = own.length ? own : projects.slice(0, 1);
+   const cards = (list: Project[]) => (
+     <div className="ms-projects">
+       {list.map((p) => {
+@@ -248,7 +170,7 @@ export function StudioHome({
+             poster={p.poster}
+             stamp={
+               sample
+-                ? "11:53"
++                ? "Пример"
+                 : !p.updated
+                   ? "В работе"
+                   : stamp.toLocaleTimeString("ru-RU", {
+@@ -258,7 +180,7 @@ export function StudioHome({
+             }
+             date={
+               sample
+-                ? "04.12.2026"
++                ? ""
+                 : p.updated
+                   ? stamp.toLocaleDateString("ru-RU")
+                   : ""
+@@ -275,17 +197,48 @@ export function StudioHome({
+         <MaterialTile
+           key={item.id}
+           item={item}
+-          onClick={() => setDetail(item)}
++          onClick={event => {
++            offsets.current[page] = scroll.current?.scrollTop ?? 0;
++            detailTrigger.current = event.currentTarget.getAttribute("aria-label");
++            setError("");
++            cancel?.();
++            setDetail(item);
++          }}
+         />
+       ))}
+     </div>
+   );
++  if (detail) return (
++    <main className="ms-studio ms-viewer" data-telegram={inTelegram} aria-label="Просмотр материала">
++      {!nativeBack && <Back onClick={back}/>}
++      <figure className="ms-detail" data-kind={detail.kind} key={detail.id}>
++        {detail.kind === "video" ? (
++          <video src={detail.src} poster={detail.poster} controls playsInline preload="metadata"
++            aria-label={detail.name} onError={() => setError("Не удалось воспроизвести видео на этом устройстве")}/>
++        ) : detail.kind === "image" ? (
++          <img className="ms-full-image" src={detail.src} alt={detail.name}
++            onLoad={event => {
++              const node = event.currentTarget;
++              node.style.width = Math.min(node.naturalWidth * 2.5, 720) + "px";
++            }}
++            onError={() => setError("Не удалось открыть изображение")}/>
++        ) : <>
++          <div className="ms-detail-font">
++            {detail.sample ? <img src={detail.src} alt={"Aa · " + detail.name}/> :
++              <p style={{ fontFamily: detail.fontFamily }}>Аа Бб Вв<br/>Aa Bb Cc</p>}
++          </div>
++          <figcaption>{detail.name}</figcaption>
++        </>}
++      </figure>
++      {error && <p className="ms-notice" role="alert">{error}</p>}
++    </main>
++  );
+   return (
+-    <div className="ms-studio" data-telegram={inTelegram}>
++    <div className="ms-studio ms-dashboard" data-telegram={inTelegram} data-page={page}>
+       <div className="ms-scroll" ref={scroll}>
+-        {page === "Студия" && !detail ? (
++        {page === "Студия" ? (
+           <>
+-            <StudioHero preview={!inTelegram} />
++            <StudioHero preview={false} />
+             <main className="ms-inset">
+               <div className="ms-actions">
+                 <StudioAction kind="upload" onClick={() => start("upload")} />
+@@ -293,8 +246,8 @@ export function StudioHome({
+               </div>
+               {work}
+               <StudioSection kind="projects" onOpen={() => go("Проекты")}>
+-                {projects.length ? (
+-                  cards(projects.slice(0, 4))
++                {recent.length ? (
++                  cards(recent.slice(0, 4))
+                 ) : (
+                   <p className="ms-empty">Здесь появятся твои ролики.</p>
+                 )}
+@@ -304,7 +257,7 @@ export function StudioHome({
                    tiles(allMaterials.slice(0, 4))
                  ) : (
                    <p className="ms-empty">
@@ -8047,27 +8430,262 @@ index 8829538..3376cec 100644
                    </p>
                  )}
                </StudioSection>
-@@ -318,7 +219,10 @@ export function StudioHome({
-               <h1>{detail?.name ?? page}</h1>
-               {detail ? (
-                 <div className="ms-detail">
+@@ -312,64 +265,41 @@ export function StudioHome({
+           </>
+         ) : (
+           <>
+-            <SystemZone preview={!inTelegram} />
++            <SystemZone preview={false} />
+             <main className="ms-subpage">
+-              <Back onClick={back} />
+-              <h1>{detail?.name ?? page}</h1>
+-              {detail ? (
+-                <div className="ms-detail">
 -                  {detail.kind === "image" ? (
-+                  {detail.kind === "video" ? (
-+                    <video src={detail.src} poster={detail.poster} controls playsInline preload="metadata"
-+                      aria-label={detail.name}/>
-+                  ) : detail.kind === "image" ? (
-                     <img src={detail.src} alt={detail.name} />
-                   ) : detail.sample ? (
-                     <img
-@@ -348,7 +252,7 @@ export function StudioHome({
-                     ref={file}
-                     type="file"
-                     hidden
+-                    <img src={detail.src} alt={detail.name} />
+-                  ) : detail.sample ? (
+-                    <img
+-                      className="ms-detail-font"
+-                      src={detail.src}
+-                      alt={"Aa · " + detail.name}
+-                    />
+-                  ) : (
+-                    <p style={{ fontFamily: detail.fontFamily }}>
+-                      Аа Бб Вв
+-                      <br />
+-                      Aa Bb Cc
+-                    </p>
+-                  )}
++              {page === "Проекты" && !nativeBack && <Back onClick={back} />}
++              <h1>{page}</h1>
++              {page === "Проекты" ? (
++                own.length ? cards(own) : <div className="ms-no-projects">
++                  <p className="ms-desc">Здесь появятся твои ролики</p>
++                  <button className="ms-add" onClick={() => start("upload")}>Загрузить ролик</button>
+                 </div>
+-              ) : page === "Проекты" ? (
+-                cards(projects)
+-              ) : page === "Библиотека" ? (
+-                <>
+-                  <Button
+-                    className="ms-add"
+-                    onClick={() => file.current?.click()}
+-                  >
+-                    Добавить материал
+-                  </Button>
+-                  <input
+-                    ref={file}
+-                    type="file"
+-                    hidden
 -                    accept=".otf,.ttf,.woff,.woff2,image/png,image/jpeg,image/webp,image/gif,image/avif"
-+                    accept={".otf,.ttf,.woff,.woff2," + visualAccept}
-                     onChange={(e) => {
-                       const f = e.target.files?.[0];
-                       if (f) void add(f);
+-                    onChange={(e) => {
+-                      const f = e.target.files?.[0];
+-                      if (f) void add(f);
+-                      e.target.value = "";
+-                    }}
+-                  />
+-                  {tiles(allMaterials)}
+-                </>
+-              ) : (
+-                <p className="ms-desc">Проектов · {projects.length}</p>
++              ) : page === "Библиотека" ? tiles(allMaterials) : (
++                <StudioProfile uid={uid} user={user} projects={own.length} openProjects={() => go("Проекты")}/>
+               )}
+             </main>
+           </>
+         )}
+-        {(error || message) && (
+-          <p className="ms-notice" role="status">
+-            {error || message}
+-          </p>
+-        )}
+       </div>
+-      <StudioTabBar tab={page === "Проекты" ? "Студия" : page} select={go} />
++      {(error || message || cancel) && <div className="ms-notice">
++        <p role="status">{error || message}</p>
++        {cancel && <button onClick={cancel}>Прекратить ожидание</button>}
++      </div>}
++      {page === "Библиотека" && (
++        <div className="ms-library-action">
++          <button type="button" className="ms-add" disabled={adding} onClick={() => file.current?.click()}>
++            <img src={addMaterial} alt="" width="21" height="21"/>
++            {adding ? "Добавляем…" : "Добавить материал"}
++          </button>
++          <input ref={file} type="file" hidden accept={".otf,.ttf,.woff,.woff2," + visualAccept}
++            onChange={event => {
++              const selected = event.currentTarget.files?.[0];
++              event.currentTarget.value = "";
++              if (selected) void add(selected);
++            }}/>
++        </div>
++      )}
++      <StudioTabBar tab={page === "Проекты" ? (origin.current === "Профиль" ? "Профиль" : "Студия") : page} select={go} />
+     </div>
+   );
+ }
+diff --git a/frontend/src/studio/StudioProfile.tsx b/frontend/src/studio/StudioProfile.tsx
+new file mode 100644
+index 0000000..6098bfe
+--- /dev/null
++++ b/frontend/src/studio/StudioProfile.tsx
+@@ -0,0 +1,157 @@
++import { useRef, useState, type FormEvent } from "react";
++import { Bag, Edit, Message, TicketStar, User, Video } from "react-iconly";
++import right from "../editor-kit/studio/assets/right.svg";
++import "./studio-profile.css";
++
++type ProfileProps = {
++  uid?: number;
++  user?: {
++    id?: number;
++    first_name?: string;
++    last_name?: string;
++    username?: string;
++    photo_url?: string;
++  };
++  projects: number;
++  openProjects: () => void;
++};
++
++type Details = { name: string; email: string };
++
++function readDetails(key: string): Details {
++  try {
++    const saved = JSON.parse(localStorage.getItem(key) || "null");
++    if (typeof saved?.name === "string" && typeof saved.email === "string")
++      return { name: saved.name.slice(0, 64), email: saved.email.slice(0, 254) };
++  } catch {
++    // Telegram details remain available even if storage is blocked.
++  }
++  return { name: "", email: "" };
++}
++
++function Avatar({ name, photo }: { name: string; photo?: string }) {
++  const [failed, setFailed] = useState(false);
++  const initials = name.replace(/^@/, "").split(/\s+/).slice(0, 2)
++    .map(part => Array.from(part)[0]).join("").toUpperCase();
++  return <div className="ms-profile-photo" aria-hidden="true">
++    {!failed && photo?.startsWith("https://")
++      ? <img src={photo} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
++      : initials || <User set="bold" label="" size={38} />}
++  </div>;
++}
++
++export function StudioProfile({ uid, user, ...props }: ProfileProps) {
++  // A late Telegram SDK load or account switch must also clear the old draft.
++  const key = "yapme.profile.v1." + (uid ?? user?.id ?? "local");
++  return <Profile key={key} storageKey={key}
++    user={uid && user?.id && user.id !== uid ? undefined : user} {...props} />;
++}
++
++function Profile({ user, storageKey, projects, openProjects }: ProfileProps & { storageKey: string }) {
++  const [saved, setSaved] = useState(() => readDetails(storageKey));
++  const [editing, setEditing] = useState<"name" | "email" | null>(null);
++  const [error, setError] = useState("");
++  const [failed, setFailed] = useState<keyof Details>();
++  const edit = useRef<HTMLButtonElement>(null);
++  const contact = useRef<HTMLButtonElement>(null);
++  const telegramName = [user?.first_name, user?.last_name].filter(Boolean).join(" ").trim();
++  const nickname = user?.username ? "@" + user.username : "";
++  const displayName = saved.name || telegramName || nickname;
++
++  function close() {
++    setEditing(null);
++    setError("");
++    setFailed(undefined);
++    requestAnimationFrame(() => (editing === "email" ? contact : edit).current?.focus());
++  }
++
++  function submit(e: FormEvent<HTMLFormElement>) {
++    e.preventDefault();
++    const form = e.currentTarget;
++    const name = form.elements.namedItem("name") as HTMLInputElement;
++    const email = form.elements.namedItem("email") as HTMLInputElement;
++    const address = email.value.trim();
++    if (name.value && !name.value.trim()) {
++      setError("Введи имя или очисти поле");
++      setFailed("name");
++      name.focus();
++      return;
++    }
++    if (address && (!email.validity.valid || !address.split("@")[1]?.includes("."))) {
++      setError("Проверь адрес почты, например name@mail.ru");
++      setFailed("email");
++      email.focus();
++      return;
++    }
++    const next = { name: name.value.trim() === telegramName ? "" : name.value.trim(), email: address };
++    try {
++      if (next.email || next.name) localStorage.setItem(storageKey, JSON.stringify(next));
++      else localStorage.removeItem(storageKey);
++    } catch {
++      setFailed(undefined);
++      setError("Не удалось сохранить профиль. Проверь доступ к хранилищу браузера");
++      return;
++    }
++    setSaved(next);
++    close();
++  }
++
++  return <div className="ms-profile">
++    <div className="ms-profile-head">
++      <Avatar key={user?.photo_url} name={displayName} photo={user?.photo_url} />
++      <div>
++        <h2 title={displayName}>{displayName || "Гость"}</h2>
++        {nickname && nickname !== displayName && <p>{nickname}</p>}
++      </div>
++      {!editing && <button type="button" className="ms-profile-edit" ref={edit}
++        onClick={() => setEditing("name")} aria-label="Изменить профиль">
++        <Edit set="bold" size={20} label="" />
++      </button>}
++    </div>
++    {editing ? <form noValidate onSubmit={submit}
++      onInput={() => { setError(""); setFailed(undefined); }}
++      onKeyDown={e => { if (e.key === "Escape") close(); }}>
++      <label>Имя
++        <input name="name" autoComplete="name" maxLength={64} autoFocus={editing === "name"}
++          defaultValue={saved.name || telegramName} placeholder={nickname || "Имя или никнейм"}
++          aria-invalid={failed === "name"} aria-describedby={failed === "name" ? "ms-profile-error" : undefined} />
++      </label>
++      <label>Почта
++        <input name="email" type="email" autoComplete="email" maxLength={254} autoFocus={editing === "email"}
++          autoCapitalize="none" spellCheck={false} defaultValue={saved.email} placeholder="name@mail.ru"
++          aria-invalid={failed === "email"} aria-describedby={failed === "email" ? "ms-profile-error" : undefined} />
++      </label>
++      {error && <p id="ms-profile-error" role="alert">{error}</p>}
++      <p>Имя и почта сохраняются только на этом устройстве</p>
++      <div>
++        <button type="button" onClick={close}>Отмена</button>
++        <button type="submit">Сохранить</button>
++      </div>
++    </form> : <>
++      <button type="button" className="ms-profile-row" ref={contact} onClick={() => setEditing("email")}>
++        <Message set="bold" label="" size={21} />
++        Почта
++        <span className={saved.email ? "ms-profile-email" : "ms-profile-add"}>
++          {saved.email || "Добавить"}
++        </span>
++        <img src={right} width="16" height="16" alt="" />
++      </button>
++      <button type="button" className="ms-profile-row" onClick={openProjects}>
++        <Video set="bold" label="" size={21} />
++        Проекты
++        <span>{projects}</span>
++        <img src={right} width="16" height="16" alt="" />
++      </button>
++      <div className="ms-profile-row">
++        <TicketStar set="bold" label="" size={21} />
++        Подписка
++        <span>Тестовый доступ</span>
++      </div>
++      <div className="ms-profile-row">
++        <Bag set="bold" label="" size={21} />
++        Купленные ролики
++        <span>Пока нет</span>
++      </div>
++    </>}
++  </div>;
++}
 diff --git a/frontend/src/studio/StyleChooser.tsx b/frontend/src/studio/StyleChooser.tsx
 index 3b313aa..34f13b0 100644
 --- a/frontend/src/studio/StyleChooser.tsx
@@ -10891,10 +11509,10 @@ index e5c6450..8e2feae 100644
  }
 diff --git a/frontend/src/studio/editor-panels.css b/frontend/src/studio/editor-panels.css
 new file mode 100644
-index 0000000..19c6fa5
+index 0000000..577d288
 --- /dev/null
 +++ b/frontend/src/studio/editor-panels.css
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,198 @@
 +/* Match the Artefacts text controls, including when a panel has no timeline. */
 +.me-editor {
 +  --panel-field: var(--text-control);
@@ -10982,12 +11600,12 @@ index 0000000..19c6fa5
 +}
 +.me-editor .me-sheet-body > label.me-range {
 +  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0;
-+  color:white; font:400 14px/17px Inter,sans-serif; padding:16px 0 12px; margin:0;
++  color:white; font:400 14px/17px Inter,sans-serif; padding:14px 0 4px; margin:0;
 +}
 +.me-editor .me-sheet-body .me-range output { position:static; color:white; grid-column:2; }
-+.me-editor .me-sheet-body .me-range input[type=range] { grid-column:1/-1; height:28px; min-height:28px; }
 +.me-editor .me-sheet input[type=range], .me-editor .me-text-dock input[type=range] {
-+  margin:0; width:100%; min-height:32px; accent-color:var(--me-primary);
++  grid-column:1/-1; margin:-7px 0 0; padding:0; width:100%; min-width:0;
++  height:44px; min-height:44px; touch-action:pan-y; accent-color:var(--me-primary);
 +}
 +.me-text-top-actions { display: flex; gap: 4px; align-items: center; }
 +.me-text-top-actions button:first-child:not(.me-export) { color: var(--panel-muted); font-size: 14px; }
@@ -11037,10 +11655,7 @@ index 0000000..19c6fa5
 +}
 +.me-editor .me-layer-panel .me-inspector label.me-range {
 +  display: grid; width: 100%; grid-template-columns: minmax(0,1fr) auto; gap: 0;
-+  color: white; font: 400 13px/17px Inter,sans-serif; margin: 0; padding: 4px 0 0;
-+}
-+.me-editor .me-layer-panel .me-inspector input[type=range] {
-+  width: 100%; min-width: 0; margin: 0; padding: 0; height: 26px; min-height: 26px;
++  color: white; font: 400 13px/17px Inter,sans-serif; margin: 0; padding: 2px 0 0;
 +}
 +.me-layer-footer {
 +  display: flex; align-items: center; flex: none; gap: 8px; padding-top: 10px;
@@ -11078,14 +11693,20 @@ index 0000000..19c6fa5
 +/* Keep whole rows above the footer when the phone needs a shorter inspector. */
 +.me-editor .me-layer-panel[open] {
 +  --slot: min(calc(var(--tg-viewport-height, 100dvh) - var(--me-top) - 198px), 56dvh);
++  --panel-controls: 168px;
++  --slider-row: 56px;
 +  max-height: max(215px, var(--slot));
 +}
 +.me-layer-panel .me-inspector-body[data-tool=layout] {
 +  scroll-snap-type: y proximity;
-+  max-height: round(down, max(47px, calc(var(--slot) - 160px - max(12px, var(--me-bottom)))), 47px);
++  max-height: round(down, max(var(--slider-row), calc(var(--slot) - var(--panel-controls) - max(12px, var(--me-bottom)))), var(--slider-row));
 +}
 +.me-layer-panel .me-range { scroll-snap-align: start; }
 +@media (max-height: 740px) {
++  .me-editor .me-layer-panel[open] {
++    --slot: min(calc(var(--tg-viewport-height, 100dvh) - var(--me-top) - 198px), 59dvh);
++    --panel-controls: 150px;
++  }
 +  .me-editor .me-layer-panel > .st-between { padding-block: 12px 0; }
 +  .me-layer-panel .me-segments { margin-block: 6px; }
 +  .me-layer-footer { padding-top: 6px; }
@@ -11406,12 +12027,12 @@ index 0000000..c748c85
 +}
 diff --git a/frontend/src/studio/grade-panel.css b/frontend/src/studio/grade-panel.css
 new file mode 100644
-index 0000000..b2dab80
+index 0000000..878ba4d
 --- /dev/null
 +++ b/frontend/src/studio/grade-panel.css
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,123 @@
 +.me-editor .me-sheet[open]:has(.gc-panel) {
-+  max-height: min(52dvh, 442px, calc(var(--tg-viewport-height, 100dvh) - var(--me-top) - 198px));
++  max-height: min(var(--grade-height, 56dvh), 470px, calc(var(--tg-viewport-height, 100dvh) - var(--me-top) - 198px));
 +}
 +.me-editor .me-sheet:has(.gc-panel) > .st-between {
 +  padding: 14px var(--text-inset) 0;
@@ -11493,7 +12114,7 @@ index 0000000..b2dab80
 +  font: 400 14px/17px Inter,sans-serif;
 +  scroll-snap-align: start;
 +  color: white;
-+  padding: 6px 0 0;
++  padding: 2px 0 0;
 +  margin: 0;
 +}
 +.gc-panel .me-option-row {
@@ -11529,10 +12150,9 @@ index 0000000..b2dab80
 +.gc-panel button:disabled { opacity: .6; }
 +.gc-panel [role="alert"] { color: #ffb8b8; font-size: 13px; margin: 0 0 8px; }
 +@media (max-height: 676px) {
++  .me-editor .me-sheet[open]:has(.gc-panel) { --grade-height: 59dvh; }
 +  .me-editor .me-sheet:has(.gc-panel) > .st-between { padding-top: 8px; }
 +  .gc-panel { gap: 5px; padding-top: 5px; }
-+  .me-editor .gc-controls label.me-range { padding-top: 2px; }
-+  .me-editor .gc-panel .gc-controls .me-range input[type=range] { height: 24px; min-height: 24px; }
 +}
 diff --git a/frontend/src/studio/grade-profile.ts b/frontend/src/studio/grade-profile.ts
 index baf2d16..e8ecc1b 100644
@@ -11782,7 +12402,7 @@ index baf2d16..e8ecc1b 100644
    }
  }
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..68cd998 100644
+index 9b0b1c5..8edfbbe 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,9 @@
@@ -11803,7 +12423,7 @@ index 9b0b1c5..68cd998 100644
    url: string;
    pending: Promise<void>;
  };
-@@ -38,12 +45,17 @@ export function hitLayer(
+@@ -38,19 +45,24 @@ export function hitLayer(
    }
    return null;
  }
@@ -11821,6 +12441,14 @@ index 9b0b1c5..68cd998 100644
        entry.element.removeAttribute("src");
        entry.element.load();
      }
+     if (entry.asset instanceof Blob) URL.revokeObjectURL(entry.url);
+     this.entries.delete(id);
+   }
+-  async sync(layers: Layer[]) {
++  async sync(layers: Layer[], onReady?: () => void) {
+     const live = new Set<string>(),
+       pending: Promise<void>[] = [];
+     for (const l of layers) {
 @@ -63,13 +75,11 @@ export class LayerMedia {
          const url =
            typeof asset === "string" ? asset : URL.createObjectURL(asset);
@@ -11838,7 +12466,7 @@ index 9b0b1c5..68cd998 100644
              el,
              "loadeddata",
              () => {
-@@ -78,10 +88,16 @@ export class LayerMedia {
+@@ -78,11 +88,22 @@ export class LayerMedia {
              this.controls.signal,
            );
          } else {
@@ -11856,9 +12484,15 @@ index 9b0b1c5..68cd998 100644
 -        entry = { asset, element: el, url, pending: task };
 +        entry = next;
          this.entries.set(l.id, entry);
++        // The editor can display a new file independently of other, slower
++        // tracks. Renderers still wait for every track before exporting.
++        if (onReady) next.pending = next.pending.then(() => {
++          if (this.entries.get(l.id) === next) onReady();
++        });
        }
        pending.push(entry!.pending);
-@@ -90,8 +106,9 @@ export class LayerMedia {
+     }
+@@ -90,8 +111,9 @@ export class LayerMedia {
        if (!live.has(id)) this.release(id, entry);
      await Promise.all(pending);
    }
@@ -11870,7 +12504,7 @@ index 9b0b1c5..68cd998 100644
    }
    async position(
      layers: Layer[],
-@@ -109,25 +126,16 @@ export class LayerMedia {
+@@ -109,25 +131,16 @@ export class LayerMedia {
          v.pause();
          continue;
        }
@@ -11905,7 +12539,7 @@ index 9b0b1c5..68cd998 100644
          if (v.paused) pending.push(v.play().catch(() => {}));
        } else v.pause();
      }
-@@ -172,12 +180,14 @@ function linesOf(
+@@ -172,12 +185,14 @@ function linesOf(
    }
    return result;
  }
@@ -11922,7 +12556,7 @@ index 9b0b1c5..68cd998 100644
    const style = l.style,
      fs = (ctx.canvas.width * style.size) / 100;
    ctx.font =
-@@ -187,52 +197,73 @@ function drawText(
+@@ -187,52 +202,73 @@ function drawText(
      "px " +
      JSON.stringify(style.font) +
      ", sans-serif";
@@ -12029,26 +12663,45 @@ index 9b0b1c5..68cd998 100644
    });
    return [boxW, boxH];
  }
-@@ -246,81 +277,80 @@ export function paintScene(
+@@ -246,12 +282,29 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
 +  drawBase = true,
 +  editingId = "",
  ) {
-   const { width: w, height: h } = ctx.canvas,
-     e = p.edit;
-   const bounds: Bounds[] = [];
-   if (video.readyState < 2 || !video.videoWidth) return bounds;
+-  const { width: w, height: h } = ctx.canvas,
+-    e = p.edit;
+-  const bounds: Bounds[] = [];
+-  if (video.readyState < 2 || !video.videoWidth) return bounds;
 -  const factor = Math.max(w / video.videoWidth, h / video.videoHeight) * e.zoom,
--    dw = video.videoWidth * factor,
--    dh = video.videoHeight * factor;
--  const frame = e.gradePlan
--    ? colors.draw(video, e.gradePlan, source, w, h)
--    : video;
--  ctx.save();
--  ctx.fillStyle = "#101010";
--  ctx.fillRect(0, 0, w, h);
++  if (drawBase) {
++    if (video.readyState < 2 || !video.videoWidth) return [];
++    paintBase(ctx, p, layers, clip, video, colors, source, t);
++  }
++  return paintLayers(ctx, p, layers, clip, assets, source, t, editingId);
++}
++
++export function paintBase(
++  ctx: CanvasRenderingContext2D,
++  p: Project,
++  layers: Layer[],
++  clip: Clip,
++  video: HTMLVideoElement,
++  colors: ColorRenderer,
++  source: number,
++  t: number,
++) {
++  const { width: w, height: h } = ctx.canvas, e = p.edit;
++  const pan = clip.pan ?? e.pan;
++  const factor = Math.max(w / video.videoWidth, h / video.videoHeight) * (clip.zoom ?? e.zoom),
+     dw = video.videoWidth * factor,
+     dh = video.videoHeight * factor;
+   const frame = e.gradePlan
+@@ -260,67 +313,75 @@ export function paintScene(
+   ctx.save();
+   ctx.fillStyle = "#101010";
+   ctx.fillRect(0, 0, w, h);
 -  if (!e.gradePlan && e.look !== "Оригинал")
 -    ctx.filter = grade(e.look, p.light);
 -  ctx.drawImage(
@@ -12058,35 +12711,36 @@ index 9b0b1c5..68cd998 100644
 -    dw,
 -    dh,
 -  );
--  ctx.restore();
-+  if (drawBase) {
-+    const pan = clip.pan ?? e.pan;
-+    const factor = Math.max(w / video.videoWidth, h / video.videoHeight) * (clip.zoom ?? e.zoom),
-+      dw = video.videoWidth * factor,
-+      dh = video.videoHeight * factor;
-+    const frame = e.gradePlan
-+      ? colors.draw(video, e.gradePlan, source, w, h)
-+      : video;
-+    ctx.save();
-+    ctx.fillStyle = "#101010";
-+    ctx.fillRect(0, 0, w, h);
-+    const filter = !e.gradePlan && e.look !== "Оригинал" ? grade(e.look, p.light) : "";
-+    if (clip.motion) {
-+      const title = layers.find(l => l.treatment && activeLayer(l, clip, source, t));
-+      motionScene(ctx, clip, source, frame, video.videoWidth, video.videoHeight,
-+        clip.zoom ?? e.zoom, pan, filter, title);
-+    } else {
-+      if (filter) ctx.filter = filter;
-+      ctx.drawImage(
++  const filter = !e.gradePlan && e.look !== "Оригинал" ? grade(e.look, p.light) : "";
++  if (clip.motion) {
++    const title = layers.find(l => l.treatment && activeLayer(l, clip, source, t));
++    motionScene(ctx, clip, source, frame, video.videoWidth, video.videoHeight,
++      clip.zoom ?? e.zoom, pan, filter, title);
++  } else {
++    if (filter) ctx.filter = filter;
++    ctx.drawImage(
 +      frame,
 +      (w - dw) * (0.5 + pan.x / 100),
 +      (h - dh) * (0.5 + pan.y / 100),
 +      dw,
 +      dh,
-+      );
-+    }
-+    ctx.restore();
++    );
 +  }
+   ctx.restore();
++}
++
++export function paintLayers(
++  ctx: CanvasRenderingContext2D,
++  p: Project,
++  layers: Layer[],
++  clip: Clip,
++  assets: LayerMedia,
++  source: number,
++  t: number,
++  editingId = "",
++) {
++  const { width: w, height: h } = ctx.canvas, e = p.edit;
++  const bounds: Bounds[] = [];
    for (const l of layers) {
      if (!activeLayer(l, clip, source, t)) continue;
      const x = (w * l.pos.x) / 100,
@@ -12438,7 +13092,7 @@ index 897144b..7b248ee 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..5f5c32a 100644
+index 7d7b963..57b2c85 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,23 @@
@@ -12518,7 +13172,7 @@ index 7d7b963..5f5c32a 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +277,21 @@ function Kit({
+@@ -261,8 +277,22 @@ function Kit({
      </div>
    );
  }
@@ -12526,8 +13180,9 @@ index 7d7b963..5f5c32a 100644
 +type Stage = "result" | "home" | "upload" | "settings" | "editor" | "kit";
 +const profiles = loadBook();
 +
-+function FlowBack({ disabled, back }: { disabled: boolean; back: () => void }) {
-+  useTelegram(disabled ? undefined : back);
++function FlowBack({ disabled, back, cancel }: { disabled: boolean; back: () => void; cancel: () => void }) {
++  const { nativeBack } = useTelegram(disabled ? cancel : back);
++  if (nativeBack || disabled) return null;
 +  return <button className="mp-back" disabled={disabled} onClick={back}>
 +    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none">
 +      <path d="M12.5 3.5 6 10l6.5 6.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
@@ -12541,13 +13196,23 @@ index 7d7b963..5f5c32a 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -284,26 +313,55 @@ function App() {
+@@ -271,7 +301,7 @@ function App() {
+     [projects, setProjects] = useState<Project[]>(() =>
+       api.hosted
+         ? []
+-        : Array.from({ length: 4 }, (_, i) => ({
++        : Array.from({ length: 1 }, (_, i) => ({
+             ...demo(),
+             id: "studio-sample-" + i,
+             name: "Демопроект " + (i + 1),
+@@ -284,26 +314,57 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
 -      "text" | "look" | "review" | "styles" | null
 +      "text" | "look" | "review" | null
      >(null);
++  const [loginAttempt, setLoginAttempt] = useState(0);
    const [account, setAccount] = useState<api.Account | null>(null),
      [authError, setAuthError] = useState("");
    const [entries, setEntries] = useState<api.Entry[]>([]),
@@ -12574,6 +13239,7 @@ index 7d7b963..5f5c32a 100644
 +  const [savedResult, setSavedResult] = useState(true);
 +  const [movie, setMovie] = useState<Movie | null>(null);
 +  const [progress, setProgress] = useState<number | null>(null);
++  const projectOrigin = useRef<StudioPage>("Студия");
    const uploadRetry = useRef<Project | null>(null);
 +  // Keep the most recent local transcription while the user refines a brief.
 +  // Never reuse it across source files or changed speech detector settings.
@@ -12602,7 +13268,7 @@ index 7d7b963..5f5c32a 100644
    }
    useEffect(() => {
      if (api.hosted)
-@@ -312,6 +370,7 @@ function App() {
+@@ -312,16 +373,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -12610,7 +13276,28 @@ index 7d7b963..5f5c32a 100644
            setAccount(a);
          })
          .catch((e) => setAuthError(e.message));
-@@ -350,8 +409,9 @@ function App() {
+-  }, []);
++  }, [loginAttempt]);
+   useEffect(() => {
+     if (!account || stage !== "home") return;
++    const ctrl = new AbortController();
+     let live = true;
+     const refresh = async () => {
+       try {
+-        const rows = await api.catalog();
++        const rows = await api.catalog(ctrl.signal);
+         if (live) setEntries(rows);
+       } catch (e) {
+         if (live) say((e as Error).message);
+@@ -331,6 +394,7 @@ function App() {
+     const timer = setInterval(refresh, 3500);
+     return () => {
+       live = false;
++      ctrl.abort();
+       clearInterval(timer);
+     };
+   }, [account, stage]);
+@@ -350,8 +414,9 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -12622,10 +13309,19 @@ index 7d7b963..5f5c32a 100644
    }, [account]);
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
-@@ -370,7 +430,13 @@ function App() {
+@@ -369,8 +434,22 @@ function App() {
+     window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
++  function stopTask() {
++    localRun.current?.abort();
++    localRun.current = null;
++    setBusy(false);
++    setStep("");
++    say(api.hosted && stage === "settings" ? "Ожидание остановлено. Уже начатый анализ может завершиться на сервере" : "");
++  }
    function start(mode: "upload" | "grade" = "upload") {
++    stopTask();
 +    lastSpeech.current = null;
      setIntent(mode);
 +    setMontageStyle("clean");
@@ -12636,7 +13332,7 @@ index 7d7b963..5f5c32a 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +458,24 @@ function App() {
+@@ -392,35 +471,30 @@ function App() {
      );
      setStage("editor");
    }
@@ -12658,6 +13354,10 @@ index 7d7b963..5f5c32a 100644
 -    say("");
 -  }
    async function upload(f: File) {
++    if (busy) return;
++    const controller = new AbortController();
++    const { signal } = controller;
++    localRun.current = controller;
      setBusy(true);
      setStep("Читаем файл…");
      say("");
@@ -12665,23 +13365,41 @@ index 7d7b963..5f5c32a 100644
 -      const m = await inspectVideo(f),
 -        p: Project = {
 +      const {nativeTrack, ...m} = await inspectVideo(f);
++      signal.throwIfAborted();
 +      let source: Blob = f;
 +      if (!api.hosted && !nativeTrack) {
 +        setStep("Готовим совместимую копию MP4…");
 +        const { compatibleVideo } = await import("./speech-audio");
-+        source = await compatibleVideo(f, m.duration, new AbortController().signal);
++        source = await compatibleVideo(f, m.duration, signal);
++        signal.throwIfAborted();
 +      }
 +      const p: Project = {
            ...m,
            id: uid(),
-           name: f.name.replace(/\.[^.]+$/, ""),
+-          name: f.name.replace(/\.[^.]+$/, ""),
++          name: f.name.replace(/\.[^.]+$/, "").trim().slice(0, 180) || "Ролик",
            demo: false,
 -          file: f,
 +          file: source,
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -446,6 +501,10 @@ function App() {
+@@ -436,99 +510,168 @@ function App() {
+           p.remote = uploadRetry.current.remote;
+         }
+         uploadRetry.current = p;
+-        await api.startUpload(p, (n) => setStep("Загрузка · " + n + "%"));
++        await api.startUpload(p, n => { if (!signal.aborted) setStep("Загрузка · " + n + "%"); }, signal);
++        signal.throwIfAborted();
+         setStep("Проверяем дорожки…");
+-        await api.inspect(p.id);
+-        p.mode = (await api.details(p.id)).mode;
++        await api.inspect(p.id, signal);
++        p.mode = (await api.details(p.id, signal)).mode;
++        signal.throwIfAborted();
+       }
+       if (intent === "grade") {
+         persist(p);
          open(p, "grade");
          return;
        }
@@ -12692,7 +13410,15 @@ index 7d7b963..5f5c32a 100644
        setPending(p);
        setRules({ ...defaults });
        setStage("settings");
-@@ -459,76 +518,137 @@ function App() {
+     } catch (e) {
+-      say((e as Error).message);
++      if (!signal.aborted) say((e as Error).message);
+     } finally {
+-      setBusy(false);
++      if (localRun.current === controller) { localRun.current = null; setBusy(false); }
+     }
+   }
+   async function apply() {
      if (!pending || busy) return;
      setBusy(true);
      say("");
@@ -12715,6 +13441,7 @@ index 7d7b963..5f5c32a 100644
        if (!p.demo && p.file) {
 -        if (p.remote) await save(p);
 +        if (p.remote && !refining) await save(p);
++        controller.signal.throwIfAborted();
          let data;
 -        const speech =
 -          rules.captions || rules.takes || rules.fillers || rules.pauses;
@@ -12773,6 +13500,7 @@ index 7d7b963..5f5c32a 100644
 +              quiet: gapsBetween(result.voice, p.duration), engine: result.detector + "+whisper.cpp", model: result.model };
            }
          }
++        controller.signal.throwIfAborted();
          if (data) {
 +          if (!p.remote && !textUnavailable && !controller.signal.aborted)
 +            lastSpeech.current = { id: p.id, settings, data };
@@ -12847,7 +13575,7 @@ index 7d7b963..5f5c32a 100644
 +          const job = await api.submitRender(p);
 +          await api.waitJob(job.id, j => report(j.progress), signal);
 +          signal.throwIfAborted();
-+          result = { blob: await api.output(job.id), ext: "mp4" };
++          result = { blob: await api.output(job.id, signal), ext: "mp4" };
 +        } else {
 +          const src = p.file ? URL.createObjectURL(p.file) : demoURL;
 +          try {
@@ -12876,11 +13604,48 @@ index 7d7b963..5f5c32a 100644
      }
    }
    const byId = new Map(projects.map((p) => [p.id, p]));
-@@ -581,15 +701,21 @@ function App() {
+@@ -551,10 +694,14 @@ function App() {
+       open(p);
+       return;
+     }
++    const controller = new AbortController();
++    const { signal } = controller;
++    localRun.current = controller;
+     setBusy(true);
+     say("Открываем проект…");
+     try {
+-      const data = await api.restore(p.id, p);
++      const data = await api.restore(p.id, p, signal);
++      signal.throwIfAborted();
+       const next = data.project;
+       if (!data.ready) {
+         if (!next.file) {
+@@ -562,10 +709,11 @@ function App() {
+           say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
+           return;
+         }
+-        await api.inspect(next.id);
++        await api.inspect(next.id, signal);
+         const meta = await inspectVideo(
+           new File([next.file], next.name + ".mp4", { type: "video/mp4" }),
+         );
++        signal.throwIfAborted();
+         const seed = {
+           ...next,
+           ...meta,
+@@ -575,21 +723,29 @@ function App() {
+           data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
+         ) {
+           say("Восстанавливаем монтаж…");
+-          const run = await api.recognize(next.id, say);
++          const run = await api.recognize(next.id, say, undefined, false, signal);
+           seed.engine =
+             run.data.engine + "/" + run.data.model + "/" + cutVersion;
            seed.words = run.data.words;
            seed.quiet = run.data.quiet;
            seed.mode = run.mode;
 +          const ref = (await profiles).clean;
++          signal.throwIfAborted();
            seed.edit = applyStyle(
 -            assemble(seed, run.data, run.mode === "trial"),
 -            builtins[0],
@@ -12889,6 +13654,7 @@ index 7d7b963..5f5c32a 100644
            );
            seed.updated = Date.now();
            await api.saveRemote(seed);
++          signal.throwIfAborted();
            persist(seed);
            open(seed);
          } else {
@@ -12900,7 +13666,36 @@ index 7d7b963..5f5c32a 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -621,6 +747,32 @@ function App() {
+@@ -598,15 +754,15 @@ function App() {
+         setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
+         open(next);
+         const job = data.jobs.find(
+-          (j) => j.kind === "render" && j.status !== "failed",
++          (j) => j.kind === "render",
+         );
+-        if (job && (showExport || job.status !== "done")) setRemoteJob(job);
++        if (job && (showExport || job.status === "running" || job.status === "queued")) setRemoteJob(job);
+       }
+       say("");
+     } catch (e) {
+-      say((e as Error).message);
++      if (!signal.aborted) say((e as Error).message);
+     } finally {
+-      setBusy(false);
++      if (localRun.current === controller) { localRun.current = null; setBusy(false); }
+     }
+   }
+   if (api.hosted && !account)
+@@ -616,11 +772,41 @@ function App() {
+           <section className="st-flow">
+             <h1>Yapme</h1>
+             <p role="status">{authError || "Входим через Telegram…"}</p>
++            {authError && <button className="st-primary" onClick={() => {
++              setAuthError("");
++              setLoginAttempt(n => n + 1);
++            }}>Повторить вход</button>}
+           </section>
+         </main>
        </div>
      );
  
@@ -12933,7 +13728,7 @@ index 7d7b963..5f5c32a 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +792,15 @@ function App() {
+@@ -640,13 +826,15 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -12950,7 +13745,7 @@ index 7d7b963..5f5c32a 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,7 +811,7 @@ function App() {
+@@ -657,13 +845,19 @@ function App() {
              {message} ×
            </button>
          )}
@@ -12959,7 +13754,20 @@ index 7d7b963..5f5c32a 100644
      );
    if (stage === "home")
      return (
-@@ -701,90 +855,47 @@ function App() {
+       <StudioHome
++        origin={projectOrigin}
++        uid={account?.uid}
+         page={page}
+-        navigate={setPage}
++        navigate={next => {
++          if (busy) stopTask();
++          setPage(next);
++        }}
++        cancel={busy ? stopTask : undefined}
+         projects={sorted}
+         open={(p) => {
+           if (!busy) void reopen(p);
+@@ -701,90 +895,46 @@ function App() {
        />
      );
    return (
@@ -13045,7 +13853,7 @@ index 7d7b963..5f5c32a 100644
 -      </div>
 -    </div>
 +      <main className="ms-studio mp-flow">
-+      <FlowBack disabled={busy} back={() => {
++      <FlowBack disabled={busy} cancel={stopTask} back={() => {
 +        if (refining) setStage("result");
 +        else setStage(stage === "settings" ? "upload" : "home");
 +        setPending(null);
@@ -13054,8 +13862,7 @@ index 7d7b963..5f5c32a 100644
 +      }}/>
 +      {stage === "upload" ? <>
 +        <h1>{intent === "grade" ? "Видео для цветокора" : "Исходное видео"}</h1>
-+        <UploadCard busy={busy} fileSelect={upload}/>
-+        {busy && <p className="mp-message" role="status">{step}</p>}
++        <UploadCard busy={busy} fileSelect={upload} cancel={stopTask} message={message} step={step} grade={intent === "grade"}/>
 +      </> : pending && <>
 +        <h1>{refining ? "Уточнить монтаж" : "Настройки монтажа"}</h1>
 +        <div className="mp-source"><span>{pending.name}</span><span>{time(pending.duration)}</span></div>
@@ -13077,11 +13884,11 @@ index 7d7b963..5f5c32a 100644
 +        <ExportRow value={format} change={setFormat} duration={pending.duration} disabled={busy}/>
 +        {pending.mode === "trial" && <p className="mp-message">Пробный проект · до 30 секунд готового видео</p>}
 +      </>}
-+      {message && <p className="mp-message st-error" role="status">{message}</p>}
 +      {stage === "settings" && <div className="mp-actions">
++        {message && <p className="mp-message st-error" role="status">{message}</p>}
 +        {busy && <p role="status">{step}</p>}
-+        {busy && !pending?.remote
-+          ? <button className="mp-edit" onClick={() => localRun.current?.abort()}>Отменить обработку</button>
++        {busy
++          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
 +          : <button className="mp-primary" disabled={busy} onClick={apply}>{refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
 +      </div>}
 +    </main>
@@ -13565,10 +14372,10 @@ index 0000000..32abecb
 +}
 diff --git a/frontend/src/studio/montage-flow.css b/frontend/src/studio/montage-flow.css
 new file mode 100644
-index 0000000..176af6f
+index 0000000..2d63fb0
 --- /dev/null
 +++ b/frontend/src/studio/montage-flow.css
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,175 @@
 +.ms-studio.mp-flow {
 +  --mp-inset: 20px;
 +  --mp-bottom: max(16px, var(--ms-bottom));
@@ -13597,17 +14404,52 @@ index 0000000..176af6f
 +  font-size: 15px; font-weight: 500; background: none; color: white;
 +}
 +.mp-flow h1 { margin: 16px 0 0; font: 650 clamp(25px,7vw,30px)/1.16 var(--ms-font); letter-spacing: -.035em; }
-+.mp-flow .st-drop-wrap { margin-top: 24px; }
-+.mp-flow .st-drop.st-drop {
-+  width: 100%; padding: 24px 12px; min-height: min(45dvh, 360px); gap: 0;
-+  border-radius: 24px; border: 1.5px dashed #49494e; background: #121212;
-+  color: #fff; white-space: normal; box-shadow: none; text-align: center;
++.mp-flow .mp-import {
++  display: flex;
++  flex: 1 0 auto;
++  flex-direction: column;
++  min-height: 0;
 +}
-+.mp-flow .st-drop.st-drop:focus-visible, .mp-flow .st-drop.st-drop:hover { border-color: var(--ms-action-text); }
-+.mp-flow .st-drop.st-drop svg { color: var(--ms-action-text); width: 44px; height: 44px; margin: 0 0 16px; }
-+.mp-flow .st-drop b { font-size: 18px; font-weight: 600; }
-+.mp-flow .st-drop small { font-size: 13px; font-weight: 400; color: #aaaab1; margin-top: 6px; }
-+.mp-flow .st-drop-wrap [role=alert], .mp-flow .mp-message {
++.mp-import-body {
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  flex: 1;
++  padding-block: 22px;
++}
++.mp-import-body:has(h2) { justify-content: flex-start; }
++.mp-import h2 { font-size: 15px; font-weight: 500; margin-bottom: 12px; }
++.mp-import-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
++.mp-import-grid button {
++  position: relative; aspect-ratio: 3/4; border-radius: var(--ms-tile-radius);
++  background: var(--ms-action); overflow: hidden;
++}
++.mp-import-grid img { width: 100%; height: 100%; object-fit: cover; }
++.mp-import-grid span {
++  position: absolute; bottom: 6px; right: 6px; font-size: 11px; font-weight: 500;
++  background: #000a; border-radius: 6px; padding: 2px 6px; color: white;
++}
++.mp-import-empty { text-align: center; display: grid; justify-items: center; gap: 20px; }
++.mp-art { width: clamp(132px, 30dvh, 234px); max-width: 62vw; }
++.mp-import-empty [aria-hidden=true] { cursor: pointer; }
++.mp-import-empty p {
++  display: flex; align-items: center; gap: 8px; max-width: 26ch;
++  font: 400 15px/1.45 var(--ms-font); text-wrap: balance; color: #d3d3d8;
++}
++.mp-import[data-dragging=true] .mp-import-body { outline: 2px solid var(--ms-primary); outline-offset: -2px; border-radius: var(--ms-action-radius); }
++.mp-flow .mp-import .mp-actions { padding-top: 0; padding-bottom: max(var(--mp-bottom), 24px); }
++.mp-flow .mp-import .mp-formats { margin: 0 0 10px; text-wrap: balance; }
++.mp-import .mp-edit { background: var(--ms-action); }
++.mp-flow .mp-actions .st-error { color: #ffada6; overflow-wrap: anywhere; }
++.mp-flow .mp-actions .mp-message { padding: 0; margin: 0 0 10px; }
++.mp-flow .mp-close-result {
++  width: 44px; height: 44px; display: grid; place-items: center; color: white;
++  align-self: flex-start; flex: none; margin: -4px -9px -4px 0;
++}
++.mp-result-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
++.mp-result-heading h1 { margin: 0; }
++.mp-flow .mp-actions .mp-edit:only-of-type { background: var(--ms-action); }
++.mp-flow .mp-message {
 +  color: #d3d3d8; margin: 16px 0; font-size: 14px; line-height: 1.35; padding: 0; background: none;
 +}
 +.mp-flow .st-error { color: #ffada6; }
@@ -13654,7 +14496,7 @@ index 0000000..176af6f
 +.mp-tune label { display:grid; grid-template-columns:1fr auto; color:white; font-size:14px; }
 +.mp-tune output { font-variant-numeric:tabular-nums; }
 +.mp-tune input {
-+  grid-column:1/-1; width:100%; margin:0 0 4px; height:36px; cursor:pointer;
++  grid-column:1/-1; width:100%; margin:-4px 0 0; padding:0; height:44px; touch-action:pan-y; cursor:pointer;
 +  appearance:none; border:0; background:transparent; accent-color:var(--ms-primary);
 +}
 +.mp-tune input::-webkit-slider-runnable-track {
@@ -15560,7 +16402,7 @@ index 1a72c9b..77f6573 100644
      if (bedUrl) URL.revokeObjectURL(bedUrl);
      stream.getTracks().forEach((track) => track.stop());
 diff --git a/frontend/src/studio/service.ts b/frontend/src/studio/service.ts
-index 97ef32a..1682754 100644
+index 97ef32a..65f9c41 100644
 --- a/frontend/src/studio/service.ts
 +++ b/frontend/src/studio/service.ts
 @@ -1,11 +1,14 @@
@@ -15579,7 +16421,227 @@ index 97ef32a..1682754 100644
  export type Job = {
    id: string;
    kind: "analyze" | "render" | "grade";
-@@ -221,9 +224,12 @@ export async function recognize(
+@@ -26,12 +29,25 @@ export type Entry = {
+   ready: boolean;
+   job?: Job;
+ };
+-let token = "";
++let token = "", launchKey = "";
+ const revisions = new Map<string, number>(),
+   writes = new Map<string, Promise<number>>();
+ const storedAssets = new Set<string>(),
+   knownHashes = new WeakMap<Blob, Promise<string>>();
+-const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
++function delay(ms: number, signal?: AbortSignal) {
++  signal?.throwIfAborted();
++  return new Promise<void>((resolve, reject) => {
++    const timer = setTimeout(() => {
++      signal?.removeEventListener("abort", cancel);
++      resolve();
++    }, ms);
++    function cancel() {
++      clearTimeout(timer);
++      reject(signal?.reason);
++    }
++    signal?.addEventListener("abort", cancel, { once: true });
++  });
++}
+ const errors: Record<string, string> = {
+   weights_missing: "На сервере отсутствует модель речи. Исходник сохранён.",
+   unsupported_media:
+@@ -43,10 +59,23 @@ const errors: Record<string, string> = {
+ export function jobError(key?: string) {
+   return errors[key ?? ""] ?? "Не удалось завершить обработку.";
+ }
++class RequestError extends Error {
++  constructor(readonly status: number, message: string) {
++    super(message);
++  }
++}
+ async function req(path: string, options: RequestInit = {}) {
++  options.signal?.throwIfAborted();
+   const headers = new Headers(options.headers);
+   if (token) headers.set("Authorization", "Bearer " + token);
+-  const r = await fetch(path, { ...options, headers, cache: "no-store" });
++  let r: Response;
++  try {
++    r = await fetch(path, { ...options, headers, cache: "no-store" });
++  } catch (e) {
++    options.signal?.throwIfAborted();
++    if (e instanceof TypeError) throw Error("Нет связи с сервером. Проверь интернет и повтори попытку.");
++    throw e;
++  }
+   if (!r.ok) {
+     const detail = await r
+       .json()
+@@ -57,11 +86,13 @@ async function req(path: string, options: RequestInit = {}) {
+       402: "Пробный доступ исчерпан.",
+       403: "Нет доступа к проекту.",
+       404: "Проект не найден.",
+-      409: "Проект изменился. Открой его заново.",
++      409: path === "/api/login" ? "Открой YAPme заново из Telegram." : "Проект изменился. Открой его заново.",
+       413: "Файл превышает лимит.",
+       429: "Лимит обработки. Повтори позже.",
+     };
+-    throw Error(
++    options.signal?.throwIfAborted();
++    throw new RequestError(
++      r.status,
+       typeof detail === "string" && /[А-Яа-яЁё]/.test(detail)
+         ? detail
+         : (fallback[r.status] ?? "Сервер не смог выполнить запрос."),
+@@ -76,7 +107,7 @@ export async function connect(): Promise<Account> {
+   const launch = new URLSearchParams(location.hash.slice(1)).get(
+     "tgWebAppData",
+   );
+-  let init = w.Telegram?.WebApp?.initData || launch;
++  const init = w.Telegram?.WebApp?.initData || launch;
+   if (!init)
+     throw Error("Открой приложение из Telegram, чтобы войти в студию.");
+   if (!w.Telegram?.WebApp && !document.getElementById("studio-telegram-sdk")) {
+@@ -94,11 +125,18 @@ export async function connect(): Promise<Account> {
+     Array.from(new Uint8Array(bytes), (b) =>
+       b.toString(16).padStart(2, "0"),
+     ).join("");
+-  token = sessionStorage.getItem(k) ?? "";
++  // Some Telegram WebViews deny storage access. Reuse an in-memory token only
++  // for this exact launch. Login proofs are single-use on the server.
++  if (launchKey !== k) {
++    launchKey = k;
++    token = "";
++    try { token = sessionStorage.getItem(k) ?? ""; } catch { /* Memory only. */ }
++  }
+   if (token)
+     try {
+       return await (await req("/api/studio/session")).json();
+-    } catch {
++    } catch (e) {
++      if (!(e instanceof RequestError) || e.status !== 401) throw e;
+       token = "";
+     }
+   const v = await (
+@@ -109,25 +147,29 @@ export async function connect(): Promise<Account> {
+     })
+   ).json();
+   token = v.access_token;
+-  sessionStorage.setItem(k, token);
++  try { sessionStorage.setItem(k, token); } catch { /* Memory only. */ }
+   w.Telegram?.WebApp?.ready?.();
+   return (await req("/api/studio/session")).json();
+ }
+-export async function catalog(): Promise<Entry[]> {
+-  return (await req("/api/studio/catalog")).json();
++export async function catalog(signal?: AbortSignal): Promise<Entry[]> {
++  return (await req("/api/studio/catalog", { signal })).json();
+ }
+ export async function startUpload(
+   p: Project,
+   onProgress: (percent: number) => void,
++  signal?: AbortSignal,
+ ): Promise<string> {
+   const file = p.file!,
+     step = 2 * 1024 * 1024,
+     parts: string[] = [];
+-  for (let offset = 0; offset < file.size; offset += step)
++  for (let offset = 0; offset < file.size; offset += step) {
++    signal?.throwIfAborted();
+     parts.push(await hash(file.slice(offset, offset + step)));
++  }
++  signal?.throwIfAborted();
+   const fingerprint = await hash(new Blob([parts.join("")]));
+   const previous = await (
+-    await req("/api/studio/uploading/" + fingerprint)
++    await req("/api/studio/uploading/" + fingerprint, { signal })
+   ).json();
+   const id =
+     previous.project ??
+@@ -136,6 +178,7 @@ export async function startUpload(
+       : (
+           await (
+             await req("/api/projects", {
++              signal,
+               method: "POST",
+               headers: { "Content-Type": "application/json" },
+               body: JSON.stringify({ title: p.name.slice(0, 100) }),
+@@ -144,7 +187,8 @@ export async function startUpload(
+         ).id);
+   p.id = id;
+   p.remote = true;
+-  const state = await details(id);
++  const state = await details(id, signal);
++  signal?.throwIfAborted();
+   if (state.uploaded) {
+     if (state.fingerprint !== fingerprint)
+       throw Error("У проекта другой исходник. Начни новую загрузку.");
+@@ -156,6 +200,7 @@ export async function startUpload(
+     const chunk = file.slice(offset, offset + step);
+     const received = await (
+       await req("/api/studio/" + id + "/chunks/" + offset, {
++        signal,
+         method: "PUT",
+         headers: {
+           "Content-Type": "application/octet-stream",
+@@ -166,6 +211,7 @@ export async function startUpload(
+         body: chunk,
+       })
+     ).json();
++    signal?.throwIfAborted();
+     if (received.received <= offset)
+       throw Error(
+         "Загрузка остановилась. Выбери тот же файл, чтобы продолжить.",
+@@ -175,15 +221,16 @@ export async function startUpload(
+   }
+   return id;
+ }
+-export async function inspect(id: string) {
++export async function inspect(id: string, signal?: AbortSignal) {
+   const job = await (
+-    await req("/api/projects/" + id + "/jobs/inspect", { method: "POST" })
++    await req("/api/projects/" + id + "/jobs/inspect", { method: "POST", signal })
+   ).json();
+   for (let i = 0; i < 600; i++) {
+-    const s = await (await req("/api/jobs/" + job.id)).json();
++    const s = await (await req("/api/jobs/" + job.id, { signal })).json();
++    signal?.throwIfAborted();
+     if (s.status === "done") return;
+     if (s.status === "failed") throw Error(jobError(s.error));
+-    await delay(800);
++    await delay(800, signal);
+   }
+   throw Error("Проверка продолжается. Проект доступен в студии.");
+ }
+@@ -196,11 +243,11 @@ type Info = {
+   mode: "trial" | "full";
+   uploaded: boolean;
+ };
+-export async function details(id: string): Promise<Info> {
+-  return (await req("/api/studio/" + id + "/draft")).json();
++export async function details(id: string, signal?: AbortSignal): Promise<Info> {
++  return (await req("/api/studio/" + id + "/draft", { signal })).json();
+ }
+-export async function status(id: string): Promise<Job> {
+-  return (await req("/api/studio/jobs/" + id + "/status")).json();
++export async function status(id: string, signal?: AbortSignal): Promise<Job> {
++  return (await req("/api/studio/jobs/" + id + "/status", { signal })).json();
+ }
+ export async function waitJob(
+   id: string,
+@@ -209,11 +256,12 @@ export async function waitJob(
+ ): Promise<Job> {
+   for (let i = 0; i < 2400; i++) {
+     signal?.throwIfAborted();
+-    const j = await status(id);
++    const j = await status(id, signal);
++    signal?.throwIfAborted();
+     onChange(j);
+     if (j.status === "done") return j;
+     if (j.status === "failed") throw Error(jobError(j.error));
+-    await delay(850);
++    await delay(850, signal);
+   }
+   throw Error("Задание остаётся на сервере. Его можно открыть в студии.");
+ }
+@@ -221,9 +269,12 @@ export async function recognize(
    id: string,
    report: (s: string) => void,
    rules?: Rules,
@@ -15593,7 +16655,7 @@ index 97ef32a..1682754 100644
        method: "POST",
        headers: { "Content-Type": "application/json" },
        body: JSON.stringify(rules),
-@@ -234,10 +240,32 @@ export async function recognize(
+@@ -234,12 +285,34 @@ export async function recognize(
        v.status === "queued"
          ? "В очереди на распознавание…"
          : "Распознаём русскую речь…",
@@ -15614,6 +16676,8 @@ index 97ef32a..1682754 100644
 +  }
    return { data: j.result!, mode: j.mode };
  }
+-export function fetchSource(id: string) {
+-  return req("/api/studio/" + id + "/source").then((r) => r.blob());
 +
 +export async function planMontage(id: string, style: string, cues: {start: number; end: number}[], signal: AbortSignal, brief = "") {
 +  const response = await req("/api/studio/" + id + "/polza/plan", {
@@ -15624,10 +16688,12 @@ index 97ef32a..1682754 100644
 +  const result: { scores: Meaning[] | null; model?: string; direction?: BriefDirection } = await response.json();
 +  return result;
 +}
- export function fetchSource(id: string) {
-   return req("/api/studio/" + id + "/source").then((r) => r.blob());
++export function fetchSource(id: string, signal?: AbortSignal) {
++  return req("/api/studio/" + id + "/source", { signal }).then((r) => r.blob());
  }
-@@ -271,7 +299,7 @@ async function storeAsset(id: string, file: Blob) {
+ function hash(blob: Blob) {
+   let pending = knownHashes.get(blob);
+@@ -271,7 +344,7 @@ async function storeAsset(id: string, file: Blob) {
  async function snapshot(p: Project) {
    const layers = await Promise.all(
      readLayers(p.edit).map(async (layer) => {
@@ -15636,7 +16702,73 @@ index 97ef32a..1682754 100644
        if (file) l.assetId = await storeAsset(p.id, file);
        else if (src?.startsWith("data:image/"))
          l.assetId = await storeAsset(p.id, await (await fetch(src)).blob());
-@@ -419,8 +447,18 @@ export async function serverColor(
+@@ -330,11 +403,29 @@ export function saveRemote(p: Project): Promise<number> {
+       return result.revision;
+     });
+   writes.set(p.id, next);
++  const clear = () => {
++    if (writes.get(p.id) === next) writes.delete(p.id);
++  };
++  void next.then(clear, clear);
+   return next;
+ }
+-export async function restore(id: string, base: Project) {
+-  const info = await details(id),
+-    file = base.file ?? (info.uploaded ? await fetchSource(id) : undefined);
++// Closing the editor flushes asynchronously. On an immediate reopen a stale
++// GET would otherwise replace the new media and rewind the If-Match revision.
++// Cancelling the reopen must not cancel the save that is already in flight.
++async function waitForWrite(write: Promise<number>, signal?: AbortSignal) {
++  if (!signal) return write;
++  signal.throwIfAborted();
++  return new Promise<number>((resolve, reject) => {
++    const stop = () => reject(signal.reason);
++    signal.addEventListener("abort", stop, { once: true });
++    write.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
++  });
++}
++export async function restore(id: string, base: Project, signal?: AbortSignal) {
++  while (writes.has(id)) await waitForWrite(writes.get(id)!, signal);
++  const info = await details(id, signal),
++    file = base.file ?? (info.uploaded ? await fetchSource(id, signal) : undefined);
++  signal?.throwIfAborted();
+   revisions.set(id, info.revision);
+   if (!info.draft)
+     return {
+@@ -364,7 +455,7 @@ export async function restore(id: string, base: Project) {
+   const get = (k: string) => {
+     const cached = assets.get(k);
+     if (cached) return cached;
+-    const task = req("/api/studio/" + id + "/assets/" + k).then((r) =>
++    const task = req("/api/studio/" + id + "/assets/" + k, { signal }).then((r) =>
+       r.blob(),
+     );
+     assets.set(k, task);
+@@ -379,8 +470,11 @@ export async function restore(id: string, base: Project) {
+     p.edit.sound.file = await get(p.edit.sound.assetId);
+   for (const [name, digest] of Object.entries(p.remoteFonts ?? {})) {
+     const face = new FontFace(name, await (await get(digest)).arrayBuffer());
+-    document.fonts.add(await face.load());
++    await face.load();
++    signal?.throwIfAborted();
++    document.fonts.add(face);
+   }
++  signal?.throwIfAborted();
+   return { project: p, ready: true, jobs: info.jobs };
+ }
+ export async function submitRender(p: Project) {
+@@ -389,8 +483,8 @@ export async function submitRender(p: Project) {
+     await req("/api/studio/" + p.id + "/render/" + revision, { method: "POST" })
+   ).json() as Promise<{ id: string; mode: "full" | "trial"; revision: number }>;
+ }
+-export async function output(id: string) {
+-  return (await req("/api/studio/jobs/" + id + "/download")).blob();
++export async function output(id: string, signal?: AbortSignal) {
++  return (await req("/api/studio/jobs/" + id + "/download", { signal })).blob();
+ }
+ export async function getPresets(): Promise<Preset[]> {
+   if (hosted) return (await req("/api/studio/presets")).json();
+@@ -419,8 +513,18 @@ export async function serverColor(
  ) {
    const rev = await saveRemote(p),
      job = await (
@@ -15658,45 +16790,126 @@ index 97ef32a..1682754 100644
 +  return result.adjustments ?? null;
  }
 diff --git a/frontend/src/studio/source-controls.tsx b/frontend/src/studio/source-controls.tsx
-index 2e8c3c1..84efa39 100644
+index 2e8c3c1..96c654f 100644
 --- a/frontend/src/studio/source-controls.tsx
 +++ b/frontend/src/studio/source-controls.tsx
-@@ -1,5 +1,6 @@
- import { useState } from "react";
+@@ -1,6 +1,8 @@
+-import { useState } from "react";
 -import { LoaderCircle, Plus, Upload } from "lucide-react";
+-import { Dropzone } from "../components/kibo-ui/dropzone";
++import { useEffect, useState } from "react";
 +import { LoaderCircle, Plus } from "lucide-react";
-+import { Video } from "react-iconly";
- import { Dropzone } from "../components/kibo-ui/dropzone";
++import { useDropzone } from "react-dropzone";
++import { listMaterials, type VisualMaterial } from "./studio-materials";
++import { UploadArt } from "./upload-art";
  import { hosted } from "./service";
  import hero from "./assets/hero.webp";
-@@ -41,7 +42,7 @@ export function UploadCard({
-           ...(!hosted ? { "video/webm": [".webm"] } : {}),
-         }}
-         disabled={busy}
+ 
+@@ -24,47 +26,69 @@ export function Hero({ start }: { start: () => void }) {
+   );
+ }
+ export function UploadCard({
+-  fileSelect,
+-  busy,
++  fileSelect, busy, grade, message, step, cancel,
+ }: {
+   fileSelect: (f: File) => void;
+   busy: boolean;
++  grade: boolean;
++  message: string;
++  step: string;
++  cancel: () => void;
+ }) {
+   const [msg, setMsg] = useState("");
++  const [recent, setRecent] = useState<VisualMaterial[]>([]);
++  useEffect(() => {
++    let active = true;
++    listMaterials().then(rows => {
++      if (active) setRecent(rows.filter((item): item is VisualMaterial =>
++        item.kind === "video" && !!item.poster && (!hosted || item.file.type !== "video/webm")).slice(0, 8));
++    }).catch(() => { /* Device import is independent of the optional local library. */ });
++    return () => { active = false; };
++  }, []);
++  const choose = (file: File) => {
++    if (busy) return;
++    setMsg("");
++    fileSelect(file);
++  };
++  const formats = hosted ? "MP4 или MOV · SDR · до 100 МиБ" : "MP4, MOV или WebM";
++  const { getInputProps, getRootProps, open, isDragActive } = useDropzone({
++    accept: {
++      "video/mp4": [".mp4"], "video/quicktime": [".mov"],
++      ...(!hosted ? { "video/webm": [".webm"] } : {}),
++    },
++    disabled: busy, noClick: true, noKeyboard: true, multiple: false,
++    maxSize: hosted ? 100 * 1024 * 1024 : undefined,
++    onDropAccepted: ([file]) => { if (file) choose(file); },
++    onDropRejected: () => setMsg(hosted ? "Выбери один MP4 или MOV до 100 МиБ" : "Выбери один файл MP4, MOV или WebM"),
++    onError: () => setMsg("Не удалось открыть файл. Выбери видео ещё раз"),
++  });
+   return (
+-    <div className="st-drop-wrap">
+-      <Dropzone
+-        className="st-drop"
+-        accept={{
+-          "video/mp4": [".mp4"],
+-          "video/quicktime": [".mov"],
+-          ...(!hosted ? { "video/webm": [".webm"] } : {}),
+-        }}
+-        disabled={busy}
 -        maxSize={100 * 1024 * 1024}
-+        maxSize={hosted ? 100 * 1024 * 1024 : undefined}
-         maxFiles={1}
-         multiple={false}
-         onDrop={(files) => {
-@@ -54,14 +55,14 @@ export function UploadCard({
-           setMsg(
-             hosted
-               ? "Выбери один MP4 или MOV до 100 МиБ."
+-        maxFiles={1}
+-        multiple={false}
+-        onDrop={(files) => {
+-          if (files[0]) {
+-            setMsg("");
+-            fileSelect(files[0]);
+-          }
+-        }}
+-        onError={() =>
+-          setMsg(
+-            hosted
+-              ? "Выбери один MP4 или MOV до 100 МиБ."
 -              : "Выбери один файл MP4, MOV или WebM до 100 МиБ.",
-+              : "Выбери один файл MP4, MOV или WebM.",
-           )
-         }
-       >
+-          )
+-        }
+-      >
 -        {busy ? <LoaderCircle className="spin" /> : <Upload />}
 -        <b>{busy ? "Читаем исходник…" : "Выбрать файл"}</b>
-+        {busy ? <LoaderCircle className="spin" /> : <Video label="" set="bold" size={40}/>}
-+        <b>{busy ? "Читаем исходник…" : "Выбрать видео"}</b>
-         <small>
+-        <small>
 -          {hosted ? "MP4 или MOV · SDR" : "MP4, MOV, WebM"} · до 5 минут
-+          {hosted ? "MP4 или MOV · SDR · до 100 МиБ" : "MP4, MOV или WebM"} · до 10 минут
-         </small>
-       </Dropzone>
-       {msg && <p role="alert">{msg}</p>}
+-        </small>
+-      </Dropzone>
+-      {msg && <p role="alert">{msg}</p>}
++    <div {...getRootProps({ className: "mp-import", role: "presentation" })} data-dragging={isDragActive}>
++      <input {...getInputProps({ "aria-label": "Видеофайл" })} />
++      <div className="mp-import-body">
++        {!busy && recent.length ? <>
++          <h2>Из библиотеки</h2>
++          <div className="mp-import-grid">
++            {recent.map(item => <button key={item.id} aria-label={"Выбрать видео «" + item.name + "»"}
++              onClick={() => choose(item.file)}>
++              <img src={item.poster} alt="" />
++              {item.duration && <span>{Math.floor(item.duration / 60)}:{String(Math.floor(item.duration % 60)).padStart(2, "0")}</span>}
++            </button>)}
++          </div>
++        </> : <div className="mp-import-empty">
++          <div aria-hidden="true" onClick={busy ? undefined : open}><UploadArt grade={grade}/></div>
++          {busy ? <p role="status"><LoaderCircle className="spin" size={18}/>{step}</p> :
++            <p>{isDragActive ? "Отпусти, чтобы добавить видео" :
++              grade ? "Сравни цвет до и после, затем настрой силу коррекции" :
++                "Выбери запись, а затем задай стиль монтажа"}</p>}
++        </div>}
++      </div>
++      <div className="mp-actions">
++        {!busy && (msg || message) && <p className="st-error" role="alert">{msg || message}</p>}
++        {!busy && <p className="mp-formats">{formats} · до 10 минут</p>}
++        {busy ? <button className="mp-edit" onClick={cancel}>Отменить загрузку</button>
++              : <button className="mp-primary" onClick={open}>Выбрать видео</button>}
++      </div>
+     </div>
+   );
+ }
 diff --git a/frontend/src/studio/speech-analysis.ts b/frontend/src/studio/speech-analysis.ts
 new file mode 100644
 index 0000000..200b6c1
@@ -16436,10 +17649,81 @@ index 6d1edcc..6d3f7ce 100644
      worker.terminate();
      URL.revokeObjectURL(url);
 diff --git a/frontend/src/studio/studio-home.css b/frontend/src/studio/studio-home.css
-index c08674f..de7c2e6 100644
+index c08674f..8d458a5 100644
 --- a/frontend/src/studio/studio-home.css
 +++ b/frontend/src/studio/studio-home.css
-@@ -63,6 +63,7 @@ body:has(.ms-studio) {
+@@ -13,10 +13,10 @@ body:has(.ms-studio) {
+     var(--tg-safe-area-inset-bottom, 0px),
+     var(--ms-host-bottom, 0px)
+   );
+-  --ms-system-height: 114px;
++  --ms-system-height: env(safe-area-inset-top, 0px);
+ }
+ .ms-studio[data-telegram="false"] {
+-  --ms-bottom: max(34px, env(safe-area-inset-bottom, 0px));
++  --ms-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+ }
+ .ms-studio[data-telegram="true"] {
+   --ms-system-height: max(
+@@ -30,12 +30,26 @@ body:has(.ms-studio) {
+     )
+   );
+ }
++.ms-dashboard, .ms-viewer {
++  display: flex;
++  flex-direction: column;
++  height: var(--tg-viewport-height, 100dvh);
++}
++.ms-dashboard { padding-bottom: calc(68px + var(--ms-bottom)); }
++.ms-dashboard .ms-hero:before {
++  height: calc(var(--ms-system-height) + 154px);
++  background-size: cover;
++  background-position: center bottom;
++}
++.ms-dashboard .ms-hero-copy { padding-top: 48px; }
++.ms-dashboard .ms-hero p { color: #c4c4ca; max-width: 292px; line-height: 1.4; }
+ .ms-scroll {
+-  height: 100%;
++  min-height: 0;
++  flex: 1;
+   overflow: auto;
+   overscroll-behavior-y: contain;
+   scrollbar-width: none;
+-  padding-bottom: calc(68px + var(--ms-bottom) + 24px);
++  padding-bottom: 24px;
+ }
+ .ms-inset,
+ .ms-subpage {
+@@ -47,58 +61,129 @@ body:has(.ms-studio) {
+   gap: 8px;
+   margin-top: 32px;
+ }
+-.ms-subpage .ms-back,
+-.ms-subpage .ms-add {
+-  background: #1f1f1f;
++.ms-studio .ms-back {
++  align-self: flex-start;
++  display: inline-flex;
++  font: 500 15px/1.25 var(--ms-font);
++  min-height: 44px;
++  margin: 12px 0 0 -4px;
++  padding: 0 10px 0 0;
++  gap: 5px;
++  background: none;
++  border: none;
+   color: white;
+-  min-height: 40px;
+-  padding: 8px 14px;
++  box-shadow: none;
+   cursor: pointer;
+-  border-radius: 12px;
+-}
+-.ms-back img {
+-  transform: rotate(180deg);
+ }
++.ms-back img { transform: rotate(180deg); }
++.ms-subpage .ms-back + h1 { margin-top: 12px; }
+ .ms-subpage h1 {
    font: 600 24px/1.2 var(--ms-font);
    letter-spacing: -0.7px;
    margin: 20px 0;
@@ -16447,22 +17731,138 @@ index c08674f..de7c2e6 100644
  }
  .ms-subpage .ms-projects,
  .ms-subpage .ms-materials {
-@@ -87,12 +88,14 @@ body:has(.ms-studio) {
-   place-items: center;
-   min-height: 150px;
+   row-gap: 12px;
+ }
+-.ms-add {
+-  margin-bottom: 16px;
++.ms-library-action {
++  flex: none;
++  padding: 10px var(--ms-gutter) 16px;
+ }
+-.ms-desc,
+-.ms-notice {
+-  color: #bbb;
++.ms-studio .ms-add {
++  cursor: pointer;
++  width: 100%;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  gap: 7px;
++  background: var(--ms-primary);
++  font: 600 14px/1.25 var(--ms-font);
++  letter-spacing: -.01em;
++  color: white;
++  min-height: 52px;
++  border-radius: 18px;
++}
++.ms-add:disabled { opacity: .7; }
++.ms-add:active { filter: brightness(.9); }
++.ms-desc, .ms-notice {
++  color: #c4c4ca;
+   font: 400 14px/1.4 var(--ms-font);
+ }
+ .ms-notice {
+-  margin: 12px 18px;
++  margin: 6px var(--ms-gutter) 12px;
++  overflow-wrap: anywhere;
++  max-height: 24dvh;
++  overflow: auto;
+ }
+-.ms-detail {
+-  background: #141414;
+-  border-radius: 12px;
+-  padding: 16px;
+-  display: grid;
+-  place-items: center;
+-  min-height: 150px;
++.ms-no-projects { display: grid; gap: 24px; }
++.ms-viewer {
++  padding: var(--ms-system-height) var(--ms-gutter) max(16px, var(--ms-bottom));
  }
 -.ms-detail img {
-+.ms-detail img,
-+.ms-detail video {
++.ms-detail {
++  display: flex;
++  flex: 1 1 0;
++  min-height: 0;
++  align-items: center;
++  justify-content: center;
++  flex-direction: column;
++  gap: 16px;
++  margin: 0;
++  padding-block: 12px;
++}
++.ms-detail .ms-full-image, .ms-detail video {
    display: block;
-   max-height: 54dvh;
-   max-width: 100%;
+-  max-height: 54dvh;
+-  max-width: 100%;
++  max-height: 100%;
++  min-height: 0;
++  width: 100%;
    object-fit: contain;
++  border-radius: var(--ms-tile-radius);
  }
-+.ms-detail video { width:100%; min-width:0; border-radius:var(--ms-tile-radius); }
++.ms-detail .ms-full-image { width: auto; max-width: 100%; }
++.ms-detail video { height: 100%; }
  .ms-detail-font {
-   width: 156px;
+-  width: 156px;
+-}
+-.ms-detail p {
+-  font-size: 36px;
++  display: grid;
++  place-items: center;
++  width: 100%;
++  aspect-ratio: 1.15;
++  max-height: 56dvh;
++  border-radius: var(--ms-action-radius);
++  background: var(--ms-material);
++  overflow: hidden;
++}
++.ms-detail-font img { width: 42%; max-height: 80%; }
++.ms-detail-font p { font-size: clamp(26px,8.5vw,39px); line-height: 1.5; text-align:center; }
++.ms-detail figcaption {
++  font: 500 16px/1.4 var(--ms-font);
++  text-align: center;
++  overflow-wrap: anywhere;
++  overflow: auto;
  }
++.ms-dashboard .ms-material[data-kind=font] {
++  background: none;
++  display: flex;
++  align-items: center;
++  flex-direction: column;
++  gap: 6px;
++  overflow: visible;
++}
++.ms-dashboard .ms-material[data-kind=font]::before {
++  content: "";
++  background: var(--ms-material);
++  width: 100%;
++  flex: 1;
++  border-radius: var(--ms-tile-radius);
++}
++.ms-dashboard .ms-material small { position: static; max-width: 100%; }
++.ms-dashboard .ms-material .ms-font-mark { top: calc(50% - 11px); transform: translate(-50%, -50%); }
++.ms-dashboard .ms-subpage .ms-materials { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px 8px; }
++.ms-dashboard .ms-subpage .ms-material { height: auto; aspect-ratio: 1; }
++.ms-dashboard .ms-subpage .ms-material[data-kind=font] { aspect-ratio: auto; }
++.ms-dashboard .ms-subpage .ms-materials { grid-auto-rows: calc((min(100vw, 440px) - 2 * var(--ms-gutter) - 16px) / 3); }
++.ms-dashboard .ms-subpage .ms-material[data-kind=font] { height: 100%; }
++.ms-dashboard .ms-subpage .ms-font-mark { font-size: 24px; }
++.ms-dashboard .ms-subpage img.ms-font-mark { height: 17px; }
+ .ms-studio button:focus-visible {
+   outline: 2px solid #fff;
+   outline-offset: 2px;
+@@ -137,3 +222,9 @@ body:has(.ms-studio) {
+ .ms-project .ms-poster-empty{display:block;background:var(--ms-surface,#222226)}
+ 
+ .ms-empty{margin:8px 0 16px;color:#a6a6ab;font:400 13px/1.45 Inter,sans-serif}
++.ms-notice button {
++  min-height: 44px;
++  color: var(--ms-action-text);
++  font-weight: 500;
++  cursor: pointer;
++}
 diff --git a/frontend/src/studio/studio-materials.ts b/frontend/src/studio/studio-materials.ts
 index 9134a1f..6bbb99f 100644
 --- a/frontend/src/studio/studio-materials.ts
@@ -16641,6 +18041,125 @@ index 9134a1f..6bbb99f 100644
      };
      return { value, release };
    } catch (e) {
+diff --git a/frontend/src/studio/studio-profile.css b/frontend/src/studio/studio-profile.css
+new file mode 100644
+index 0000000..774a929
+--- /dev/null
++++ b/frontend/src/studio/studio-profile.css
+@@ -0,0 +1,113 @@
++.ms-profile {
++  --profile-secondary: rgb(255 255 255 / 68%);
++  font: 500 15px/1.35 var(--ms-font);
++  letter-spacing: -.015em;
++}
++.ms-profile-head {
++  display: flex;
++  align-items: center;
++  gap: 16px;
++  padding: 8px 0 28px;
++  overflow-wrap: anywhere;
++}
++.ms-profile-photo {
++  display: grid;
++  place-items: center;
++  flex: none;
++  width: clamp(68px, 20vw, 88px);
++  aspect-ratio: 1;
++  background: var(--ms-primary);
++  border-radius: 50%;
++  font-size: 24px;
++  font-weight: 600;
++  overflow: hidden;
++}
++.ms-profile-photo img {
++  width: 100%;
++  height: 100%;
++  object-fit: cover;
++}
++.ms-profile-head h2 {
++  display: -webkit-box;
++  -webkit-line-clamp: 2;
++  -webkit-box-orient: vertical;
++  overflow: hidden;
++  font: 600 20px/1.2 var(--ms-font);
++  letter-spacing: -.03em;
++}
++.ms-profile-head p {
++  margin-top: 5px;
++  font-weight: 400;
++  font-size: 14px;
++  color: var(--profile-secondary);
++}
++.ms-profile-edit {
++  flex: none;
++  display: grid;
++  place-items: center;
++  margin-left: auto;
++  width: 44px;
++  height: 44px;
++  border-radius: 15px;
++  background: var(--ms-action);
++}
++.ms-profile-row {
++  display: flex;
++  align-items: center;
++  width: 100%;
++  gap: 10px;
++  padding-block: 15px;
++  min-height: 60px;
++  border-top: 1px solid var(--ms-edge);
++}
++.ms-profile-row svg {
++  flex: none;
++}
++.ms-profile-row span {
++  margin-left: auto;
++  color: var(--profile-secondary);
++  font-weight: 400;
++  font-size: 14px;
++  text-align: right;
++  font-variant-numeric: tabular-nums;
++}
++.ms-profile-row .ms-profile-email {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.ms-profile-row .ms-profile-add { color: var(--ms-action-text); }
++.ms-profile-row img { opacity: .56; margin-left: -6px; flex: none; }
++.ms-profile button:active { opacity: .78; }
++.ms-profile form {
++  display: grid;
++  gap: 16px;
++  font: 400 14px/1.4 var(--ms-font);
++}
++.ms-profile form input {
++  display: block;
++  width: 100%;
++  min-height: 50px;
++  margin-top: 7px;
++  padding: 0 15px;
++  border-radius: var(--ms-tile-radius);
++  background: var(--ms-action);
++  caret-color: var(--ms-action-text);
++  font-size: 16px;
++  scroll-margin-block: 24px 120px;
++}
++.ms-profile form input::placeholder { color: rgb(255 255 255 / 60%); }
++.ms-profile form p { color: var(--profile-secondary); font-size: 13px; }
++.ms-profile form [role="alert"] { color: #ff9a94; }
++.ms-profile form div { display: flex; gap: 8px; }
++.ms-profile form button {
++  flex: 1;
++  min-height: 50px;
++  background: var(--ms-action);
++  border-radius: 16px;
++  font-weight: 500;
++}
++.ms-profile form button[type="submit"] {
++  flex: 1.6;
++  background: var(--ms-primary);
++}
 diff --git a/frontend/src/studio/studio.css b/frontend/src/studio/studio.css
 index 5caa42e..f22d1fc 100644
 --- a/frontend/src/studio/studio.css
@@ -16835,10 +18354,10 @@ index 0000000..bd20a1f
 +}
 diff --git a/frontend/src/studio/text-inspector.css b/frontend/src/studio/text-inspector.css
 new file mode 100644
-index 0000000..bc3b296
+index 0000000..8526ebd
 --- /dev/null
 +++ b/frontend/src/studio/text-inspector.css
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,165 @@
 +@font-face {
 +  font-family: Geist;
 +  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2");
@@ -16970,10 +18489,9 @@ index 0000000..bc3b296
 +.me-alignment { display: flex; gap: 8px; margin-left: auto; }
 +.me-text-dock .me-inspector-body label.me-range {
 +  position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center;
-+  padding: 20px 0; margin: 0; gap: 0; color: white; font: inherit;
++  padding: 20px 0 0; margin: 0; gap: 0; color: white; font: inherit;
 +}
 +.me-text-dock .me-range output { position: static; color: white; grid-column: 2; }
-+.me-editor .me-text-dock .me-range input[type="range"] { grid-column: 1/-1; height: 24px; min-height: 24px; margin: 2px 0 -10px; }
 +.me-text-dock .me-range input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 99px; background: linear-gradient(to right,var(--me-primary) var(--range-fill),var(--text-control) var(--range-fill)); }
 +.me-text-dock .me-range input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -6px; background: white; }
 +.me-text-dock .me-range input[type="range"]::-moz-range-track { height: 4px; background: var(--text-control); border-radius: 99px; }
@@ -17235,6 +18753,57 @@ index 0000000..cbcaf9e
 +  }
 +  return [boxW*fit,boxH*fit];
 +}
+diff --git a/frontend/src/studio/upload-art.tsx b/frontend/src/studio/upload-art.tsx
+new file mode 100644
+index 0000000..0c2778b
+--- /dev/null
++++ b/frontend/src/studio/upload-art.tsx
+@@ -0,0 +1,45 @@
++// The same frame appears in both flows. Grading compares two versions of the frame.
++export function UploadArt({ grade }: { grade: boolean }) {
++  return <svg viewBox="0 0 240 208" className="mp-art" fill="none" aria-hidden="true">
++    <defs>
++      <linearGradient id="sky" x2="0" y2="1">
++        <stop stopColor="#382092"/><stop offset=".33" stopColor="#9b39c7"/><stop offset=".6" stopColor="#ff589d"/>
++        <stop offset=".77" stopColor="#ffb57d"/><stop offset="1" stopColor="#ec6e99"/>
++      </linearGradient>
++      <linearGradient id="flatSky" x2="0" y2="1">
++        <stop stopColor="#4a475b"/><stop offset=".66" stopColor="#b699ae"/><stop offset=".87" stopColor="#ddbcad"/>
++      </linearGradient>
++      <linearGradient id="back-poster" x2="1" y2="1">
++        <stop stopColor="#4948ae"/><stop offset="1" stopColor="#15152a"/>
++      </linearGradient>
++      <clipPath id="window"><rect x="61" y="12" width="118" height="180" rx="19"/></clipPath>
++      <clipPath id="ungraded"><path d="M60 10h60v184H60z"/></clipPath>
++      <path id="hills" d="M60 138 76 128 90 132 107 120 121 126 148 109 160 112 179 98V193H60Z"/>
++      <path id="ridge" d="M60 116 75 123 90 137 105 141 120 153 148 143 179 127V194H60Z"/>
++      <path id="shore" d="M60 139 80 146 99 161 110 164 138 156 179 137V194H60Z"/>
++      <path id="river" d="M108 157c9 0 29 1 24 6-4 4-23 4-20 8 3 4 35 5 41 22H89c6-11 38-9 13-19-24-9 52-11 6-17"/>
++    </defs>
++    {!grade && <>
++      <rect x="41" y="37" width="105" height="145" rx="17" fill="url(#back-poster)" transform="rotate(-17 94 109)"/>
++      <rect x="94" y="37" width="105" height="145" rx="17" fill="#6e2668" transform="rotate(17 146 109)"/>
++    </>}
++    <g clipPath="url(#window)">
++      {[false, ...(grade ? [true] : [])].map(flat => <g key={String(flat)} clipPath={flat ? "url(#ungraded)" : undefined}>
++        <rect x="60" y="10" width="120" height="184" fill={flat ? "url(#flatSky)" : "url(#sky)"}/>
++        <circle cx="128" cy="111" r="31" fill={flat ? "#ded6c9" : "#ffdaac"}/>
++        <use href="#hills" fill={flat ? "#85748c" : "#b53c8f"}/>
++        <use href="#ridge" fill={flat ? "#554c62" : "#52226f"}/>
++        <use href="#shore" fill={flat ? "#322f43" : "#1d1043"}/>
++        <use href="#river" fill={flat ? "#ad8399" : "#ff7fa8"}/>
++      </g>)}
++    </g>
++    {grade ? <>
++      <path d="M120 7v191" stroke="white" strokeWidth="2" strokeLinecap="round"/>
++      <circle cx="120" cy="103" r="14" fill="white"/>
++      <path d="m115 100-3 3 3 3m10-6 3 3-3 3" stroke="#38234b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
++    </> : <>
++      <circle cx="120" cy="101" r="23" fill="#180837" fillOpacity=".56"/>
++      <path d="M114 93.5q0-4 3.5-2l12.5 7.3q3.5 2.2 0 4.4l-12.5 7.3q-3.5 2-3.5-2Z" fill="white"/>
++    </>}
++  </svg>;
++}
 diff --git a/frontend/src/studio/useClipCrop.ts b/frontend/src/studio/useClipCrop.ts
 new file mode 100644
 index 0000000..ca2fcd8
@@ -17470,13 +19039,14 @@ index 0000000..a7857f5
 +}
 diff --git a/frontend/src/studio/useTelegram.ts b/frontend/src/studio/useTelegram.ts
 new file mode 100644
-index 0000000..c17cece
+index 0000000..7a57d10
 --- /dev/null
 +++ b/frontend/src/studio/useTelegram.ts
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,178 @@
 +import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 +
 +type WebApp = {
++  initDataUnsafe?: { user?: { id?: number; first_name?: string; last_name?: string; username?: string; photo_url?: string } };
 +  initData?: string;
 +  platform?: string;
 +  isFullscreen?: boolean;
@@ -17497,6 +19067,14 @@ index 0000000..c17cece
 +    offClick: (cb: () => void) => void;
 +  };
 +};
++// Some clients expose SDK methods they cannot execute. Check each feature,
++// including the in-app back fallback, independently of platform and version strings.
++function invoke(action: () => void) {
++  try { action(); return true; } catch { return false; }
++}
++function supports(api: WebApp, version: string) {
++  try { return api.isVersionAtLeast?.(version) !== false; } catch { return false; }
++}
 +function webApp() {
 +  return (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram
 +    ?.WebApp;
@@ -17566,8 +19144,8 @@ index 0000000..c17cece
 +    if (!host || !api) return;
 +    const root = document.documentElement;
 +    root.classList.add("tg-studio");
-+    const fallback = () => api.expand?.();
-+    api.onEvent?.("fullscreenFailed", fallback);
++    const fallback = () => { invoke(() => api.expand?.()); };
++    invoke(() => api.onEvent?.("fullscreenFailed", fallback));
 +    const sync = () => {
 +      for (const side of ["top", "bottom"] as const) {
 +        document.documentElement.style.setProperty(
@@ -17578,31 +19156,31 @@ index 0000000..c17cece
 +        );
 +      }
 +    };
-+    api.expand?.();
-+    if (api.isVersionAtLeast?.("7.7") !== false) api.disableVerticalSwipes?.();
-+    if (api.isVersionAtLeast?.("8.0") !== false && /^(ios|android|android_x)$/.test(api.platform ?? "")) {
-+      api.setHeaderColor?.("#000000");
-+      if (!api.isFullscreen) api.requestFullscreen?.();
++    fallback();
++    if (supports(api, "7.7")) invoke(() => api.disableVerticalSwipes?.());
++    if (supports(api, "8.0") && /^(ios|android|android_x)$/.test(api.platform ?? "")) {
++      invoke(() => api.setHeaderColor?.("#000000"));
++      if (!api.isFullscreen) invoke(() => api.requestFullscreen?.());
 +    }
-+    api.ready?.();
++    invoke(() => api.ready?.());
 +    sync();
 +    for (const e of [
 +      "safeAreaChanged",
 +      "contentSafeAreaChanged",
 +      "fullscreenChanged",
 +    ])
-+      api.onEvent?.(e, sync);
++      invoke(() => api.onEvent?.(e, sync));
 +    return () => {
 +      root.classList.remove("tg-studio");
 +      root.style.removeProperty("--ms-host-top");
 +      root.style.removeProperty("--ms-host-bottom");
-+      api.offEvent?.("fullscreenFailed", fallback);
++      invoke(() => api.offEvent?.("fullscreenFailed", fallback));
 +      for (const e of [
 +        "safeAreaChanged",
 +        "contentSafeAreaChanged",
 +        "fullscreenChanged",
 +      ])
-+        api.offEvent?.(e, sync);
++        invoke(() => api.offEvent?.(e, sync));
 +    };
 +  }, [api, host]);
 +  return createElement(Telegram.Provider, { value: { host, api } }, children);
@@ -17613,22 +19191,35 @@ index 0000000..c17cece
 +  const callback = useRef(onBack);
 +  callback.current = onBack;
 +  const showBack = !!onBack;
++  const [bound, setBound] = useState<WebApp>();
 +  useEffect(() => {
 +    const back = api?.BackButton;
-+    if (!host || !back) return;
++    setBound(undefined);
++    if (!host || !api || !back || !supports(api, "6.1")) return;
 +    if (!showBack) {
-+      back.hide();
++      invoke(() => back.hide());
 +      return;
 +    }
-+    const handle = () => callback.current?.();
-+    back.show();
-+    back.onClick(handle);
-+    return () => {
-+      back.offClick(handle);
-+      back.hide();
-+    };
++    if (![back.show, back.hide, back.onClick, back.offClick].every(fn => typeof fn === "function")) return;
++    let live = true;
++    const handle = () => { if (live) callback.current?.(); };
++    function release() {
++      live = false;
++      invoke(() => back!.offClick(handle));
++      invoke(() => back!.hide());
++    }
++    if (!invoke(() => back.onClick(handle)) || !invoke(() => back.show())) {
++      release();
++      return;
++    }
++    setBound(api);
++    return release;
 +  }, [showBack, api, host]);
-+  return host;
++  return {
++    host, nativeBack: !!api && api === bound && showBack,
++    // Telegram user data is for display only. Server access always uses validated initData.
++    user: host ? api?.initDataUnsafe?.user : undefined,
++  };
 +}
 diff --git a/frontend/src/studio/vad-model.json b/frontend/src/studio/vad-model.json
 new file mode 100644
@@ -19663,6 +21254,394 @@ index 0000000..109a70a
 +        with pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH")) as browser:
 +            for scenario in ("success", "fail", "grade_fail", "plan_fail", "off", "disabled"):
 +                run(browser, sys.argv[1], source, scenario)
+diff --git a/frontend/tests/profile.py b/frontend/tests/profile.py
+new file mode 100644
+index 0000000..6a97377
+--- /dev/null
++++ b/frontend/tests/profile.py
+@@ -0,0 +1,107 @@
++"""Exercise profile edits and per-account persistence without Telegram or a backend.
++
++Run: CHROMIUM_PATH=/usr/bin/chromium python tests/profile.py <url> [chromium|webkit]
++"""
++import os
++import re
++import sys
++from pathlib import Path
++
++from playwright.sync_api import expect, sync_playwright
++
++
++TELEGRAM = """
++const first = localStorage.getItem("test-account") !== "2";
++window.Telegram = { WebApp: {
++  initData:'fixture', platform:'ios',
++  initDataUnsafe: { user: first ? {
++    id: 101, first_name:'Никита', last_name:'Савельев', username:'nick_spb',
++    photo_url: 'https://t.me/i/userpic/320/test'
++  } : { id: 102, username:'alexa' } },
++  contentSafeAreaInset: {top:48}, safeAreaInset: {bottom:24},
++}};
++"""
++
++
++def check(url, engine="chromium"):
++    args = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with sync_playwright() as pw, getattr(pw, engine).launch(**args) as browser:
++        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
++        page.add_init_script(TELEGRAM)
++        page.set_default_timeout(12000)
++        page.route("https://t.me/i/userpic/**", lambda route: route.abort())
++        errors = []
++        page.on("pageerror", lambda e: errors.append(str(e)))
++
++        def button(name):
++            return page.get_by_role("button", name=name, exact=True)
++
++        def open_profile():
++            page.goto(url, wait_until="networkidle")
++            button("Профиль").tap()
++            expect(page.get_by_role("heading", name="Профиль")).to_be_visible()
++            assert not button("Назад").count()
++
++        def snapshot(name):
++            if os.getenv("PROFILE_SHOTS"):
++                page.screenshot(path=Path(os.environ["PROFILE_SHOTS"], engine + "-" + name + ".png"))
++
++        open_profile()
++        expect(page.locator(".ms-profile-photo")).to_have_text("НС")
++        expect(page.locator(".ms-profile-head")).to_contain_text("@nick_spb")
++        projects = page.get_by_role("button", name=re.compile(r"Проекты\s*0$"))
++        expect(projects).to_be_visible()
++        snapshot("main")
++        projects.tap()
++        expect(page.get_by_role("heading", name="Проекты", exact=True)).to_be_visible()
++        button("Назад").tap()
++        button("Изменить профиль").tap()
++        name = page.get_by_role("textbox", name="Имя")
++        email = page.get_by_role("textbox", name="Почта")
++        expect(name).to_have_value("Никита Савельев")
++        name.fill("Никита")
++        email.fill("not-an-email")
++        button("Сохранить").tap()
++        expect(page.get_by_role("alert")).to_be_visible()
++        expect(email).to_be_focused()
++        email.fill("test@example.com")
++        snapshot("edit")
++        button("Сохранить").tap()
++        expect(page.locator(".ms-profile-email")).to_have_text("test@example.com")
++        page.reload(wait_until="networkidle")
++        button("Профиль").tap()
++        expect(page.locator(".ms-profile-email")).to_have_text("test@example.com")
++        expect(page.locator(".ms-profile-head h2")).to_have_text("Никита")
++        page.locator(".ms-profile-email").tap()
++        expect(email).to_be_focused()
++        email.fill("")
++        button("Отмена").tap()
++        expect(page.locator(".ms-profile-email")).to_have_text("test@example.com")
++
++        page.set_viewport_size({"width": 320, "height": 568})
++        button("Изменить профиль").tap()
++        name.fill("А" * 64)
++        email.fill("long-address-for-the-smallest-screen@example.com")
++        button("Сохранить").tap()
++        expect(page.locator(".ms-profile-email")).to_be_visible()
++        assert page.locator(".ms-scroll").evaluate("el => el.scrollWidth <= el.clientWidth")
++        snapshot("narrow")
++
++        page.evaluate("localStorage.setItem('test-account', '2')")
++        page.reload(wait_until="networkidle")
++        button("Профиль").tap()
++        expect(page.locator(".ms-profile-head h2")).to_have_text("@alexa")
++        assert not page.locator(".ms-profile-email").count()
++        page.evaluate("() => {Storage.prototype.setItem=()=>{throw new Error('blocked')}}")
++        button("Изменить профиль").tap()
++        name.fill("Александра")
++        button("Сохранить").tap()
++        expect(page.get_by_role("alert")).to_contain_text("Не удалось сохранить")
++        button("Отмена").tap()
++        expect(page.locator(".ms-profile-head h2")).to_have_text("@alexa")
++        assert not errors, errors
++        print(engine, "profile, project navigation, account boundaries and validation passed")
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
+diff --git a/frontend/tests/range-drag.py b/frontend/tests/range-drag.py
+new file mode 100644
+index 0000000..0c2f8c2
+--- /dev/null
++++ b/frontend/tests/range-drag.py
+@@ -0,0 +1,118 @@
++"""Exercise native sliders in both mobile engines.
++CHROMIUM_PATH=/usr/bin/chromium python tests/range-drag.py <studio URL> [chromium|webkit]
++"""
++import os
++import re
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(page, engine, source):
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    def slider(name):
++        return page.get_by_role("slider", name=name, exact=True)
++
++    def drag(x, y, dx, dy):
++        # Mobile Chromium supports trusted touch drags. Playwright's WebKit
++        # only exposes native taps and mouse drags on the mobile viewport.
++        if engine == "chromium":
++            cdp = page.context.new_cdp_session(page)
++            for i in range(8):
++                pt = {"x": x + dx * i / 7, "y": y + dy * i / 7, "id": 1}
++                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove" if i else "touchStart", "touchPoints": [pt]})
++            cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
++            cdp.detach()
++        else:
++            page.mouse.move(x, y)
++            page.mouse.down()
++            page.mouse.move(x + dx, y + dy, steps=7)
++            page.mouse.up()
++
++    def move(name, undo=False):
++        control = slider(name)
++        control.scroll_into_view_if_needed()
++        expect(control).to_be_in_viewport(ratio=.98)
++        before = control.input_value()
++        box = control.bounding_box()
++        assert box["height"] >= 44, (name, box)
++        lo, hi = control.evaluate("e => [+e.min, +e.max]")
++        ratio = (float(before) - lo) / (hi - lo)
++        x = box["x"] + 8 + (box["width"] - 16) * ratio
++        y = box["y"] + box["height"] / 2
++        # Miss the visible 16 px thumb, but stay within the 44 px hit area.
++        direction = 1 if ratio < .6 else -1
++        drag(x, y - 18, direction * 105, 38)
++        expect(control).not_to_have_value(before)
++        assert direction * (float(control.input_value()) - float(before)) > .2 * (hi - lo), name
++        if undo:
++            button("Отменить").tap()
++            expect(control).to_have_value(before)
++        print(engine, name, "passed", flush=True)
++
++    errors = []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    button("Загрузить ролик").tap()
++    page.locator("input[type=file]").set_input_files(source)
++    button("Коллаж").tap()
++    button("Настроить стиль").tap()
++    move("Приближение")
++    page.reload()
++    page.get_by_role("button", name=re.compile("цветокор", re.I)).tap()
++    page.locator("input[type=file]").set_input_files(source)
++    move("Сила коррекции")
++    button("Вручную").tap()
++    move("Экспозиция")
++    button("Готово").tap()
++    button("Звук").tap()
++    move("Громкость голоса", undo=True)
++    button("Закрыть панель").tap()
++    button("Медиа").tap()
++    button("Кот").tap()
++    button("Положение").tap()
++    move("По горизонтали", undo=True)
++    move("По вертикали", undo=True)
++    page.set_viewport_size({"width": 320, "height": 568})
++    track = slider("По горизонтали")
++    before = track.input_value()
++    if engine == "chromium":
++        box = track.bounding_box()
++        drag(box["x"] + 80, box["y"] + 22, 4, -105)
++        page.wait_for_function("document.querySelector('.me-inspector-body').scrollTop > 30")
++        expect(track).to_have_value(before)
++    opacity = slider("Непрозрачность")
++    opacity.scroll_into_view_if_needed()
++    expect(opacity).to_be_in_viewport(ratio=.98)
++    expect(button("Готово")).to_be_in_viewport(ratio=.98)
++    box = opacity.bounding_box()
++    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + 39)
++    expect(opacity).to_have_value("50")
++    opacity.press("ArrowRight")
++    expect(opacity).to_have_value("51")
++    button("Готово").tap()
++    button("Назад").tap()
++    page.set_viewport_size({"width": 390, "height": 844})
++    button("Текст").tap()
++    button("Добавить текст").tap()
++    button("Стиль").tap()
++    move("Размер текста", undo=True)
++    assert not errors, errors
++
++
++if __name__ == "__main__":
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as folder:
++        source = Path(folder, "clip.mp4")
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=144x256:r=24:d=2",
++                        "-threads", "1", str(source)], check=True)
++        engine = sys.argv[2] if len(sys.argv) > 2 else "chromium"
++        launch = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++        with getattr(pw, engine).launch(**launch) as browser:
++            page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
++            page.set_default_timeout(12000)
++            page.goto(sys.argv[1])
++            verify(page, engine, source)
+diff --git a/frontend/tests/reaction-overlay.py b/frontend/tests/reaction-overlay.py
+new file mode 100644
+index 0000000..2669a11
+--- /dev/null
++++ b/frontend/tests/reaction-overlay.py
+@@ -0,0 +1,145 @@
++"""Exercise an actual generated reaction when an iOS file-picker suspends the source.
++Run against Vite: python tests/reaction-overlay.py http://localhost:5173/ [chromium|webkit]
++"""
++import base64
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def seed(page, movie):
++    # Use the real stock sticker and label. Skip speech and regenerate no IDs
++    # after saving, so the editor exercises the old indexedDB project path.
++    page.evaluate("""async movie => {
++      const {accents} = await import('/src/studio/montage-styles.ts');
++      const {makeLayer} = await import('/src/studio/layers.ts');
++      const db = await new Promise((ok, fail) => {
++        const r = indexedDB.open('montazhnaya-v1', 1);
++        r.onupgradeneeded = () => r.result.createObjectStore('projects', {keyPath:'id'});
++        r.onsuccess = () => ok(r.result);
++        r.onerror = () => fail(r.error);
++      });
++      const project = {id:'meme', name:'Реакция', updated:Date.now(), poster:'', duration:3, light:.5,
++        demo:false, byteMedia:true, file:{bytes:Uint8Array.from(atob(movie), c=>c.charCodeAt(0)).buffer,
++          type:'video/mp4'}, rules:{captions:true}, edit:{clips:[{id:'one',start:.4,end:2.7,text:''}],
++          zoom:1, pan:{x:0,y:0}, look:'Оригинал', caption:{x:50,y:76}, animation:'Без анимации'}};
++      const stats = {low:.1,mid:.4,high:.8,face:null,rg:1,bg:1,neutrals:.26,sat:.3,hist:Array(8).fill(.125)};
++      project.edit.gradePlan = {style:"natural",strength:1,analysis:{points:[{time:.5,scene:0,stats}],
++          frames:[],suggestion:"natural",reason:"ok"}};
++      const cue = {...makeLayer('caption',.55,1.8),text:'Пример',anchor:'one'};
++      project.edit.layers = [cue,...accents('meme',cue,2.1,0)];
++      await new Promise((ok, fail) => {
++        const tx = db.transaction('projects','readwrite');
++        tx.objectStore('projects').put(project);
++        tx.oncomplete = ok;
++        tx.onabort = fail;
++      });
++      db.close();
++    }""", base64.b64encode(movie.read_bytes()).decode())
++
++
++def check(page, folder):
++    movie, pic = folder / 'test.mp4', folder / 'replacement.png'
++    for f, pattern in [(movie, 'color=navy:s=144x256:r=24:d=3'), (pic, 'color=lime:s=96x96:d=0.03')]:
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", pattern,
++                        "-threads", "1", str(f)], check=True)
++    seed(page, movie)
++    errors = []
++    page.on('pageerror', lambda e: errors.append(str(e)))
++
++    def button(label):
++        return page.get_by_role('button', name=label, exact=True)
++
++    def pixel(x, color):
++        page.wait_for_function("""([x,color]) => {
++          const canvas = document.querySelector('.me-frame canvas');
++          if (!canvas) return false;
++          const [r,g,b,a] = canvas.getContext('2d').getImageData(x,240,1,1).data;
++          if (a !== 255) return false;
++          if (color==='green') return g>210 && r<40 && b<40;
++          if (color==='black') return r<30 && g<30 && b<30;
++          return b>85 && g<45 && r<45;
++        }""", arg=[x, color], timeout=10000)
++
++    def edit_sticker():
++        page.reload()
++        button('Открыть проект «Реакция»').tap()
++        page.wait_for_function("() => document.querySelector('.me-video')?.readyState >= 2 && !document.querySelector('.me-play').disabled")
++        page.locator('.me-extra-track .me-cue.extra').first.tap()
++        button('Изменить').tap()
++        page.locator('.me-selection').wait_for()
++
++    edit_sticker()
++    pixel(405, "black")
++    button("Заменить").tap()
++    with page.expect_file_chooser() as picker:
++        button("Загрузить").tap()
++    # While the native picker is open simulate HAVE_METADATA. Changes to
++    # preview layers must stay visible before a new video frame is decoded.
++    page.evaluate("""() => Object.defineProperty(document.querySelector('.me-video'),'readyState',
++        {configurable:true,value:1}).readyState""")
++    picker.value.set_files(pic)
++    expect(page.locator('.me-current-media strong')).to_contain_text("replacement")
++    pixel(405, "green")
++    button("Отменить").tap()
++    pixel(405, "black")
++    page.locator(".me-current-media img").evaluate("img => img.decode()")
++    button("Повторить").tap()
++    pixel(405, "green")
++    button('Положение').tap()
++    slider = page.get_by_role('slider', name='По горизонтали')
++    slider.fill('25')
++    pixel(405, "navy")
++    pixel(135, "green")
++    box = page.locator('.me-selection').bounding_box()
++    x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
++    page.mouse.move(x, y)
++    page.mouse.down()
++    page.mouse.move(x+55, y+44, steps=8)
++    page.mouse.up()
++    assert float(slider.input_value()) > 40
++    button('Отменить').tap()
++    pixel(135, "green")
++    page.evaluate("() => delete document.querySelector('.me-video').readyState")
++    button('Воспроизвести').tap()
++    page.wait_for_function("() => document.querySelector('.me-video').currentTime >= 2.25")
++    slider.fill('30')
++    pixel(162, "green")
++    button("Готово").tap()
++    button("В студию").tap()
++    button("Загрузить ролик").wait_for()
++    edit_sticker()
++    pixel(162, "green")
++    pixel(405, "navy")
++    button("Готово").tap()
++    button("Экспорт").tap()
++    button("540p").tap()
++    button("Экспортировать").tap()
++    button("Скачать MP4").wait_for(timeout=120000)
++    with page.expect_download() as job:
++        button("Скачать MP4").tap()
++    out = folder / "export.mp4"
++    job.value.save_as(out)
++    rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "0.5", "-i", str(out), "-frames:v", "1",
++                                   "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
++    assert len(rgb) == 540*960*3
++    for x in (162, 405):
++        offset = (240*540+x)*3
++        r, g, b = rgb[offset:offset+3]
++        assert (g>180 and r<60 and b<60) if x==162 else (b>80 and g<50 and r<50), (x, r, g, b)
++    assert not errors, errors
++
++
++if __name__ == "__main__":
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as folder:
++        name = sys.argv[2] if len(sys.argv)>2 else "chromium"
++        args = {"executable_path": os.environ["CHROMIUM_PATH"]} if name == 'chromium' and os.getenv('CHROMIUM_PATH') else {}
++        with getattr(pw, name).launch(**args) as browser:
++            page = browser.new_page(viewport={'width':390,'height':844}, is_mobile=True, has_touch=True)
++            page.goto(sys.argv[1].rstrip('/') + '/studio.html')
++            check(page, Path(folder))
++            print(name, "reaction replacement, movement, undo, playback, reopening and decoded export passed")
 diff --git a/frontend/tests/result-screen.py b/frontend/tests/result-screen.py
 new file mode 100644
 index 0000000..6131afd
@@ -19771,6 +21750,407 @@ index 0000000..6131afd
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
+diff --git a/frontend/tests/studio-navigation.py b/frontend/tests/studio-navigation.py
+new file mode 100644
+index 0000000..3d6ebc5
+--- /dev/null
++++ b/frontend/tests/studio-navigation.py
+@@ -0,0 +1,121 @@
++"""Check studio navigation, media viewer, primary import buttons, and Telegram BackButton fallback.
++CHROMIUM_PATH=/usr/bin/chromium python tests/studio-navigation.py <url> [chromium|webkit]
++"""
++import os
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(browser, url, host, sources):
++    native = host in ("android", "ios", "tdesktop")
++    page = browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
++    page.set_default_timeout(12000)
++    errors = []
++    page.on("pageerror", lambda error: errors.append(str(error)))
++    if host != "browser":
++        page.add_init_script("""{
++          const platform = '%s';
++          window.visible = false;
++          window.Telegram = { WebApp: { initData:'tg', platform, safeAreaInset:{top:24,bottom:16},
++            contentSafeAreaInset:{top:48}, isVersionAtLeast:() => platform !== 'legacy',
++            BackButton: {
++              onClick(fn) { window.handler = fn; },
++              offClick(fn) { if (fn === window.handler) window.handler = null; },
++              show() { if (['broken','legacy'].includes(platform)) throw Error('Unsupported'); window.visible = true; },
++              hide() { window.visible = false; }
++            }
++          }};
++        }""" % host)
++    page.goto(url, wait_until="networkidle")
++
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    def back():
++        expect(button("Назад")).to_have_count(0 if native else 1)
++        if native:
++            page.wait_for_function("() => window.visible && typeof window.handler === 'function'")
++            page.evaluate("window.handler()")
++        else:
++            button("Назад").tap()
++
++    def root():
++        expect(button("Назад")).to_have_count(0)
++        if native:
++            page.wait_for_function("() => !window.visible")
++
++    def fits():
++        assert page.evaluate("""() => [...document.querySelectorAll('.ms-studio,.ms-scroll,main,.mp-actions')]
++            .every(el => el.scrollWidth <= el.clientWidth + 1)""")
++
++    page.get_by_role("heading", name="Монтаж и цветокор").wait_for()
++    root()
++    button("Открыть раздел «Проекты»").tap()
++    page.get_by_role("heading", name="Проекты").wait_for()
++    back()
++    button("Профиль").tap()
++    root()
++    button("Библиотека").tap()
++    root()
++    add = button("Добавить материал")
++    expect(add).to_be_in_viewport(ratio=.99)
++    box = add.bounding_box()
++    tab = page.locator("nav").bounding_box()
++    assert abs(box["x"] + box["width"]/2 - 160) < 1 and box["y"] + box["height"] <= tab["y"]
++    assert add.evaluate("el => getComputedStyle(el).fontSize") == "14px"
++    button("Открыть материал «Кот»").tap()
++    expect(page.locator("nav,figcaption")).to_have_count(0)
++    expect(page.locator(".ms-full-image")).to_be_in_viewport(ratio=.99)
++    fits()
++    back()
++    button("Открыть материал «Druk Wide Cyr»").tap()
++    expect(page.locator("figcaption")).to_have_text("Druk Wide Cyr")
++    back()
++    if host in ("browser", "ios"):
++        for asset in sources:
++            with page.expect_file_chooser() as picker:
++                add.tap()
++            picker.value.set_files(asset)
++            button("Открыть материал «" + asset.stem + "»").tap()
++            expect(page.locator("nav,figcaption")).to_have_count(0)
++            if asset.suffix == ".mp4":
++                page.locator("video").evaluate("async v => {v.muted=true; await v.play()}")
++                page.wait_for_function("document.querySelector('video').currentTime > .1")
++            else:
++                page.wait_for_function("document.querySelector('.ms-full-image').naturalWidth > 0")
++            fits()
++            back()
++        root()
++    button("Студия").tap()
++    for label in ["ИИ цветокор", "Загрузить ролик"]:
++        button(label).tap()
++        expect(button("Выбрать видео")).to_be_in_viewport(ratio=.99)
++        fits()
++        if host in ("browser", "ios") and label == "Загрузить ролик":
++            button("Выбрать видео «Видео»").tap()
++            button("Смонтировать").wait_for()
++            back()
++            button("Выбрать видео").wait_for()
++        back()
++        button("Загрузить ролик").wait_for()
++        root()
++    assert not errors, errors
++    print(host, "OK", flush=True)
++    page.close()
++
++
++if __name__ == "__main__":
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
++        engine = sys.argv[2] if len(sys.argv) > 2 else "chromium"
++        args = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++        sources = [Path(tmp, "Анимация.gif"), Path(tmp, "Видео.mp4")]
++        for asset in sources:
++            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=180x320:r=8:d=2",
++                            "-pix_fmt", "yuv420p", "-threads", "1", str(asset)], check=True)
++        with getattr(pw, engine).launch(**args) as browser:
++            for host in ("browser", "ios", "android", "tdesktop", "legacy", "broken"):
++                verify(browser, sys.argv[1], host, sources)
+diff --git a/frontend/tests/studio-recovery.py b/frontend/tests/studio-recovery.py
+new file mode 100644
+index 0000000..36f20b0
+--- /dev/null
++++ b/frontend/tests/studio-recovery.py
+@@ -0,0 +1,136 @@
++"""Check cancellation, retry and failed exports in the studio against a mock API.
++CHROMIUM_PATH=/usr/bin/chromium python tests/studio-recovery.py URL [chromium|webkit]
++"""
++import os
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++from urllib.parse import urlsplit
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(browser, url, video, stale):
++    page = browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
++    page.set_default_timeout(12000)
++    page.add_init_script("""window.Telegram = { WebApp:{ initData:'test', platform:'android',
++        BackButton: {show(){}, hide(){}, onClick(fn){window.back=fn}, offClick(){window.back=null}} }};
++        Object.defineProperty(window,'sessionStorage',{get(){throw Error('Storage disabled')}})""")
++    errors, requests = [], []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    jobs = [dict(id="latest", kind="render", status="failed", revision=2, progress=0,
++                 mode="full", error="processing_error"),
++            dict(id="old", kind="render", status="done", revision=1, progress=100, mode="full")]
++    draft = dict(name="Клип", updated=2, poster="", duration=2, light=.5, engine="manual",
++                 edit=dict(clips=[dict(id="c", start=0, end=2, text="")], layers=[],
++                           caption=dict(x=50, y=76), zoom=1, pan=dict(x=0, y=0),
++                           animation="Без анимации", look="Оригинал"), rules={})
++    wait = True
++    limit = False
++
++    def serve(route):
++        req = route.request
++        address = urlsplit(req.url)
++        path = address.path
++        if address.scheme in ("blob", "data"):
++            return route.continue_()
++        if address.netloc != urlsplit(url).netloc:
++            return route.abort()
++        if req.resource_type == "document":
++            response = route.fetch()
++            return route.fulfill(response=response, body=response.text().replace(
++                "<head>", '<head><meta name="yapme-server" content="1">', 1))
++        if not path.startswith("/api/"):
++            return route.continue_()
++        requests.append(path)
++        if path == "/api/login":
++            if not stale and requests.count(path) == 1:
++                return route.fulfill(status=503, json={})
++            data = dict(access_token="test")
++        elif path == "/api/studio/session":
++            data = dict(uid=1, pilot=True)
++        elif path == "/api/studio/catalog":
++            data = [dict(id="x", poster="", title="Клип", updated=2, duration=2,
++                         uploaded=True, ready=True, job=jobs[0])] if stale else []
++        elif path.endswith("/draft"):
++            data = dict(mode="full", uploaded=stale, revision=2 if stale else 0,
++                        jobs=jobs if stale else [], draft=draft if stale else None)
++        elif path.endswith("/source"):
++            return route.fulfill(path=video, content_type="video/mp4")
++        elif path.endswith("/latest/status"):
++            data = jobs[0]
++        elif path == "/api/projects":
++            data = dict(id="x")
++        elif "/uploading/" in path:
++            data = {}
++        elif "/chunks/" in path:
++            data = dict(received=video.stat().st_size)
++        elif path.endswith("/jobs/inspect"):
++            data = dict(id="v")
++        elif path.endswith("/jobs/v"):
++            data = dict(status="running" if wait else "done")
++        elif path.endswith("/analyze"):
++            if limit:
++                return route.fulfill(status=402, json={"detail": "Пробный проект уже использован для другого видео"})
++            data = dict(id="a", mode="full")
++        elif path.endswith("/jobs/a/status"):
++            data = dict(status="queued")
++        else:
++            errors.append(path)
++            return route.fulfill(status=404)
++        return route.fulfill(json=data)
++
++    page.route("**/*", serve)
++    page.goto(url)
++
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    if stale:
++        page.locator(".ms-job").tap()
++        expect(page.get_by_text("Обработка прервалась", exact=False)).to_be_visible()
++        button("Вернуться к экспорту").tap()
++        expect(button("Экспортировать")).to_be_enabled()
++        assert any(p.endswith("/latest/status") for p in requests)
++        assert not any("/old/" in p or p.endswith("/download") for p in requests)
++    else:
++        button("Повторить вход").tap()
++        button("Загрузить ролик").tap()
++        def choose():
++            with page.expect_file_chooser() as picker:
++                button("Выбрать видео").tap()
++            picker.value.set_files(video)
++
++        with page.expect_response("**/jobs/v"):
++            choose()
++        button("Отменить загрузку").tap()
++        expect(button("Выбрать видео")).to_be_enabled()
++        wait = False
++        choose()
++        with page.expect_response("**/jobs/a/status"):
++            button("Смонтировать").tap()
++        button("Прекратить ожидание").tap()
++        expect(button("Смонтировать")).to_be_enabled()
++        limit = True
++        button("Смонтировать").tap()
++        expect(page.get_by_text("Пробный проект уже использован", exact=False)).to_be_in_viewport(ratio=.99)
++        expect(button("Смонтировать")).to_be_enabled()
++        page.evaluate("window.back()")
++        expect(button("Выбрать видео")).to_be_enabled()
++        assert requests.count("/api/projects") == 1
++    assert not errors, errors
++    page.close()
++    print("Failed export isolated" if stale else "Retry, cancellation and limit recovery passed", flush=True)
++
++
++if __name__ == "__main__":
++    engine = sys.argv[2] if len(sys.argv) > 2 else "chromium"
++    args = {"executable_path": os.environ.get("CHROMIUM_PATH")} if engine == "chromium" else {}
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as folder:
++        source = Path(folder) / "short.mp4"
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=96x160:r=24:d=2",
++                        "-threads", "1", str(source)], check=True)
++        with getattr(pw, engine).launch(**args) as browser:
++            for stale in (False, True):
++                verify(browser, sys.argv[1], source, stale)
+diff --git a/frontend/tests/studio-service.test.mjs b/frontend/tests/studio-service.test.mjs
+new file mode 100644
+index 0000000..241e82e
+--- /dev/null
++++ b/frontend/tests/studio-service.test.mjs
+@@ -0,0 +1,126 @@
++import assert from "node:assert/strict";
++import { after, test } from "node:test";
++import { createServer } from "vite";
++
++const server = await createServer({
++  configFile: false,
++  optimizeDeps: { noDiscovery: true, entries: [] },
++  resolve: { alias: { "@": process.cwd() + "/src" } },
++  server: { middlewareMode: true, hmr: false },
++});
++after(() => server.close());
++globalThis.document = { querySelector: () => null };
++const api = await server.ssrLoadModule("/src/studio/service.ts");
++const cancelled = { name: "AbortError" };
++
++test("a storage-restricted WebView can retry a session without spending a second launch proof", async (t) => {
++  globalThis.window = { Telegram: { WebApp: { initData: "first" } } };
++  globalThis.location = { hash: "" };
++  Object.defineProperty(globalThis, "sessionStorage", {
++    configurable: true, get() { throw new DOMException("Storage off", "SecurityError"); },
++  });
++  const launches = [];
++  let offline = true;
++  t.mock.method(globalThis, "fetch", async (url, opts) => {
++    if (url === "/api/login") {
++      assert.equal(opts.headers.has("Authorization"), false);
++      launches.push(JSON.parse(opts.body).init_data);
++      return Response.json({ access_token: "test" + launches.length });
++    }
++    assert.equal(url, "/api/studio/session");
++    assert.equal(opts.headers.get("Authorization"), "Bearer test" + launches.length);
++    if (offline) return Response.json({}, { status: 503 });
++    return Response.json({ uid: launches.length });
++  });
++  await assert.rejects(api.connect(), { status: 503 });
++  offline = false;
++  assert.equal((await api.connect()).uid, 1);
++  window.Telegram.WebApp.initData = "second";
++  assert.equal((await api.connect()).uid, 2);
++  assert.deepEqual(launches, ["first", "second"]);
++});
++
++test("cancel after an acknowledged chunk and resume at the server offset", async (t) => {
++  const size = 2 * 1024 * 1024;
++  const project = { name: "roll", file: new Blob([new Uint8Array(size * 2)]) };
++  const cancel = new AbortController();
++  const offsets = [];
++  t.mock.method(globalThis, "fetch", async (url, { signal }) => {
++    assert.ok(signal);
++    if (url.startsWith("/api/studio/uploading/"))
++      return Response.json(offsets.length ? { project: "p", received: size } : {});
++    if (url === "/api/projects") return Response.json({ id: "p" });
++    if (url === "/api/studio/p/draft") return Response.json({ uploaded: false });
++    assert.ok(url.startsWith("/api/studio/p/chunks/"));
++    const offset = Number(url.split("/").at(-1));
++    offsets.push(offset);
++    return Response.json({ received: offset + size });
++  });
++  await assert.rejects(api.startUpload(project, v => {
++    if (v === 50) cancel.abort();
++  }, cancel.signal), cancelled);
++  assert.deepEqual(offsets, [0]);
++  assert.equal(await api.startUpload(project, () => {}, new AbortController().signal), "p");
++  assert.deepEqual(offsets, [0, size]);
++});
++
++test("inspect, speech and restore cancel even while the server is silent", async (t) => {
++  t.mock.method(globalThis, "fetch", async (url, { signal }) => {
++    assert.ok(signal);
++    if (url.endsWith("/inspect") || url.endsWith("/analyze")) return Response.json({ id: "job" });
++    if (url.endsWith("/draft")) return Response.json({ uploaded: true });
++    assert.ok(["/api/jobs/job", "/api/studio/jobs/job/status", "/api/studio/p/source"].includes(url));
++    return new Promise((_, reject) => {
++      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
++    });
++  });
++  for (const run of [
++    signal => api.inspect("p", signal),
++    signal => api.recognize("p", assert.fail, undefined, false, signal),
++    signal => api.restore("p", {}, signal),
++  ]) {
++    const ctrl = new AbortController();
++    const result = run(ctrl.signal);
++    setImmediate(() => ctrl.abort());
++    await assert.rejects(result, cancelled);
++  }
++});
++
++test("an aborted poll does not expose a late completion to the next screen", async (t) => {
++  const ctrl = new AbortController();
++  t.mock.method(globalThis, "fetch", async () => {
++    ctrl.abort();
++    return Response.json({ id: "j", status: "done" });
++  });
++  await assert.rejects(api.waitJob("j", assert.fail, ctrl.signal), cancelled);
++});
++
++test("rapid reopen observes the last draft write, even if an earlier reopen was cancelled", async (t) => {
++  const project = { id: "x", name: "new", poster: "", edit: { layers: [] } };
++  const phases = [];
++  let release;
++  const gate = new Promise(resolve => { release = resolve; });
++  let revision = 0, name = "old";
++  t.mock.method(globalThis, "fetch", async (url, opts) => {
++    assert.equal(url, "/api/studio/x/draft");
++    if (opts.method === "PUT") {
++      phases.push("write");
++      await gate;
++      name = JSON.parse(opts.body).name;
++      phases.push("saved");
++      return Response.json({ revision: ++revision });
++    }
++    phases.push("read");
++    return Response.json({ revision, draft: { ...project, name }, jobs: [] });
++  });
++  const save = api.saveRemote(project);
++  const ctrl = new AbortController();
++  const interrupted = api.restore("x", project, ctrl.signal);
++  ctrl.abort();
++  await assert.rejects(interrupted, cancelled);
++  const reopen = api.restore("x", project);
++  release();
++  assert.equal(await save, 1);
++  assert.equal((await reopen).project.name, "new");
++  assert.deepEqual(phases, ["write", "saved", "read"]);
++});
 diff --git a/frontend/tests/style-gallery.py b/frontend/tests/style-gallery.py
 new file mode 100644
 index 0000000..7d49a72
