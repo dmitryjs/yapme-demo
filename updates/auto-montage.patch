@@ -3667,7 +3667,7 @@ index a288949..6c2da7a 100644
      async (f) => f + "\n" + (await readFile(resolve("licenses", f), "utf8")),
 diff --git a/frontend/src/components/prompt-kit/README.md b/frontend/src/components/prompt-kit/README.md
 new file mode 100644
-index 0000000..ca988e3
+index 0000000..544f5d3
 --- /dev/null
 +++ b/frontend/src/components/prompt-kit/README.md
 @@ -0,0 +1,12 @@
@@ -3680,7 +3680,7 @@ index 0000000..ca988e3
 +- PromptInput and its textarea and actions support multiline briefs, IME composition, stable external refs and resizing inside Telegram. Touch controls do not reopen the keyboard.
 +- PromptSuggestion is unchanged. Message and MessageContent render plain text only. Optional Markdown, code, avatars and tooltips were omitted for the mobile bundle.
 +- FileUpload scopes drag events to one target so a reference and an attachment cannot receive the same file. It accepts a label and a multiple-file rejection handler. FileUploadContent stays in its own drop area.
-+- CircularLoader is the circular variant of Loader. TextShimmer uses the studio palette and respects reduced motion.
++- Loader includes the circular, typing and text-shimmer variants. The dots inherit the studio text color and accept a localized status. The montage screen uses the registry's keyframes in `src/studio/montage-loading.css`, with `loader-shimmer` scoped separately from TextShimmer. Both montage variants respect reduced motion.
 +
 +Voice recording, the permission flow and recognition are implemented by YAPme in src/studio. No model or audio data is sent to Prompt Kit.
 diff --git a/frontend/src/components/prompt-kit/file-upload.tsx b/frontend/src/components/prompt-kit/file-upload.tsx
@@ -3886,14 +3886,20 @@ index 0000000..3b306b8
 +export { FileUpload, FileUploadTrigger, FileUploadContent }
 diff --git a/frontend/src/components/prompt-kit/loader.tsx b/frontend/src/components/prompt-kit/loader.tsx
 new file mode 100644
-index 0000000..dc43345
+index 0000000..de4eef0
 --- /dev/null
 +++ b/frontend/src/components/prompt-kit/loader.tsx
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,114 @@
 +"use client"
 +
 +import { cn } from "@/lib/utils"
-+import React from "react"
++
++export interface LoaderProps {
++  variant?: "circular" | "typing" | "text-shimmer"
++  size?: "sm" | "md" | "lg"
++  text?: string
++  className?: string
++}
 +
 +export function CircularLoader({
 +  className,
@@ -3919,6 +3925,84 @@ index 0000000..dc43345
 +      )}
 +    />
 +  )
++}
++
++export function TypingLoader({
++  className,
++  size = "md",
++  text = "Загрузка",
++}: Omit<LoaderProps, "variant">) {
++  const dotSizes = {
++    sm: "h-1 w-1",
++    md: "h-1.5 w-1.5",
++    lg: "h-2 w-2",
++  }
++
++  const containerSizes = {
++    sm: "h-4",
++    md: "h-5",
++    lg: "h-6",
++  }
++
++  return (
++    <div
++      className={cn(
++        "flex items-center space-x-1",
++        containerSizes[size],
++        className
++      )}
++    >
++      {[...Array(3)].map((_, i) => (
++        <div
++          key={i}
++          aria-hidden="true"
++          className={cn(
++            "bg-current animate-[typing_1s_infinite] rounded-full motion-reduce:animate-none",
++            dotSizes[size]
++          )}
++          style={{ animationDelay: `${i * 250}ms` }}
++        />
++      ))}
++      <span className="sr-only">{text}</span>
++    </div>
++  )
++}
++
++export function TextShimmerLoader({
++  text = "Загрузка",
++  className,
++  size = "md",
++}: Omit<LoaderProps, "variant">) {
++  const textSizes = {
++    sm: "text-xs",
++    md: "text-sm",
++    lg: "text-base",
++  }
++
++  return (
++    <div
++      className={cn(
++        "bg-[linear-gradient(to_right,var(--muted-foreground)_40%,var(--foreground)_60%,var(--muted-foreground)_80%)]",
++        "bg-size-[200%_auto] bg-clip-text font-medium text-transparent",
++        "animate-[loader-shimmer_4s_infinite_linear] motion-reduce:animate-none",
++        textSizes[size],
++        className
++      )}
++    >
++      {text}
++    </div>
++  )
++}
++
++export function Loader({ variant = "circular", size, text, className }: LoaderProps) {
++  switch (variant) {
++    case "typing":
++      return <TypingLoader size={size} text={text} className={className} />
++    case "text-shimmer":
++      return <TextShimmerLoader text={text} size={size} className={className} />
++    default:
++      return <CircularLoader size={size} className={className} />
++  }
 +}
 diff --git a/frontend/src/components/prompt-kit/message.tsx b/frontend/src/components/prompt-kit/message.tsx
 new file mode 100644
@@ -4559,7 +4643,7 @@ index 25865b0..afb5f08 100644
    color-scheme: dark;
 diff --git a/frontend/src/studio/ChatComposer.tsx b/frontend/src/studio/ChatComposer.tsx
 new file mode 100644
-index 0000000..d18f5eb
+index 0000000..793c2e3
 --- /dev/null
 +++ b/frontend/src/studio/ChatComposer.tsx
 @@ -0,0 +1,78 @@
@@ -4568,7 +4652,7 @@ index 0000000..d18f5eb
 +import { VoicePrompt } from "./VoicePrompt";
 +import { useEffect, useRef, useState } from "react";
 +import { ChevronDown } from "react-iconly";
-+import { describeModel, instructions, summary, supportedLocally } from "./chat-plan";
++import { spaceForMessage, describeModel, instructions, summary, supportedLocally } from "./chat-plan";
 +import { promptIdeas } from "./prompt-ideas";
 +import type { Brief } from "./montage-brief";
 +import type { Rules } from "./model";
@@ -4592,7 +4676,7 @@ index 0000000..d18f5eb
 +  const [focus,setFocus] = useState(false);
 +  const [index,setIndex] = useState(0);
 +  const {options} = promptIdeas(p.context,p.duration,!!p.brief.materialIds.length);
-+  const remaining = 600 - (p.turns.length ? p.turns.join(".\n").length + 2 : 0);
++  const remaining = spaceForMessage(p.turns);
 +  const d = instructions(p.brief);
 +  const incomplete = p.draft.trim() && !p.selected && !supportedLocally(p.draft);
 +  // One stable, accessible label. Rotating examples never touch the draft.
@@ -4721,6 +4805,67 @@ index 0000000..9e41016
 +      </button>)}
 +    </>}
 +  </div>;
++}
+diff --git a/frontend/src/studio/DraftChat.tsx b/frontend/src/studio/DraftChat.tsx
+new file mode 100644
+index 0000000..4166089
+--- /dev/null
++++ b/frontend/src/studio/DraftChat.tsx
+@@ -0,0 +1,55 @@
++import { useRef } from "react";
++import { ChevronDown, Send } from "react-iconly";
++import { Message, MessageContent } from "@/components/prompt-kit/message";
++import { VoicePrompt } from "./VoicePrompt";
++import { describeModel, instructions, spaceForMessage, summary } from "./chat-plan";
++import type { Project } from "./model";
++import "./draft-chat.css";
++
++export function DraftMessages({project,messages:turns}:{project:Project;messages:string[]}) {
++  const brief = project.edit.brief;
++  if (!brief || !turns?.length) return null;
++  const result = summary(instructions(brief), project.rules);
++  return <details className="yd-log">
++    <summary>
++      <span>{turns.length === 1 && brief.chat?.turns.length === 1 ? "Задание" : "Чат · " + turns.length}</span>
++      <b>{turns.at(-1)}</b><ChevronDown label="" size={16} set="bold"/>
++    </summary>
++    <div className="yc-history">
++      {turns.map((text,index) =>
++        <Message key={index} className="yc-turn"><MessageContent as="p">{text}</MessageContent></Message>)}
++      <Message className="yc-response"><MessageContent>{result}</MessageContent></Message>
++    </div>
++  </details>;
++}
++
++export function frameRequest(text:string) {
++  return text.trim().match(/^(?:в\s+)?кадр(?:е)?\s*№?\s*(\d+)\s*[:.,—-]?\s+(.+)$/isu);
++}
++
++type Props = {
++  project:Project; cloud:boolean; onActive:(value:boolean)=>void;
++  value:string; change:(command:string)=>void; send:()=>void;
++};
++export function DraftChat({project, cloud, onActive, value, change, send}:Props) {
++  const input = useRef<HTMLTextAreaElement>(null);
++  const chat = project.edit.brief?.chat;
++  const available = spaceForMessage(chat?.turns ?? []);
++  const submit = () => {
++    if (!value.trim() || value.trim().length>available) return;
++    input.current?.blur();
++    send();
++  };
++  return <section className="yd-chat">
++    {available<=0 && <p>Вернись к заданию и сократи историю, чтобы продолжить</p>}
++    <VoicePrompt inputRef={input} label="Правки ко всему ролику" value={value}
++      change={change} maxLength={Math.min(600,available)} onActive={onActive} compact cloud={cloud}
++      submit={submit} placeholder="Что изменить в ролике?">
++      <button type="button" className="yv-send" aria-label="Отправить правку" disabled={!value.trim()}
++        onMouseDown={e=>e.preventDefault()} onClick={submit}>
++        <Send label="" set="bold" size={20}/>
++      </button>
++    </VoicePrompt>
++    {value.trim() && <p>{chat?.model && !frameRequest(value) ? "Правку получит " + describeModel(chat.model) + " через Polza.ai" : "Правка на устройстве"}</p>}
++  </section>;
 +}
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
 index e3563c9..d374e20 100644
@@ -8313,16 +8458,17 @@ index 0000000..85336f8
 +}
 diff --git a/frontend/src/studio/MontageBrief.tsx b/frontend/src/studio/MontageBrief.tsx
 new file mode 100644
-index 0000000..d6d72d9
+index 0000000..7a5edb6
 --- /dev/null
 +++ b/frontend/src/studio/MontageBrief.tsx
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,180 @@
 +import { VoicePrompt } from "./VoicePrompt";
 +import { useEffect, useRef, useState } from "react";
 +import { Bookmark, ChevronDown, Delete, Image as Photo, TickSquare } from "react-iconly";
 +import { MediaThumb } from "./MediaPicker";
 +import { listVisualMaterials, type VisualMaterial } from "./studio-materials";
 +import { materialLimit, resolveMaterials, type Brief } from "./montage-brief";
++import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +import { montageStyles, type MontageStyle } from "./montage-styles";
 +import "./montage-brief.css";
 +
@@ -8333,8 +8479,8 @@ index 0000000..d6d72d9
 +  try {
 +    const rows = JSON.parse(localStorage.getItem(storageKey(uid)) || "[]");
 +    return rows.filter((s: Saved) => typeof s?.name === "string" && s.name.length <= 40 &&
-+      typeof s.text === "string" && s.text.length <= 600 && montageStyles.some(m => m.id === s.mode) &&
-+      Array.isArray(s.materialIds) && s.materialIds.length <= 4 && s.materialIds.every(id => typeof id === "string"));
++      typeof s.text === "string" && s.text.length <= 6000 && montageStyles.some(m => m.id === s.mode) &&
++      Array.isArray(s.materialIds) && s.materialIds.length <= MAX_PROJECT_MATERIALS && s.materialIds.every(id => typeof id === "string"));
 +  } catch { return []; }
 +}
 +
@@ -8405,7 +8551,7 @@ index 0000000..d6d72d9
 +      {!!saved.length && <div className="mp-brief-templates" role="group" aria-label="Мои шаблоны">
 +        {saved.map(item => <button key={item.name} disabled={busy} aria-pressed={item === active}
 +          onClick={() => {
-+            change({ text: item.text, materialIds: item.materialIds });
++            change({ text: item.text, materialIds: item.materialIds, materialLabels: item.materialLabels });
 +            choose(item.mode);
 +            setName(null);
 +            setNotice("");
@@ -8445,7 +8591,7 @@ index 0000000..d6d72d9
 +          </button>;
 +        })}
 +      </div>}
-+      {showLibrary && !notice && <small>До четырёх вставок. Их можно переместить в редакторе</small>}
++      {showLibrary && !notice && <small>До {MAX_PROJECT_MATERIALS} вставок. Их можно переместить в редакторе</small>}
 +      {library && value.materialIds.length > selected.length && <small>Часть вставок недоступна на этом устройстве
 +        <button disabled={busy} onClick={() => change({...value, materialIds:selected.map(item => item.id)})}>Убрать</button>
 +      </small>}
@@ -8495,6 +8641,35 @@ index 0000000..d6d72d9
 +      {error && <span role="alert">{error}</span>}
 +    </div>}
 +  </div>;
++}
+diff --git a/frontend/src/studio/MontageLoading.tsx b/frontend/src/studio/MontageLoading.tsx
+new file mode 100644
+index 0000000..bcfef7e
+--- /dev/null
++++ b/frontend/src/studio/MontageLoading.tsx
+@@ -0,0 +1,23 @@
++import { Loader } from "@/components/prompt-kit/loader";
++import { useTelegram } from "./useTelegram";
++import "./montage-loading.css";
++
++type Props = { step: string; typing: boolean; cancel: () => void };
++
++export function MontageLoading({ step, typing, cancel }: Props) {
++  const { nativeBack } = useTelegram(cancel);
++  // Announce stage changes once, even when the worker reports every percent.
++  const stage = step.replace(/\s*·\s*\d+%\s*$/, "").replace(/(?:…|\.{3})\s*$/, "").trim();
++  return <main className="ms-studio mp-loading">
++    {!nativeBack && <button type="button" aria-label="Отменить обработку" onClick={cancel}>
++      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
++        <path d="M5 5l14 14m0-14L5 19" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
++      </svg>
++    </button>}
++    <div role="status" aria-live="polite" aria-atomic="true">
++      {typing
++        ? <Loader variant="typing" text="Собираем ролик"/>
++        : <Loader variant="text-shimmer" className="ypk-shimmer" size="lg" text={stage || "Готовим монтаж"}/>}
++    </div>
++  </main>;
 +}
 diff --git a/frontend/src/studio/MontagePicker.tsx b/frontend/src/studio/MontagePicker.tsx
 new file mode 100644
@@ -9534,10 +9709,10 @@ index 3c2a9ca..f5a3493 100644
                style={{ height: visibleRows * 33 }}
 diff --git a/frontend/src/studio/ProjectMaterials.tsx b/frontend/src/studio/ProjectMaterials.tsx
 new file mode 100644
-index 0000000..a5ddd9a
+index 0000000..d21b012
 --- /dev/null
 +++ b/frontend/src/studio/ProjectMaterials.tsx
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,190 @@
 +import { useEffect, useRef, useState } from "react";
 +import { ChevronDown, CloseSquare, Discovery, Folder, PaperUpload, TickSquare } from "react-iconly";
 +import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
@@ -9545,6 +9720,7 @@ index 0000000..a5ddd9a
 +import { MediaThumb } from "./MediaPicker";
 +import { addVisual, fetchMaterial, mediaGroup } from "./material-import";
 +import { resolveMaterials } from "./montage-brief";
++import { MATERIAL_LIMIT_NOTICE, MAX_PROJECT_MATERIALS } from "./material-limits";
 +import { listVisualMaterials, visualAccept, type VisualMaterial } from "./studio-materials";
 +import "./project-materials.css";
 +
@@ -9562,7 +9738,6 @@ index 0000000..a5ddd9a
 +
 +const groups = ["Картинки", "GIF", "Видео", "Записи экрана"] as const;
 +const singular = {"Картинки":"Картинка", "Записи экрана":"Запись экрана", "GIF":"GIF", "Видео":"Видео"};
-+const limit = "Можно добавить до четырёх вставок";
 +
 +export function ProjectMaterials({ids, change, busy, reading, remote, onSaved, hint, labels, setLabels}: Props) {
 +  const [open, setOpen] = useState(ids.length > 0);
@@ -9575,6 +9750,7 @@ index 0000000..a5ddd9a
 +  const listRequest = useRef<Promise<VisualMaterial[]> | null>(null);
 +  const locked = busy || !!progress;
 +  const selected = resolveMaterials(ids, library ?? [], remote);
++  const full = selected.length >= MAX_PROJECT_MATERIALS;
 +
 +  useEffect(() => {
 +    if (!open) return;
@@ -9604,7 +9780,7 @@ index 0000000..a5ddd9a
 +
 +  async function add(files: Array<File | VisualMaterial | string>) {
 +    if (locked || job.current || !files.length) return;
-+    if (selected.length >= 4) { setNotice(limit); return; }
++    if (full) { setNotice(MATERIAL_LIMIT_NOTICE); return; }
 +    const controller = job.current = new AbortController();
 +    const {signal} = controller;
 +    setNotice("");
@@ -9619,7 +9795,7 @@ index 0000000..a5ddd9a
 +      const initialCount = chosen.length;
 +      for (const [i, source] of files.entries()) {
 +        if (signal.aborted) break;
-+        if (chosen.length >= 4) { notices.add(limit); break; }
++        if (chosen.length >= MAX_PROJECT_MATERIALS) { notices.add(MATERIAL_LIMIT_NOTICE); break; }
 +        setProgress(typeof source === "string" ? "Скачиваем файл…" : "Добавляем " + (i+1) + " из " + files.length);
 +        try {
 +          const input = typeof source === "string" ? await fetchMaterial(source, signal, remote) : source;
@@ -9660,19 +9836,19 @@ index 0000000..a5ddd9a
 +  return <section className="ym-assets">
 +    <button type="button" className="ym-heading" aria-label="Материалы для ролика" aria-expanded={open} disabled={locked}
 +      onClick={() => {setOpen(!open); setMode(null); setNotice(""); setUrl("");}}>
-+      Материалы для ролика <span>{ids.length} / 4</span><ChevronDown set="bold" label="" size={16}/>
++      Материалы для ролика <span>{ids.length} / {MAX_PROJECT_MATERIALS}</span><ChevronDown set="bold" label="" size={16}/>
 +    </button>
 +    {hint && <p className="ym-suggestion">{hint}</p>}
 +    {open && <FileUpload className="ym-body" inputLabel="Файлы для вставки" accept={visualAccept}
-+      multiple disabled={locked || selected.length >= 4} onFilesAdded={files => void add(files)}>
++      multiple disabled={locked || full} onFilesAdded={files => void add(files)}>
 +      <FileUploadContent>Отпусти, чтобы добавить материалы</FileUploadContent>
 +      <div className="ym-sources">
-+        <FileUploadTrigger disabled={locked || selected.length >= 4} onClick={() => {setMode(null); setUrl("");}}>
++        <FileUploadTrigger onClick={() => {setMode(null); setUrl("");}}>
 +          <PaperUpload set="bold" label="" size={18}/>Загрузить
 +        </FileUploadTrigger>
 +        <button type="button" disabled={locked} aria-expanded={mode === "library"} onClick={() => toggle("library")}>
 +          <Folder set="bold" label="" size={18}/>Библиотека</button>
-+        <button type="button" disabled={locked || (selected.length >= 4 && mode !== "link")}
++        <button type="button" disabled={locked || (full && mode !== "link")}
 +          aria-expanded={mode === "link"} onClick={() => toggle("link")}>
 +          <Discovery set="bold" label="" size={18}/>Ссылка</button>
 +      </div>
@@ -9904,10 +10080,12 @@ index 0000000..e636aed
 +}
 diff --git a/frontend/src/studio/Storyboard.tsx b/frontend/src/studio/Storyboard.tsx
 new file mode 100644
-index 0000000..03a1c51
+index 0000000..39822bf
 --- /dev/null
 +++ b/frontend/src/studio/Storyboard.tsx
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,155 @@
++import { DraftMessages } from "./DraftChat";
++import type { DraftState } from "./draft-state";
 +import { PromptSuggestion } from "@/components/prompt-kit/prompt-suggestion";
 +import { CircularLoader } from "@/components/prompt-kit/loader";
 +import { VoicePrompt } from "./VoicePrompt";
@@ -9915,12 +10093,11 @@ index 0000000..03a1c51
 +import { ChevronDown, Play, Send } from "react-iconly";
 +import { boardFrames } from "./board-frames";
 +import { time, total, type Edit, type Project } from "./model";
-+import { describeMoment, moments, reviseMoment, visibleAt, type Moment } from "./storyboard";
-+import { track } from "./analytics";
++import { describeMoment, reviseMoment, visibleAt, type Moment } from "./storyboard";
 +import "./storyboard.css";
 +
 +type VoiceProps = {onActive:(active:boolean)=>void; dictating:boolean; cloud:boolean};
-+function Revision({edit,shot,change,onActive,dictating,cloud}:VoiceProps & {edit:Edit;shot:Moment;change:(e:Edit)=>void}) {
++function Revision({edit,shot,change,onActive,dictating,cloud}:VoiceProps & {edit:Edit;shot:Moment;change:(e:Edit,command:string)=>void}) {
 +  const {insert,caption,title} = visibleAt(edit,shot.at);
 +  const [value,setValue] = useState("");
 +  const [error,setError] = useState("");
@@ -9932,7 +10109,7 @@ index 0000000..03a1c51
 +      setError("Попробуй одну из подсказок или напиши «Текст: новая фраза»");
 +      return;
 +    }
-+    change(revised);
++    change(revised,command);
 +    setError("");
 +    setValue("");
 +    input.current?.blur();
@@ -9958,11 +10135,14 @@ index 0000000..03a1c51
 +  </div>;
 +}
 +
-+export function Storyboard({project,change,...voice}:VoiceProps & {project:Project;change:(p:Project)=>void}) {
-+  const [shots] = useState(()=>moments(project.edit));
-+  const [frames,setFrames] = useState<string[]>([]);
-+  const [active,setActive] = useState<number>();
-+  const [history,setHistory] = useState<Edit[]>([]);
++type Props = VoiceProps & {
++  board:DraftState; active?:number; setActive:(index?:number)=>void;
++  change:(edit:Edit,shot:Moment,command:string)=>void; undo?:(()=>void);
++  retry?:()=>void;
++};
++export function Storyboard({board,change,active,setActive,undo,retry,...voice}:Props) {
++  const {project,shots} = board;
++  const [frames,setFrames] = useState<string[]>(board.frames ?? []);
 +  const [playing,setPlaying] = useState<number>();
 +  const [motion,setMotion] = useState<string>();
 +  const [fail,failed] = useState(false);
@@ -9974,6 +10154,11 @@ index 0000000..03a1c51
 +  const bursts = useMemo(()=>new Map<number,string[]>(),[project]);
 +  const queue = useRef(Promise.resolve());
 +  useEffect(()=>{
++    if (board.frames) {
++      setFrames(board.frames);
++      failed(board.frames.some(src=>src===project.poster));
++      return;
++    }
 +    failed(false);
 +    setFrames([]);
 +    const controller = new AbortController();
@@ -9983,7 +10168,7 @@ index 0000000..03a1c51
 +      setFrames(old=>{const next=old.slice();next[i]=src;return next;});
 +    }).catch(()=>{if(!controller.signal.aborted) failed(true);});
 +    return ()=>controller.abort();
-+  },[project,shots]);
++  },[project,shots,board.frames]);
 +  useEffect(()=>{
 +    if (playing==null) return;
 +    const index = playing;
@@ -10013,21 +10198,23 @@ index 0000000..03a1c51
 +    void animate().catch(()=>{if(!signal.aborted){failed(true);setPlaying(undefined);}});
 +    return ()=>{controller.abort();clearTimeout(timer);};
 +  },[playing,shots,project,duration,bursts]);
-+  function revise(edit:Edit,undo=false) {
++  function revise(update:()=>void) {
 +    setPlaying(undefined);
 +    setMotion(undefined);
-+    setHistory(h=>undo ? h.slice(0,-1) : [...h.slice(-11),project.edit]);
-+    track("draft_edit","chat");
-+    change({...project,edit});
++    update();
 +  }
 +  const shorter = project.duration-duration;
 +  return <section className="yb-board">
 +    <div className="yb-heading">
 +      <h1>Черновик</h1>
-+      {!!history.length && <button disabled={voice.dictating} onClick={()=>revise(history.at(-1)!,true)}>Отменить правку</button>}
++      {undo && <button disabled={voice.dictating} onClick={()=>revise(undo)}>Отменить правку</button>}
 +    </div>
 +    <p>{time(duration,true)}{shorter>.09 && " · Убрано "+shorter.toFixed(1).replace(".",",")+" с"}{used.size>0 && " · Вставки "+used.size+"/"+brief?.materialIds.length}</p>
-+    <p>Кадр откроет превью без звука, текст — правки</p>
++    <p>Нажми на превью для просмотра или на текст для правки кадра</p>
++    <DraftMessages project={project} messages={board.messages}/>
++    {board.notice && <div className="yd-notice" role="status">{board.notice}
++      {retry && <button type="button" onClick={retry} disabled={voice.dictating}>Повторить план</button>}
++    </div>}
 +    {!!missing.length && <p role="status">Вне монтажа · {missing.length}{missing.length>hidden && ". Укажи фразу или время в материалах, чтобы добавить пропущенные вставки"}</p>}
 +    {fail && <p role="status">Часть кадров не открылась. Для них показана обложка</p>}
 +    {shots.map((shot,i)=>{
@@ -10040,14 +10227,14 @@ index 0000000..03a1c51
 +            {frames[i] && <img alt="" src={preview && motion ? motion : frames[i]}/>}
 +            {preview ? !motion && <CircularLoader as="span" className="yb-spinner"/> : <Play set="bold" label="" size={16}/>}
 +          </button>
-+          <button className="yb-label" aria-expanded={active===i} aria-label={"Изменить кадр "+(i+1)}
++          <button className="yb-label" disabled={voice.dictating} aria-expanded={active===i} aria-label={"Изменить кадр "+(i+1)}
 +            onClick={()=>setActive(active===i ? undefined : i)}>
-+            <small>{time(shot.at,true)}<ChevronDown set="bold" label="" size={16}/></small>
++            <small>Кадр {i+1} · {time(shot.at,true)}<ChevronDown set="bold" label="" size={16}/></small>
 +            <b>{before && <em>{before} </em>}{text}{after && <em> {after}</em>}</b>
 +            <span>{action}</span>
 +          </button>
 +        </div>
-+        {active===i && <Revision {...voice} edit={project.edit} shot={shot} change={revise}/>}
++        {active===i && <Revision {...voice} edit={project.edit} shot={shot} change={(edit,command)=>revise(()=>change(edit,shot,command))}/>}
 +      </article>;
 +    })}
 +  </section>;
@@ -13550,6 +13737,137 @@ index 0000000..08eef71
 +    canvas.width = canvas.height = 0;
 +  }
 +}
+diff --git a/frontend/src/studio/board-patches.ts b/frontend/src/studio/board-patches.ts
+new file mode 100644
+index 0000000..d184ccc
+--- /dev/null
++++ b/frontend/src/studio/board-patches.ts
+@@ -0,0 +1,125 @@
++import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
++import { locate, total, type Edit } from "./model";
++import { reviseMoment, type Moment } from "./storyboard";
++
++type Changes = Partial<Pick<Layer, "text" | "hidden" | "width" | "animation">> & {
++  y?: number;
++  size?: number;
++  color?: string;
++};
++type Target = Pick<Layer, "id" | "kind" | "name" | "text" | "materialId" | "assetId"> & {
++  stock?: string;
++  freeTitle: boolean;
++  repeatedAsset: boolean;
++};
++type Point = { source:number; clipId:string; repeatedShot:boolean };
++export type BoardPatch =
++  | { type:"skip" }
++  | (Point & {type:"add"; text:string; before:number; after:number})
++  | (Point & {type:"change"; target:Target; changes:Changes});
++
++// Stock stickers can be embedded data URLs. Keep only a compact comparison
++// key in history, never a copy of the image, the original File or its poster.
++function stockKey(src?: string) {
++  if (!src) return;
++  let hash = 0x811c9dc5;
++  for (let i=0; i<src.length; i++) hash = Math.imul(hash ^ src.charCodeAt(i),0x01000193);
++  return src.length + "/" + (hash >>> 0);
++}
++
++export function rememberPatch(edit:Edit, shot:Moment, command:string):BoardPatch {
++  if (!edit.clips.length || shot.at < 0 || shot.at >= total(edit.clips)) return {type:"skip"};
++  const layers = readLayers(edit);
++  // Let the same command parser pick the original target. On replay we apply
++  // only the resulting fields, even if a different layer now sits on top.
++  const next = reviseMoment({...edit,layers},shot,command)?.layers;
++  if (!next) return {type:"skip"};
++  const {clip,source} = locate(edit.clips,shot.at);
++  const point = {source,clipId:clip.id,
++    repeatedShot:edit.clips.some(c=>c!==clip && source>=c.start && source<c.end)};
++  const added = next[layers.length];
++  if (added?.kind==="text" && added.text) {
++    return {type:"add",...point,text:added.text,
++      before:shot.at-added.start, after:added.end-shot.at};
++  }
++  const i = next.findIndex((l,index)=>l!==layers[index]);
++  if (i<0 || next[i].id!==layers[i]?.id) return {type:"skip"};
++  const a=layers[i], b=next[i];
++  const changes:Changes = {};
++  if (a.text!==b.text) changes.text=b.text;
++  if (a.hidden!==b.hidden) changes.hidden=b.hidden;
++  if (a.width!==b.width) changes.width=b.width;
++  if (a.animation!==b.animation) changes.animation=b.animation;
++  if (a.style.color!==b.style.color) changes.color=b.style.color;
++  if (a.style.size!==b.style.size) changes.size=b.style.size;
++  if (a.pos.y!==b.pos.y) changes.y=b.pos.y;
++  return {type:"change",...point,changes,target:{
++    id:a.id,kind:a.kind,name:a.name,text:a.text,materialId:a.materialId,assetId:a.assetId,
++    stock:stockKey(a.src),freeTitle:a.kind==="text" && !a.anchor,
++    repeatedAsset:layers.some(l=>l!==a && (a.materialId ? l.materialId===a.materialId : !!a.assetId && l.assetId===a.assetId)),
++  }};
++}
++
++function unique<T extends {id:string}>(layers:T[], id:string) {
++  if (layers.length===1) return layers[0];
++  const exact = layers.filter(l=>l.id===id);
++  return exact.length===1 ? exact[0] : undefined;
++}
++
++export function replayPatches(edit:Edit, patches:BoardPatch[]):{edit:Edit; skipped:number} {
++  if (!patches.length) return {edit,skipped:0};
++  const timeline = sequence(edit.clips), duration = total(edit.clips);
++  const layers = [...readLayers(edit)];
++  const added = new Set<string>();
++  let skipped = 0;
++  for (const patch of patches) {
++    if (patch.type==="skip") { skipped++; continue; }
++    const {source,clipId} = patch;
++    const shots = timeline.filter(s=>source>=s.clip.start && source<s.clip.end);
++    const shot = shots.find(s=>s.clip.id===clipId) ?? (!patch.repeatedShot && shots.length===1 ? shots[0] : undefined);
++    const at = shot && shot.start + (source-shot.clip.start);
++    if (patch.type==="add") {
++      if (!shot || at===undefined) { skipped++; continue; }
++      const start=Math.max(shot.start,at-patch.before), end=Math.min(shot.end,at+patch.after);
++      const conflict=layers.some(l=>{
++        if (l.hidden || l.kind!=="text") return false;
++        const span=layerRange(l,timeline,duration);
++        return span && span[0]<end && span[1]>start;
++      });
++      if (conflict || end<=start) { skipped++; continue; }
++      const title=makeLayer("text",source-(at-start),source+(end-at));
++      layers.push({...title,anchor:shot.clip.id,name:"Заголовок",text:patch.text,pos:{x:50,y:24}});
++      added.add(title.id);
++      continue;
++    }
++    const {target,changes} = patch;
++    const matches=layers.filter(l=>{
++      if (l.hidden || l.kind!==target.kind) return false;
++      // If the original used the asset twice, a surviving copy is not a
++      // reliable match after the user deletes the occurrence they edited.
++      if (target.repeatedAsset && l.id!==target.id) return false;
++      const span=layerRange(l,timeline,duration);
++      if (!span) return false;
++      // An explicit library attachment can move to another phrase entirely.
++      if (target.materialId) return l.materialId===target.materialId;
++      if (target.assetId) return l.assetId===target.assetId;
++      if (at===undefined || at<span[0]-1e-5 || at>=span[1]) return false;
++      if (l.kind==="image" || l.kind==="video") {
++        if (l.materialId || l.assetId) return false;
++        return target.stock ? stockKey(l.src)===target.stock : l.id===target.id;
++      }
++      if (l.text!==target.text) return false;
++      if (target.freeTitle) return added.has(l.id) || l.id===target.id;
++      return l.kind==="caption" || l.name===target.name;
++    });
++    const layer=unique(matches,target.id);
++    if (!layer) { skipped++; continue; }
++    const {size,color,y,...fields}=changes;
++    const updated={...layer,...fields};
++    if (size!==undefined || color!==undefined)
++      updated.style={...layer.style,size:size ?? layer.style.size,color:color ?? layer.style.color};
++    if (y!==undefined) updated.pos={...layer.pos,y};
++    layers[layers.indexOf(layer)]=updated;
++  }
++  return {edit:skipped===patches.length ? edit : {...edit,layers},skipped};
++}
 diff --git a/frontend/src/studio/caption-motion.ts b/frontend/src/studio/caption-motion.ts
 new file mode 100644
 index 0000000..1dba731
@@ -13709,12 +14027,17 @@ index 0000000..1dba731
 +export const inkLength = glyphs;
 diff --git a/frontend/src/studio/chat-plan.ts b/frontend/src/studio/chat-plan.ts
 new file mode 100644
-index 0000000..f4fba48
+index 0000000..66fd9ad
 --- /dev/null
 +++ b/frontend/src/studio/chat-plan.ts
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,90 @@
 +import { direction, type Brief, type BriefDirection, type Intent } from "./montage-brief";
 +import type { Rules } from "./model";
++
++export const chatLimit = 6000;
++export function spaceForMessage(turns:string[]) {
++  return Math.max(0,chatLimit - (turns.length ? turns.join(".\n").length + 2 : 0));
++}
 +
 +export type Sample = { interval?: number; accentColor?: string };
 +export type ChatPlan = {
@@ -13864,10 +14187,11 @@ index 0000000..1a42680
 +.yc-compose .yc-hint {overflow-wrap:anywhere}
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..4cf2fc0
+index 0000000..6110221
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,212 @@
++import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +import type { PlanAsset } from "./plan-assets";
 +import type { Account, planMontage } from "./service";
 +import type { Recognition, Word } from "./auto-edit";
@@ -13882,20 +14206,41 @@ index 0000000..4cf2fc0
 +  return app?.initData || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
 +}
 +
-+class PlanError extends Error {}
++export class PlanError extends Error {
++  constructor(message:string, readonly retryable=false) { super(message); }
++}
 +
-+async function planError(reply:Response) {
++const reasons:Record<string,string> = {
++  provider_timeout:"Polza.ai не успела ответить",
++  provider_busy:"Сервис Polza.ai сейчас перегружен",
++  provider_auth:"Polza.ai отклонила ключ приложения",
++  provider_balance:"На счёте приложения в Polza.ai недостаточно средств",
++  provider_rejected:"Polza.ai отклонила запрос к модели",
++  provider_unavailable:"Связь с Polza.ai прервалась",
++  plan_truncated:"Ответ модели оборвался до конца плана",
++  plan_refused:"Модель отклонила задание",
++  plan_json:"Не удалось прочитать ответ модели",
++  plan_empty:"В ответе модели нет указаний для монтажа",
++  plan_invalid:"Ответ модели не подходит к репликам ролика",
++  invalid_brief:"Сократи задание для модели",
++  invalid_cues:"Расшифровка слишком длинная для одного запроса",
++  invalid_assets:"Не удалось передать миниатюры вставок",
++  asr_invalid:"Не удалось сопоставить слова со звуком",
++};
++
++async function planError(reply:Response, action:string) {
++  const {error, retryable} = await reply.json().catch(()=>({})) ?? {};
++  const reason = typeof error==="string" && Object.hasOwn(reasons,error) ? reasons[error] : undefined;
++  const retry = action==="plan" && retryable===true;
++  if (reason) return new PlanError(reason, retry);
 +  switch (reply.status) {
-+    case 400: case 413: return new PlanError("Проверь длину пожеланий и расшифровки");
++    case 400: case 413: return new PlanError(action==="asr" ? "Не удалось передать звук" : "Проверь размер задания и вложений");
 +    case 401: return new PlanError("Открой YAPme заново из Telegram для подтверждения входа");
 +    case 403: return new PlanError("Выбранная модель недоступна для твоего профиля");
-+    case 429: {
-+      const code = await reply.json().then(data=>data?.error).catch(()=>null);
-+      return new PlanError(code === "repeat"
-+        ? "Такой запрос уже отправлен. Измени пожелания для нового плана"
-+        : "Лимит запросов на сегодня исчерпан");
-+    }
-+    default: return new PlanError("Модель не вернула подходящий план монтажа");
++    case 429: return new PlanError(error==="repeat"
++      ? "Этот запрос уже отправлялся" : "Лимит запросов на сегодня исчерпан", retry);
++    case 504: return new PlanError("Polza.ai не успела ответить",retry);
++    default: return new PlanError("Нет ответа от Polza.ai",retry);
 +  }
 +}
 +
@@ -13906,14 +14251,14 @@ index 0000000..4cf2fc0
 +  if (!initData || (!pages && !document.querySelector('meta[name="yapme-cloud"]'))) throw Error("Нет доступа к Polza.ai");
 +  const ctrl = new AbortController();
 +  const cancel = () => ctrl.abort();
-+  const timer = setTimeout(cancel, action === "status" ? 6000 : 55000);
++  const timer = setTimeout(cancel, action === "status" ? 6000 : action==="plan" ? 115000 : 55000);
 +  signal.addEventListener("abort", cancel, { once: true });
 +  try {
 +    const reply = await fetch(pages ? "https://yapme-studio.vercel.app/api/ai" : "/api/ai", {
 +      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal,
 +      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ initData, action, ...data }),
 +    });
-+    if (!reply.ok && action === "plan") throw await planError(reply);
++    if (!reply.ok && (action === "plan" || action === "asr")) throw await planError(reply, action);
 +    if (!reply.ok) throw Error("Облачный анализ недоступен");
 +    const result = await reply.json();
 +    signal.throwIfAborted();
@@ -13988,7 +14333,7 @@ index 0000000..4cf2fc0
 +type Report = (s:string) => void;
 +
 +export async function aiSpeech(pcm: Float32Array<ArrayBuffer>, window: NonNullable<ReturnType<typeof speechWindow>>,
-+  duration: number, fillers: boolean, report: Report, signal: AbortSignal): Promise<Recognition | undefined> {
++  duration: number, fillers: boolean, report: Report, signal: AbortSignal, onError?: (message:string)=>void): Promise<Recognition | undefined> {
 +  try {
 +    // Preserve local Silero pause and filler analysis without downloading Whisper.
 +    const { transcribePcm } = await import("./speech");
@@ -14003,18 +14348,19 @@ index 0000000..4cf2fc0
 +    if (!words?.length || !words.every(w => w.text && w.start>=0 && w.start<w.end && w.end<=duration)) return;
 +    const voice = protectWords(local.voice, words);
 +    return {window:duration,words,voice,hesitations:local.hesitations,quiet:gapsBetween(voice,duration),engine:"polza",model};
-+  } catch {
++  } catch (error) {
 +    signal.throwIfAborted();
++    onError?.(error instanceof PlanError ? error.message : "Облачное распознавание недоступно");
 +  }
 +}
 +
 +type CloudPlan = Awaited<ReturnType<typeof planMontage>> & { placements?: {asset:number; cue:number}[] };
 +
 +export async function aiPlan(style:string, cues:{text?:string}[], brief:string, signal:AbortSignal,
-+  model?:string, assets?:PlanAsset[]):Promise<CloudPlan> {
-+  const selected = assets?.slice(0,4).map(({ label, image }) => ({ label, image }));
++  model?:string, assets?:PlanAsset[], retry = false):Promise<CloudPlan> {
++  const selected = assets?.slice(0,MAX_PROJECT_MATERIALS).map(({ label, image }) => ({ label, image }));
 +  const result = await request<CloudPlan>("plan", {
-+    style, brief, model, cues:cues.map(c => (c.text || "").trim()),
++    style, brief, model, retry: retry || undefined, cues:cues.map(c => (c.text || "").trim()),
 +    assets:selected?.length ? selected : undefined,
 +  },signal);
 +  if (!Array.isArray(result?.scores) || result.scores.length !== cues.length)
@@ -14861,6 +15207,81 @@ index 0000000..58a68b9
 +  if (name === "NotReadableError" || name === "AbortError")
 +    return "Микрофон занят. Закрой другие приложения или используй диктовку на клавиатуре";
 +  return "Микрофон недоступен. Используй диктовку на клавиатуре";
++}
+diff --git a/frontend/src/studio/draft-chat.css b/frontend/src/studio/draft-chat.css
+new file mode 100644
+index 0000000..de4a6cf
+--- /dev/null
++++ b/frontend/src/studio/draft-chat.css
+@@ -0,0 +1,24 @@
++.yd-log {margin-top:12px;border-block:1px solid var(--ms-edge);font-size:13px}
++.yd-log summary {
++  display:flex;align-items:center;gap:12px;min-height:44px;color:var(--sub);cursor:pointer;list-style:none;
++}
++.yd-log summary::-webkit-details-marker {display:none}
++.yd-log summary b {min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:450;color:#eee}
++.yd-log summary svg {flex:none}
++.yd-log[open] summary svg {transform:rotate(180deg)}
++.yd-log[open] summary b {visibility:hidden}
++.yd-log .yc-history {padding-bottom:14px}
++.yd-log .yc-turn p {white-space:pre-line}
++.yd-chat {width:100%;min-width:0;text-align:left}
++.yd-chat > p {font-size:12px;color:var(--sub);line-height:1.35;margin:5px 0}
++.ms-studio.mp-flow .yd-actions {padding-top:10px;grid-template-columns:minmax(0,1fr)}
++.yd-chat .yv-short .yv-send:not(:disabled) {
++  border-radius:50%;background:radial-gradient(circle closest-side,var(--ms-primary) 82%,transparent 86%);color:white;
++}
++.yd-notice {margin:10px 0 6px;font-size:13px;line-height:1.45;color:#d4d4d9;text-wrap:pretty;overflow-wrap:anywhere}
++.yd-notice button,.yd-actions .yd-all {color:var(--ms-action-text);min-height:44px;font-size:14px;font-weight:500;display:block}
++.yd-actions .yd-all {text-align:left}
++.yd-actions .mp-message {font-size:13px;color:var(--sub);line-height:1.4;margin:0 0 6px}
++.yd-actions:has(.yd-chat textarea:focus) :is(.yp-quote,.mp-primary) {display:none}
++.ms-studio.mp-flow:has(.yd-actions) {scroll-padding-bottom:200px}
++.ms-studio.mp-flow[data-flow-writing]:has(.yd-actions) {scroll-padding-bottom:12px}
+diff --git a/frontend/src/studio/draft-state.ts b/frontend/src/studio/draft-state.ts
+new file mode 100644
+index 0000000..1b09836
+--- /dev/null
++++ b/frontend/src/studio/draft-state.ts
+@@ -0,0 +1,39 @@
++import { boardFrames } from "./board-frames";
++import { moments, type Moment } from "./storyboard";
++import type { BoardPatch } from "./board-patches";
++import type { PlanAsset } from "./plan-assets";
++import type { Project, Rules } from "./model";
++
++export type DraftState = {
++  project:Project; key:string; shots:Moment[]; frames?:string[];
++  // Keep the frame-specific chat on the device, separate from the planner's brief.
++  messages:string[];
++  patches:BoardPatch[]; notice:string; retry?:{assets:PlanAsset[];key:string};
++  turns:string[]; draft:string; overrides:Partial<Rules>;
++};
++
++// Show the three dots while the actual preview is being rendered. A slow
++// decoder must not hold the user on the loader indefinitely.
++export async function draftFrames(project:Project, signal:AbortSignal) {
++  const shots = moments(project.edit);
++  const frames:string[] = [];
++  const ctrl = new AbortController();
++  const cancel = () => ctrl.abort();
++  signal.throwIfAborted();
++  signal.addEventListener("abort",cancel,{once:true});
++  const timer = setTimeout(cancel,12000);
++  try {
++    await Promise.race([
++      boardFrames(project,shots.map(s=>s.at),ctrl.signal,(i,src)=>{
++        if (!ctrl.signal.aborted) frames[i]=src;
++      }).catch(()=>{}),
++      new Promise<void>(resolve=>ctrl.signal.addEventListener("abort",()=>resolve(),{once:true})),
++    ]);
++    signal.throwIfAborted();
++    return {shots,frames:shots.every((_,i)=>frames[i]) ? frames : undefined};
++  } finally {
++    clearTimeout(timer);
++    signal.removeEventListener("abort",cancel);
++    cancel();
++  }
 +}
 diff --git a/frontend/src/studio/editor-panels.css b/frontend/src/studio/editor-panels.css
 new file mode 100644
@@ -16565,16 +16986,19 @@ index 897144b..4d7826c 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..89ea768 100644
+index 7d7b963..0176ba0 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,38 @@
+@@ -1,13 +1,41 @@
 -import { useEffect, useRef, useState } from "react";
-+import { TextShimmer } from "@/components/prompt-kit/text-shimmer";
-+import { CircularLoader } from "@/components/prompt-kit/loader";
++import { MontageLoading } from "./MontageLoading";
++import { DraftChat, frameRequest } from "./DraftChat";
++import { draftFrames, type DraftState } from "./draft-state";
++import { rememberPatch, replayPatches } from "./board-patches";
++import { reviseMoment, type Moment } from "./storyboard";
 +import { useFlowKeyboard } from "./useFlowKeyboard";
 +import { ChatComposer } from "./ChatComposer";
-+import { makeChat, chatRules, instructions, supportedLocally, describeModel } from "./chat-plan";
++import { chatLimit, makeChat, chatRules, instructions, supportedLocally, describeModel } from "./chat-plan";
 +import { Storyboard } from "./Storyboard";
 +import { ProjectMaterials } from "./ProjectMaterials";
 +import { planAssets } from "./plan-assets";
@@ -16602,7 +17026,7 @@ index 7d7b963..89ea768 100644
 +import { defaultExport } from "./export-settings";
 +import { ExportRow } from "./ExportOptions";
 +import { autoGrade } from "./grade-flow";
-+import { aiStatus, aiSpeech, aiPlan, aiGrade } from "./cloud-ai";
++import { aiStatus, aiSpeech, aiPlan, aiGrade, PlanError } from "./cloud-ai";
 +import { gradeKey } from "./grade-profile";
 +import { MontagePicker } from "./MontagePicker";
 +import { MontageResult, type Movie } from "./MontageResult";
@@ -16611,7 +17035,7 @@ index 7d7b963..89ea768 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +40,16 @@ import {
+@@ -15,13 +43,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -16628,7 +17052,11 @@ index 7d7b963..89ea768 100644
  import {
    defaults,
    length,
-@@ -33,18 +61,26 @@ import {
+@@ -30,21 +61,30 @@ import {
+   total,
+   uid,
+   type Project,
++  type Edit,
    type Rules,
    type Look,
  } from "./model";
@@ -16659,7 +17087,7 @@ index 7d7b963..89ea768 100644
  function demo(): Project {
    return {
      id: "demo",
-@@ -149,7 +185,7 @@ function Kit({
+@@ -149,7 +189,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -16668,7 +17096,7 @@ index 7d7b963..89ea768 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +297,38 @@ function Kit({
+@@ -261,8 +301,38 @@ function Kit({
      </div>
    );
  }
@@ -16708,7 +17136,7 @@ index 7d7b963..89ea768 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +337,7 @@ function App() {
+@@ -271,7 +341,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -16717,7 +17145,7 @@ index 7d7b963..89ea768 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +346,215 @@ function App() {
+@@ -280,31 +350,227 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -16766,7 +17194,11 @@ index 7d7b963..89ea768 100644
 +  const availableModels = api.hosted ? account?.polza : vercelModels;
 +  const [templateBrief, setBrief] = useState<Brief>(emptyBrief);
 +  const chat = !api.hosted;
-+  const [board, setBoard] = useState<{key:string;project:Project}>();
++  const [board, setBoard] = useState<DraftState>();
++  const [versions, setVersions] = useState<DraftState[]>([]);
++  const [correction, setCorrection] = useState("");
++  const [target, setTarget] = useState<number>();
++  const [preparingFrames, setPreparingFrames] = useState(false);
 +  const [reviewDraft,setReviewDraft] = useState(true);
 +  const [importing,setImporting] = useState(false);
 +  const [draft, setDraft] = useState("");
@@ -16780,14 +17212,12 @@ index 7d7b963..89ea768 100644
 +  const model = chat && planModels.includes(planModel) ? planModel : "";
 +  const usePolza = chat ? !!model : templateCloud;
 +  const montageStyle = template;
-+  const brief: Brief = chat ? {
-+    ...makeChat(turns, draft, model, sample),
-+    materialIds:templateBrief.materialIds, materialLabels:templateBrief.materialLabels,
-+  } : templateBrief;
-+  const rules = chat ? { ...chatRules(baseRules,brief), ...overrides } : baseRules;
 +  const mode = chat ? "chat" : "template";
 +  function resetChat() {
 +    setBoard(undefined);
++    setVersions([]);
++    setCorrection("");
++    setTarget(undefined);
 +    setReviewDraft(true);
 +    setImporting(false);
 +    setSampling(false);
@@ -16808,26 +17238,36 @@ index 7d7b963..89ea768 100644
 +  }
 +  const [refining, setRefining] = useState(false);
 +  const [format, setFormat] = useState(defaultExport);
-+  const hasBrief = !!brief.text.trim() || !!brief.chat?.reference || !!brief.materialIds.length;
-+  const canStart = !dictating && !sampling && !importing && (!chat || (brief.text.length <= 600 &&
-+    (!!model || !draft.trim() || supportedLocally(draft))));
-+  const paidModel = model || planModels[0];
-+  const needsText = rules.captions || rules.takes || rules.fillers || montageStyle !== "clean" || hasBrief;
-+  const allowPlan = !!availableModels?.plan && (chat || hasBrief ||
-+    (montageStyle !== "clean" && (montageStyle !== "pulse" || rules.captions)));
-+  const allowAsr = !!availableModels?.asr && needsText;
-+  const allowGrade = !!availableModels?.grade && rules.grade;
-+  const sharedData = [
-+    allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && !!brief.text.trim() && "пожелания",
-+    allowPlan && chat && !!brief.materialIds.length && "миниатюры и подписи выбранных вставок",
-+    allowGrade && "замеры цвета",
-+  ].filter(Boolean).join(", ");
-+  const cloudLevel = !usePolza || !sharedData ? undefined :
-+    availableModels?.maxPlanModel && paidModel === availableModels.maxPlanModel ? "max" : "plus";
 +  const [tuning, setTuning] = useState(() => readPreferences());
 +  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
++  function planFor(turns:string[], draft:string, overrides:Partial<Rules>) {
++    const brief: Brief = chat ? {
++      ...makeChat(turns, draft, model, sample),
++      materialIds:templateBrief.materialIds, materialLabels:templateBrief.materialLabels,
++    } : templateBrief;
++    const rules = chat ? { ...chatRules(baseRules,brief), ...overrides } : baseRules;
++    const hasBrief = !!brief.text.trim() || !!brief.chat?.reference || !!brief.materialIds.length;
++    const canStart = !dictating && !sampling && !importing && (!chat || (brief.text.length <= chatLimit &&
++      (!!model || !draft.trim() || supportedLocally(draft))));
++    const paidModel = model || planModels[0];
++    const needsText = rules.captions || rules.takes || rules.fillers || montageStyle !== "clean" || hasBrief;
++    const allowPlan = !!availableModels?.plan && (chat || hasBrief ||
++      (montageStyle !== "clean" && (montageStyle !== "pulse" || rules.captions)));
++    const allowAsr = !!availableModels?.asr && needsText;
++    const allowGrade = !!availableModels?.grade && rules.grade;
++    const sharedData = [
++      allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && !!brief.text.trim() && "пожелания",
++      allowPlan && chat && !!brief.materialIds.length && "миниатюры и подписи выбранных вставок",
++      allowGrade && "замеры цвета",
++    ].filter(Boolean).join(", ");
++    const cloudLevel: Edit["processing"] = !usePolza || !sharedData ? undefined :
++      availableModels?.maxPlanModel && paidModel === availableModels.maxPlanModel ? "max" : "plus";
++    const boardKey = JSON.stringify([pending?.id,brief,template,rules,tuning[template as keyof typeof tuning],cloudLevel]);
++    return {brief,rules,canStart,needsText,allowPlan,allowAsr,allowGrade,sharedData,cloudLevel,boardKey};
++  }
++  const settings = planFor(turns,draft,overrides);
++  const {brief,rules,canStart,needsText,sharedData,cloudLevel,boardKey} = settings;
 +  const previews = useMemo(() => briefBook(personal, brief.text), [personal, brief.text]);
-+  const boardKey = JSON.stringify([pending?.id,brief,template,rules,tuning[template as keyof typeof tuning],cloudLevel]);
 +  const settingsReady = board && board.key === boardKey;
 +  const [savedResult, setSavedResult] = useState(true);
 +  const resultNote = useRef("");
@@ -16874,9 +17314,9 @@ index 7d7b963..89ea768 100644
 +          if (cloudEnabled()) setCloudWarning(error?.name === "CloudLimitError" ? error.message : "Не удалось обновить проект в облаке. Проверь связь и повтори правку.");
 +        });
 +      }
-+    }
+     }
 +    return localWrite.current;
-+  }
+   }
 +  useEffect(() => {
 +    if (api.hosted || guest) return;
 +    let live = true;
@@ -16903,8 +17343,8 @@ index 7d7b963..89ea768 100644
 +      if (sync) setCloudProjects([]);
 +    } catch {
 +      setCloudWarning("Не удалось сохранить настройку. Проверь доступ к хранилищу устройства.");
-     }
-   }
++    }
++  }
 +
 +  useEffect(() => {
 +    if (!sync) return;
@@ -16939,7 +17379,7 @@ index 7d7b963..89ea768 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +562,18 @@ function App() {
+@@ -312,16 +578,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -16960,7 +17400,7 @@ index 7d7b963..89ea768 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +583,12 @@ function App() {
+@@ -331,11 +599,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -16974,7 +17414,7 @@ index 7d7b963..89ea768 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +603,10 @@ function App() {
+@@ -350,9 +619,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -16988,7 +17428,7 @@ index 7d7b963..89ea768 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +623,27 @@ function App() {
+@@ -369,8 +639,28 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -16996,6 +17436,7 @@ index 7d7b963..89ea768 100644
 +    localRun.current?.abort();
 +    localRun.current = null;
 +    setBusy(false);
++    setPreparingFrames(false);
 +    setStep("");
 +    say(api.hosted && stage === "settings" ? "Ожидание остановлено. Уже начатый анализ может завершиться на сервере" : "");
 +  }
@@ -17016,7 +17457,7 @@ index 7d7b963..89ea768 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +665,31 @@ function App() {
+@@ -392,35 +682,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -17069,7 +17510,7 @@ index 7d7b963..89ea768 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +705,267 @@ function App() {
+@@ -436,102 +722,364 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -17112,6 +17553,8 @@ index 7d7b963..89ea768 100644
 +    localRun.current = controller;
 +    setBusy(true);
 +    if (stage==="board") track("draft_confirm",mode);
++    // The diagnostic on the board relates to planning, not the MP4 export.
++    say("");
 +    try { await deliver(p,controller); }
 +    finally {
 +      if (localRun.current === controller) {
@@ -17119,13 +17562,16 @@ index 7d7b963..89ea768 100644
 +        setProgress(null);
 +        setBusy(false);
 +      }
-     }
-   }
++    }
++  }
 +
 +  async function deliver(source:Project,controller:AbortController) {
 +      const p = {...source, updated:Date.now(), edit:{...source.edit,exportSettings:format}};
 +      if (refining && pending && !p.remote) setPrevious({project:pending,movie,note:resultNote.current});
 +      setBoard(undefined);
++      setVersions([]);
++      setCorrection("");
++      setTarget(undefined);
 +      track("ready",mode);
 +      setSavedResult(true);
 +      persist(p);
@@ -17159,24 +17605,88 @@ index 7d7b963..89ea768 100644
 +      }
 +  }
 +
-   async function apply() {
++  function reviseFrame(edit:Edit, shot:Moment, command:string) {
++    if (!board || busy || dictating) return;
++    const patch = rememberPatch(board.project.edit,shot,command);
++    setVersions(old=>[...old.slice(-11),board]);
++    const message = "Кадр " + (board.shots.indexOf(shot)+1) + ", " + command;
++    setBoard({...board,project:{...board.project,edit},frames:undefined,patches:[...board.patches,patch],
++      messages:[...board.messages,message]});
++    track("draft_edit","chat");
++    say("");
++  }
++
++  function undoRevision() {
++    const restored = versions.at(-1);
++    if (!restored || busy || dictating) return;
++    setVersions(old=>old.slice(0,-1));
++    setBoard(restored);
++    setTurns(restored.turns);
++    setDraft(restored.draft);
++    setOverrides(restored.overrides);
++    if (board?.key !== restored.key) setTarget(undefined);
++    say("");
++  }
++
++  function sendCorrection() {
++    const command = correction.trim();
++    if (!board || !command || busy || dictating) return;
++    // A numbered request has the same scope as tapping that exact frame.
++    const single = frameRequest(command);
++    if (single) {
++      const shot = board.shots[Number(single[1])-1];
++      if (!shot) return say("Такого кадра нет в черновике");
++      if (single[2].length>180) return say("Сократи правку одного кадра до 180 символов");
++      const edit = reviseMoment(board.project.edit,shot,single[2]);
++      if (!edit) return say("Уточни правку кадра, например «Кадр 2, убери вставку»");
++      reviseFrame(edit,shot,single[2]);
++      setCorrection("");
++      return;
+     }
++    if (!model && !supportedLocally(command))
++      return say("На устройстве можно изменить паузы, зум, вставки и субтитры. Попробуй «Сделай текст крупнее»");
++    void apply({command});
+   }
+-  async function apply() {
 -    if (!pending || busy) return;
-+    if (!pending || busy || !canStart || localRun.current) return;
-+    if (settingsReady) {
++
++  async function apply(options:{command?:string; retry?:boolean}={}) {
++    const {command,retry} = options;
++    const revising = !!(command || retry);
++    if (!pending || busy || dictating || localRun.current || (revising && !board)) return;
++    const nextTurns = command ? brief.chat?.turns ?? [] : turns;
++    const nextDraft = command ?? draft;
++    const nextOverrides = {...overrides};
++    if (command) {
++      // Only a new explicit instruction can override a manual toggle.
++      const revised = chatRules(settings.rules,makeChat([],command,model));
++      for (const key of Object.keys(nextOverrides) as (keyof Rules)[])
++        if (revised[key]!==settings.rules[key]) delete nextOverrides[key];
++    }
++    const {brief:nextBrief, rules, canStart, needsText, allowPlan, allowAsr, allowGrade, cloudLevel, boardKey} =
++      command ? planFor(nextTurns,nextDraft,nextOverrides) : settings;
++    if (!canStart) return say("Сократи задание, чтобы добавить правку");
++    if (settingsReady && !revising) {
 +      if (reviewDraft) setStage("board");
 +      else void approve(board.project);
 +      return;
 +    }
-+    track("start", mode);
-+    if (brief.materialIds.length) track("materials",mode);
-+    if (refining && chat) track("chat_revision",mode);
-+    setStep("Готовим монтаж…");
++    if (!revising) track("start", mode);
++    if (nextBrief.materialIds.length) track("materials",mode);
++    if ((refining || command) && chat) track("chat_revision",mode);
++    setPreparingFrames(false);
++    setStep(retry ? "Обновляем план…" : command ? "Вносим правки…" : "Готовим монтаж…");
      setBusy(true);
      say("");
 +    const controller = new AbortController();
 +    localRun.current = controller;
++    let notice = "";
++    const note = (value:string | ((previous:string)=>string)) => {
++      notice = typeof value==="string" ? value : value(notice);
++    };
      try {
 -      const p = {
++      const brief = nextBrief;
 +      const current = await profiles;
 +      controller.signal.throwIfAborted();
 +      const base = tunedBook(current,tuning)[montageStyle];
@@ -17189,6 +17699,8 @@ index 7d7b963..89ea768 100644
          edit: makeEdit(pending.demo, pending.duration, rules, pending.light),
        };
 +      let asrFallback = false;
++      let speechProblem = "";
++      let repeat:DraftState["retry"];
        if (!p.demo && p.file) {
 -        if (p.remote) await save(p);
 +        if (p.remote && !refining) await save(p);
@@ -17199,9 +17711,11 @@ index 7d7b963..89ea768 100644
 +        let textUnavailable = false;
 +        const speech = needsText || rules.pauses;
 +        const settings = JSON.stringify([rules.takes, rules.fillers, rules.pauses, needsText, usePolza && allowAsr]);
++        const previousSpeech = lastSpeech.current;
 +        const cached = usePolza && allowAsr && cloudSpeech.current?.id===p.id ? cloudSpeech.current.data
-+          : lastSpeech.current?.id === p.id && lastSpeech.current.settings === settings
-+          ? lastSpeech.current.data : prefetch ? await hints.take(p.id,controller.signal,setStep) : undefined;
++          : previousSpeech?.id === p.id && (previousSpeech.settings === settings ||
++              (revising && previousSpeech.data.words.length && !p.remote))
++          ? previousSpeech.data : prefetch ? await hints.take(p.id,controller.signal,setStep) : undefined;
 +        controller.signal.throwIfAborted();
          if (p.remote && speech) {
            setStep("Распознаём речь…");
@@ -17233,12 +17747,12 @@ index 7d7b963..89ea768 100644
 +          const pcm = await readSpeechAudio(p.file, p.duration, setStep, controller.signal);
 +          const window = pcm && speechWindow(pcm);
 +          if (!pcm) {
-+            say("В ролике нет аудиодорожки. Склейки по речи недоступны.");
++            note("В ролике нет аудиодорожки. Склейки по речи недоступны.");
 +          } else if (!window) {
-+            say("Аудиодорожка содержит тишину. Сохранили исходную длину.");
++            note("Аудиодорожка содержит тишину. Сохранили исходную длину.");
 +          } else {
 +            if (usePolza && allowAsr) {
-+              data = await aiSpeech(pcm, window, p.duration, true, setStep, controller.signal);
++              data = await aiSpeech(pcm, window, p.duration, true, setStep, controller.signal, issue=>{speechProblem=issue;});
 +              controller.signal.throwIfAborted();
 +              if (data) cloudSpeech.current = {id:p.id,data};
 +              asrFallback = !data;
@@ -17246,7 +17760,7 @@ index 7d7b963..89ea768 100644
 +            if (!data) {
 +              const { transcribePcm } = await import("./speech");
 +              const result = await transcribePcm(window, "ru", null, setStep, controller.signal, {
-+                takes: rules.takes, fillers: rules.fillers, allowPauseFallback: rules.pauses, recognize: needsText,
++                takes: chat || rules.takes, fillers: chat || rules.fillers, allowPauseFallback: rules.pauses, recognize: needsText,
 +              });
 +              textUnavailable = !!result.textUnavailable;
 +              data = { window: p.duration, words: result.words, voice: result.voice, hesitations: result.hesitations,
@@ -17274,9 +17788,9 @@ index 7d7b963..89ea768 100644
 -              "Разборчивой речи не найдено. Исходник доступен для ручного монтажа.",
 -            );
 +          p.edit = assemble(p, data, p.mode === "trial", ref);
-+          if (textUnavailable) say("Распознавание текста недоступно. Монтаж собран по голосу и паузам.");
++          if (textUnavailable) note("Распознавание текста недоступно. Монтаж собран по голосу и паузам.");
 +          else if (!data.words.length && (rules.captions || rules.takes || rules.fillers))
-+            say("Разборчивой речи для субтитров не найдено. Проверь монтаж в редакторе.");
++            note("Разборчивой речи для субтитров не найдено. Проверь монтаж в редакторе.");
          }
        }
 -      p.edit = applyStyle(p.edit, builtins[0]);
@@ -17295,27 +17809,34 @@ index 7d7b963..89ea768 100644
 +          if (p.remote) return api.planMontage(p.id, montageStyle, cues, controller.signal, brief.text);
 +          const key = JSON.stringify([p.id,model,montageStyle,brief,cues.map(c=>c.text),media.map(m=>m.id)]);
 +          if (lastPlan.current?.key===key) return lastPlan.current.data;
++          const prior = retry ? board?.retry : undefined;
++          const assets = prior?.assets ?? await planAssets(media,brief.materialLabels ?? {},controller.signal);
 +          try {
-+            const assets = await planAssets(media,brief.materialLabels ?? {},controller.signal);
-+            const data = await aiPlan(montageStyle,cues,brief.text,controller.signal,model || undefined,assets);
++            if (retry && prior?.key !== key) throw Error("Задание изменилось. Отправь новую правку");
++            const data = await aiPlan(montageStyle,cues,brief.text,controller.signal,model || undefined,assets,retry);
 +            controller.signal.throwIfAborted();
 +            lastPlan.current = {key,data};
 +            return data;
 +          } catch (error) {
++            if (!retry && error instanceof PlanError && error.retryable) repeat={assets,key};
 +            planError = (error as Error).message;
 +            throw error;
 +          }
 +        } : undefined, brief);
 +      controller.signal.throwIfAborted();
-+      p.edit = { ...edit, exportSettings: format };
++      const patches = board?.project.id===p.id ? board.patches : [];
++      const replay = replayPatches(edit,patches);
++      p.edit = { ...replay.edit, exportSettings: format };
 +      if (p.engine && current.version) p.engine += "/ref-" + current.version;
 +      if (analysis) p.engine = ((p.engine ?? "manual") + "/" + analysis).slice(0, 100);
 +      const planFallback = usePolza && allowPlan && analysis && !analysis.startsWith("polza/");
 +      if (asrFallback || planFallback) {
 +        track("ai_fallback",mode);
-+        const part = asrFallback && planFallback ? "речи и акцентов" : asrFallback ? "речи" : "акцентов";
-+        say((planError || "Polza.ai не вернула результат") + ". Для " + part + " использовали встроенный анализ");
-+      } else if (analysis === "fallback") say("Не удалось загрузить модель для анализа смысла. Акценты выбраны по тексту и длительности фраз.");
++        const problems = new Set([speechProblem,planError].filter(Boolean));
++        const affected = asrFallback && planFallback ? "Речь и акценты обработаны на устройстве"
++          : asrFallback ? "Речь распознана на устройстве" : "Акценты выбраны на устройстве";
++        note([...problems,affected].join(". "));
++      } else if (analysis === "fallback") note("Акценты выбраны по тексту и длительности фраз");
 +      const previousColor = p.remote ? undefined : lastGrade.current ?? pending.edit.gradePlan;
 +      if (rules.grade && (p.remote || p.file)) {
 +        const src = p.remote ? "" : URL.createObjectURL(p.file!);
@@ -17324,7 +17845,7 @@ index 7d7b963..89ea768 100644
 +          let grade = previousColor?.sourceKey === gradeKey(p) ? previousColor :
 +            await autoGrade(p, src, n => setStep("Цветокор · " + Math.round(n) + "%"),
 +              controller.signal, usePolza && allowGrade);
-+          if (!p.remote && usePolza && allowGrade && !grade.ai) {
++          if (!p.remote && usePolza && allowGrade && !grade.ai && !(revising && previousColor === grade)) {
 +            setStep("Уточняем цвет в Polza.ai…");
 +            grade = await aiGrade(grade, controller.signal);
 +          }
@@ -17333,11 +17854,11 @@ index 7d7b963..89ea768 100644
 +          p.edit = { ...p.edit, gradePlan: grade };
 +          if (usePolza && allowGrade && !grade.ai) {
 +            track("ai_fallback",mode);
-+            say(prev => [prev, "Для цветокора использовали встроенный анализ"].filter(Boolean).join(" · "));
++            note(prev => [prev, "Для цветокора использовали встроенный анализ"].filter(Boolean).join(" · "));
 +          }
 +        } catch {
 +          controller.signal.throwIfAborted();
-+          say(prev => [prev, "Цветокор не применился. Его можно повторить в редакторе"].filter(Boolean).join(" · "));
++          note(prev => [prev, "Цветокор не применился. Его можно повторить в редакторе"].filter(Boolean).join(" · "));
 +        } finally {
 +          if (src) URL.revokeObjectURL(src);
 +        }
@@ -17350,16 +17871,33 @@ index 7d7b963..89ea768 100644
 +
 +      }
 +      if (chat && usePolza && p.words?.length && !analysis)
-+        say(old => old || "Нет реплик для плана. Использовали настройки на устройстве");
++        note(old => old || "Нет реплик для плана. Использовали настройки на устройстве");
 +      if (chat && needsText && !p.words?.length)
-+        say(old => old || "Речь не найдена. Текстовые акценты недоступны");
++        note(old => old || "Речь не найдена. Текстовые акценты недоступны");
 +      if (chat && !reviewDraft && brief.materialIds.length > usedMaterialIds.length)
-+        say(old=>[old, "Вставок в ролике "+usedMaterialIds.length+" из "+brief.materialIds.length+". Уточни время для пропущенных материалов"].filter(Boolean).join(" · "));
++        note(old=>[old, "Вставок в ролике "+usedMaterialIds.length+" из "+brief.materialIds.length+". Уточни время для пропущенных материалов"].filter(Boolean).join(" · "));
++      if (replay.skipped) note(old=>[old, "После изменения склеек не удалось перенести правки кадров · "+replay.skipped].filter(Boolean).join(" · "));
 +      if (chat && reviewDraft) {
-+        setBoard({key:boardKey,project:p});
-+        track("draft_ready",mode);
++        setPreparingFrames(true);
++        const preview = await draftFrames(p, controller.signal);
++        controller.signal.throwIfAborted();
++        if (command) {
++          setTurns(nextTurns);
++          setDraft(nextDraft);
++          setOverrides(nextOverrides);
++          track("draft_edit","chat");
++        }
++        if (!retry) setCorrection("");
++        setVersions(old=>command && board ? [...old.slice(-11),board] : retry ? old : []);
++        const messages = revising && board ? (command ? [...board.messages,command] : board.messages)
++          : brief.chat?.turns ?? [];
++        setBoard({key:boardKey,project:p,patches,messages,...preview,notice,retry:repeat,
++          turns:nextTurns,draft:nextDraft,overrides:nextOverrides});
++        setTarget(undefined);
++        if (!revising) track("draft_ready",mode);
 +        setStage("board");
 +      } else {
++        say(notice);
 +        await deliver(p,controller);
 +      }
      } catch (e) {
@@ -17374,6 +17912,7 @@ index 7d7b963..89ea768 100644
 -      setBusy(false);
 +      if (localRun.current === controller) {
 +        localRun.current = null;
++        setPreparingFrames(false);
 +        setProgress(null);
 +        setBusy(false);
 +      }
@@ -17389,7 +17928,7 @@ index 7d7b963..89ea768 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +981,30 @@ function App() {
+@@ -547,14 +1095,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -17422,7 +17961,7 @@ index 7d7b963..89ea768 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1012,11 @@ function App() {
+@@ -562,10 +1126,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -17435,7 +17974,7 @@ index 7d7b963..89ea768 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1026,29 @@ function App() {
+@@ -575,21 +1140,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -17468,7 +18007,7 @@ index 7d7b963..89ea768 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1057,83 @@ function App() {
+@@ -598,29 +1171,87 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -17517,6 +18056,10 @@ index 7d7b963..89ea768 100644
 +      </main>
      );
  
++  if (chat && busy && (stage==="settings" || stage==="board")) {
++    return <MontageLoading step={step} typing={preparingFrames} cancel={stopTask}/>;
++  }
++
 +  if (stage === "result") {
 +    function leaveResult(edit: boolean) {
 +      localRun.current?.abort();
@@ -17565,7 +18108,7 @@ index 7d7b963..89ea768 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1153,15 @@ function App() {
+@@ -640,13 +1271,15 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -17582,7 +18125,7 @@ index 7d7b963..89ea768 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1172,22 @@ function App() {
+@@ -657,13 +1290,22 @@ function App() {
              {message} ×
            </button>
          )}
@@ -17607,7 +18150,7 @@ index 7d7b963..89ea768 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1221,87 @@ function App() {
+@@ -697,94 +1339,92 @@ function App() {
              </button>
            ))}
          start={start}
@@ -17691,7 +18234,7 @@ index 7d7b963..89ea768 100644
 -          )}
 +      <main key={stage} className="ms-studio mp-flow">
 +      <FlowBack disabled={busy} cancel={stopTask} back={() => {
-+        if (stage==="board") { setStage("settings"); return; }
++        if (stage==="board") { setTarget(undefined); setStage("settings"); say(""); return; }
 +        setBoard(undefined);
 +        if (refining) setStage("result");
 +        else setStage(stage === "settings" ? "upload" : "home");
@@ -17700,12 +18243,20 @@ index 7d7b963..89ea768 100644
 +        setStep("");
 +      }}/>
 +      {stage==="board" && board ? <>
-+        <Storyboard onActive={setDictating} dictating={dictating} cloud={!!model && !!availableModels?.asr} project={board.project} change={p=>setBoard({...board,project:p})}/>
++        <Storyboard board={board} active={target} setActive={setTarget}
++          onActive={setDictating} dictating={dictating} cloud={!!model && !!availableModels?.asr}
++          undo={versions.length ? undoRevision : undefined} change={reviseFrame}
++          retry={board.retry ? ()=>void apply({retry:true}) : undefined}/>
 +        <ExportRow value={format} change={setFormat} duration={total(board.project.edit.clips)} disabled={busy}/>
-+        <div className="mp-actions">
-+          {message && <p role="status">{message}</p>}
-+          <QuoteLine selection={{...selection, cloud:board.project.edit.processing,grade:!!board.project.edit.gradePlan?.strength}}/>
-+          <button className="mp-primary" disabled={busy || dictating} onClick={()=>approve(board.project)}>Собрать ролик</button>
++        <div className="mp-actions yd-actions">
++          {message && <p className="mp-message" role="status">{message}</p>}
++          {target==null ? <DraftChat project={board.project} cloud={!!model && !!availableModels?.asr}
++            value={correction} change={v=>{setCorrection(v);say("");}} onActive={setDictating} send={sendCorrection}/>
++            : <button className="yd-all" disabled={dictating} onClick={()=>{setTarget(undefined);say("");}}>К правкам всего ролика</button>}
++          {(!correction.trim() || target!=null) && <>
++            <QuoteLine selection={{...selection, cloud:board.project.edit.processing,grade:!!board.project.edit.gradePlan?.strength}}/>
++            <button className="mp-primary" disabled={busy || dictating} onClick={()=>approve(board.project)}>Собрать ролик</button>
++          </>}
          </div>
 -        {message && (
 -          <p className="st-error" role="status">
@@ -17742,7 +18293,7 @@ index 7d7b963..89ea768 100644
 +            <ReferenceInput busy={busy || dictating || importing} value={sample} change={setSample} onBusy={setSampling}/>
 +            {sample && <p>Из первых 30 секунд берём только выбранные настройки</p>}
 +          </div>
-+          <ProjectMaterials ids={brief.materialIds} busy={busy || dictating || sampling} reading={setImporting}
++          <ProjectMaterials remote={pending.remote} ids={brief.materialIds} busy={busy || dictating || sampling} reading={setImporting}
 +            change={ids=>{if (ids.length) track("materials",mode);setBrief(old=>({...old,materialIds:ids}));}}
 +            labels={brief.materialLabels ?? {}} setLabels={materialLabels=>setBrief(old=>({...old,materialLabels}))}
 +            onSaved={()=>setMaterialRevision(n=>n+1)}
@@ -17763,14 +18314,11 @@ index 7d7b963..89ea768 100644
 +      </>}
 +      {stage === "settings" && <div className="mp-actions">
 +        {message && <p className="mp-message st-error" role="status">{message}</p>}
-+        {busy && <p role="status" className="ypk-progress">
-+          <CircularLoader as="span" className="ypk-spinner"/>
-+          <TextShimmer className="ypk-shimmer" duration={2.2}>{step || "Готовим монтаж…"}</TextShimmer>
-+        </p>}
++        {busy && <p role="status">{step}</p>}
 +        {!busy && <QuoteLine selection={selection}/>}
 +        {busy
 +          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
-+          : <button className="mp-primary" disabled={busy || !canStart} onClick={apply}>{chat && reviewDraft ? settingsReady ? "Вернуться к черновику" : "Собрать черновик" : refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
++          : <button className="mp-primary" disabled={busy || !canStart} onClick={()=>void apply()}>{chat && reviewDraft ? settingsReady ? "Вернуться к черновику" : "Собрать черновик" : refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
 +      </div>}
 +    </main>
    );
@@ -17903,6 +18451,15 @@ index 0000000..8e2d129
 +  }
 +  return { item, added };
 +}
+diff --git a/frontend/src/studio/material-limits.ts b/frontend/src/studio/material-limits.ts
+new file mode 100644
+index 0000000..37e88c6
+--- /dev/null
++++ b/frontend/src/studio/material-limits.ts
+@@ -0,0 +1,3 @@
++// One selection limit for saved briefs, the local edit, storyboard and AI plan.
++export const MAX_PROJECT_MATERIALS = 12;
++export const MATERIAL_LIMIT_NOTICE = `Можно добавить до ${MAX_PROJECT_MATERIALS} вставок`;
 diff --git a/frontend/src/studio/material-placement.ts b/frontend/src/studio/material-placement.ts
 new file mode 100644
 index 0000000..f7ee469
@@ -18472,14 +19029,15 @@ index 0000000..3930775
 +.mp-brief-body > small { display: block; margin: 0 0 8px; }
 diff --git a/frontend/src/studio/montage-brief.ts b/frontend/src/studio/montage-brief.ts
 new file mode 100644
-index 0000000..8b7a1d6
+index 0000000..eadce19
 --- /dev/null
 +++ b/frontend/src/studio/montage-brief.ts
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,138 @@
 +import type { MontageStyle } from "./montage-styles";
 +import type { ReferenceRules, Rulebook } from "./reference-rules";
 +import type { VisualMaterial } from "./studio-materials";
 +import { clamp } from "./model";
++import { MATERIAL_LIMIT_NOTICE, MAX_PROJECT_MATERIALS } from "./material-limits";
 +
 +export type Brief = { materialLabels?: Record<string,string>; chat?: import("./chat-plan").ChatPlan; text: string; materialIds: string[] };
 +export const emptyBrief: Brief = { text: "", materialIds: [] };
@@ -18516,7 +19074,7 @@ index 0000000..8b7a1d6
 +    }
 +    if (typeof cloud.facts === "boolean") d.facts = cloud.facts;
 +  }
-+  const s = text.toLowerCase().replace(/ё/g,"е").replace(/[\r\n]+/g,".").replace(/\s+/g," ").slice(0,600);
++  const s = text.toLowerCase().replace(/ё/g,"е").replace(/[\r\n]+/g,".").replace(/\s+/g," ").slice(0,6000);
 +  const negative = /(?:без|убер[иу]|убрать|удали|исключи|не (?:нуж|над|добав|использ|дела|став|показ|хочу)|никаких)/;
 +  for (const line of s.split(/[,;.!?]| (?:но|а) | и (?=сдел|добав|убер|увелич|уменьш|выдел|без |не )/)) {
 +    const off = negative.test(line);
@@ -18597,7 +19155,7 @@ index 0000000..8b7a1d6
 +// A saved brief holds references to this user's library, not the media bytes.
 +// Both the picker and rendering path check the server's project asset budget.
 +export function materialLimit(selected: VisualMaterial[], item: VisualMaterial, remote?: boolean) {
-+  if (selected.length >= 4) return "Можно добавить до четырёх вставок";
++  if (selected.length >= MAX_PROJECT_MATERIALS) return MATERIAL_LIMIT_NOTICE;
 +  if (remote && item.file.size > 32*1024**2) return "Для серверного проекта выбери файл до 32 МиБ";
 +  if (remote && selected.reduce((sum, m) => sum + m.file.size, item.file.size) > 100*1024**2)
 +    return "Материалы серверного проекта могут занимать до 100 МиБ";
@@ -18607,6 +19165,7 @@ index 0000000..8b7a1d6
 +export function resolveMaterials(ids: string[], library: VisualMaterial[], remote?: boolean) {
 +  const items: VisualMaterial[] = [];
 +  for (const id of new Set(ids)) {
++    if (items.length >= MAX_PROJECT_MATERIALS) break;
 +    const item = library.find(row => row.id === id);
 +    if (item && !materialLimit(items, item, remote)) items.push(item);
 +  }
@@ -18792,6 +19351,50 @@ index 0000000..2d63fb0
 +  .mp-flow .st-toggle-row b { font-size: 14px; }
 +  .mp-flow .st-toggle-row { min-height: 46px; }
 +  .mp-options button { font-size: 11px; }
++}
+diff --git a/frontend/src/studio/montage-loading.css b/frontend/src/studio/montage-loading.css
+new file mode 100644
+index 0000000..8cc3a44
+--- /dev/null
++++ b/frontend/src/studio/montage-loading.css
+@@ -0,0 +1,38 @@
++.ms-studio.mp-loading {
++  position: fixed;
++  inset: 0;
++  width: 100%;
++  height: min(100dvh, var(--tg-viewport-height, 100dvh));
++  display: grid;
++  place-items: center;
++  background: #000;
++  color: #fff;
++}
++.mp-loading [role="status"] {
++  max-width: min(32ch, calc(100% - 48px));
++  text-align: center;
++  text-wrap: balance;
++  overflow-wrap: anywhere;
++}
++.mp-loading > button {
++  position: absolute;
++  top: calc(max(env(safe-area-inset-top, 0px), var(--ms-host-top, 0px)) + 8px);
++  left: max(8px, env(safe-area-inset-left, 0px), calc(50% - 212px));
++  width: 44px;
++  height: 44px;
++  display: grid;
++  place-items: center;
++  color: #bdbdc6;
++}
++.mp-loading > button:focus-visible { outline: 2px solid var(--ms-action-text); border-radius: 12px; }
++.mp-loading > button:active { color: white; }
++
++/* Prompt Kit Loader keyframes. Keep TextShimmer's separate timing intact. */
++@keyframes typing {
++  0%, 100% { transform: translateY(0); opacity: .5; }
++  50% { transform: translateY(-2px); opacity: 1; }
++}
++@keyframes loader-shimmer {
++  0% { background-position: 200% 50%; }
++  100% { background-position: -200% 50%; }
 +}
 diff --git a/frontend/src/studio/montage-policy.json b/frontend/src/studio/montage-policy.json
 index 2fdf456..7490e71 100644
@@ -20372,40 +20975,48 @@ index 0000000..4ad5c32
 +}
 diff --git a/frontend/src/studio/plan-assets.ts b/frontend/src/studio/plan-assets.ts
 new file mode 100644
-index 0000000..f1164d9
+index 0000000..43e2e07
 --- /dev/null
 +++ b/frontend/src/studio/plan-assets.ts
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,119 @@
 +import type { VisualMaterial } from "./studio-materials";
 +import { frameSource } from "./media-frames";
 +import { seekExportFrame } from "./export-frame";
++import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +
 +export type PlanAsset = { label: string; image?: string };
 +
++// Keep the total request no larger than the original four 96 KiB images.
++// Both budgets count the complete data URI, including the base64 prefix.
++const imageBudget = 525_000;
++const singleImageBudget = 131_094;
++
 +// Never serialize the original source or an IDB entry into a plan. The
 +// thumbnail also strips EXIF and other metadata from the file or poster.
-+function snapshot(source: HTMLVideoElement | HTMLImageElement): string | undefined {
++function snapshot(source: HTMLVideoElement | HTMLImageElement, maxChars:number): string | undefined {
 +  const w = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
 +  const h = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
 +  if (!w || !h || w*h > 50_000_000) return;
 +  const canvas = document.createElement("canvas");
 +  try {
-+    const scale = Math.min(1,320 / Math.max(w,h));
-+    const width = canvas.width = Math.max(1,Math.round(w*scale));
-+    const height = canvas.height = Math.max(1,Math.round(h*scale));
 +    const ctx = canvas.getContext("2d", {alpha:false});
 +    if (!ctx) return;
-+    ctx.fillStyle = "#333";
-+    ctx.fillRect(0,0,width,height);
-+    ctx.drawImage(source,0,0,width,height);
-+    const image = canvas.toDataURL("image/jpeg",.7);
-+    if (image.startsWith("data:image/jpeg;base64,") && image.length <= 131094) return image;
++    for (const [edge,quality] of [[320,.7],[256,.62],[192,.55]]) {
++      const scale = Math.min(1,edge / Math.max(w,h));
++      const width = canvas.width = Math.max(1,Math.round(w*scale));
++      const height = canvas.height = Math.max(1,Math.round(h*scale));
++      ctx.fillStyle = "#333";
++      ctx.fillRect(0,0,width,height);
++      ctx.drawImage(source,0,0,width,height);
++      const image = canvas.toDataURL("image/jpeg",quality);
++      if (image.startsWith("data:image/jpeg;base64,") && image.length <= maxChars) return image;
++    }
 +  } finally {
 +    canvas.width = canvas.height = 0;
 +  }
 +}
 +
-+async function photo(src:string, signal:AbortSignal) {
++async function photo(src:string, signal:AbortSignal, maxChars:number) {
 +  signal.throwIfAborted();
 +  const img = new Image();
 +  try {
@@ -20423,15 +21034,15 @@ index 0000000..f1164d9
 +      img.src = src;
 +    });
 +    signal.throwIfAborted();
-+    return snapshot(img);
++    return snapshot(img,maxChars);
 +  } finally {
 +    img.removeAttribute("src");
 +  }
 +}
 +
-+async function thumbnail(item:VisualMaterial, signal:AbortSignal) {
++async function thumbnail(item:VisualMaterial, signal:AbortSignal, maxChars:number) {
 +  if (item.poster && item.poster.length < 524288 && /^data:image\/(?:jpeg|png|webp);base64,/.test(item.poster)) {
-+    const image = await photo(item.poster,signal).catch(() => undefined);
++    const image = await photo(item.poster,signal,maxChars).catch(() => undefined);
 +    signal.throwIfAborted();
 +    if (image) return image;
 +  }
@@ -20443,12 +21054,12 @@ index 0000000..f1164d9
 +  const src = URL.createObjectURL(item.file);
 +  let video: HTMLVideoElement | undefined;
 +  try {
-+    if (item.kind === "image") return await photo(src,signal);
++    if (item.kind === "image") return await photo(src,signal,maxChars);
 +    video = frameSource();
 +    video.muted = true;
 +    await seekExportFrame(video,src,.2,signal);
 +    signal.throwIfAborted();
-+    return snapshot(video);
++    return snapshot(video,maxChars);
 +  } finally {
 +    URL.revokeObjectURL(src);
 +    if (video) {
@@ -20461,6 +21072,9 @@ index 0000000..f1164d9
 +
 +export async function planAssets(media:VisualMaterial[], labels:Record<string,string>, signal:AbortSignal):Promise<PlanAsset[]> {
 +  signal.throwIfAborted();
++  const selected = media.slice(0,MAX_PROJECT_MATERIALS);
++  if (!selected.length) return [];
++  const maxChars = Math.min(singleImageBudget,Math.floor(imageBudget/selected.length));
 +  const assets: PlanAsset[] = [];
 +  // Decode serially. Keep empty entries on failure so later indices stay
 +  // aligned with the caller's resolved library selection.
@@ -20469,12 +21083,12 @@ index 0000000..f1164d9
 +  const timeout = setTimeout(stop,6000);
 +  signal.addEventListener("abort",stop,{once:true});
 +  try {
-+    for (const item of media.slice(0,4)) {
++    for (const item of selected) {
 +      const raw = labels[item.id];
 +      const label = typeof raw === "string" && raw.trim() !== item.file?.name
 +        ? raw.replace(/\s+/g," ").trim().slice(0,180) : "";
 +      const image = budget.signal.aborted ? undefined :
-+        await thumbnail(item,budget.signal).catch(() => undefined);
++        await thumbnail(item,budget.signal,maxChars).catch(() => undefined);
 +      signal.throwIfAborted();
 +      assets.push(image ? {label,image} : {label});
 +    }
@@ -22426,13 +23040,14 @@ index 0000000..a3b91a4
 +.yb-label em {font-style:normal;color:#b5b5bc;font-weight:450}
 diff --git a/frontend/src/studio/storyboard.ts b/frontend/src/studio/storyboard.ts
 new file mode 100644
-index 0000000..9c8941e
+index 0000000..5be0c77
 --- /dev/null
 +++ b/frontend/src/studio/storyboard.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,142 @@
 +import { activeLayer, layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import { clamp, locate, total, type Edit } from "./model";
 +import { direction } from "./montage-brief";
++import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +
 +export type Moment = { start:number; end:number; at:number };
 +const media = (l:Layer) => l.kind==="image" || l.kind==="video";
@@ -22453,9 +23068,10 @@ index 0000000..9c8941e
 +    const rank = l.materialId ? 5 : media(l) ? 4 : l.kind==="text" ? 3 : l.treatment ? 2 : filler ? .4 : 1;
 +    return [{at, rank, start, end}];
 +  });
-+  const selected = candidates.filter(c=>c.rank===5).map(c=>c.at).slice(0,4);
-+  const limit = Math.min(7, Math.max(selected.length, Math.min(3,Math.ceil(duration)), Math.ceil(duration/9)));
 +  const occupied = candidates.filter(c=>c.rank===5);
++  const selected = [...new Set(occupied.map(c=>c.at))].slice(0,MAX_PROJECT_MATERIALS);
++  const samples = clamp(Math.ceil(duration/9), Math.min(3,Math.ceil(duration)), 7);
++  const limit = Math.max(selected.length, samples);
 +  const uncovered = (t:number)=>!occupied.some(c=>t>=c.start && t<c.end);
 +  for (let i=0;i<limit;i++) {
 +    const low = duration*i/limit, high=duration*(i+1)/limit;
@@ -24750,6 +25366,322 @@ index 8a41cce..4ef7357 100644
      <div id="root"></div>
      <script type="module" src="/src/studio/main.tsx"></script>
    </body>
+diff --git a/frontend/tests/board-chat.py b/frontend/tests/board-chat.py
+new file mode 100644
+index 0000000..5bee6d7
+--- /dev/null
++++ b/frontend/tests/board-chat.py
+@@ -0,0 +1,161 @@
++"""Mobile draft, retry and revision regression. Serve dist-pages locally first.
++Usage: python tests/board-chat.py <local URL> <Russian speech file> [chromium|webkit]
++All AI requests are intercepted. No external traffic or provider credentials.
++"""
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++from urllib.parse import urlsplit
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(page, url, source):
++    origin = urlsplit(url)
++    if origin.hostname not in ("127.0.0.1", "localhost") or origin.scheme != "http":
++        raise ValueError("Serve dist-pages on localhost")
++    models = ["openai/gpt-6.3-astra", "google/gemini-3.8-flash"]
++    prompt = "Динамично, добавь субтитры и цветокор"
++    revision = "Убери зумы, сделай белые субтитры снизу"
++    calls, plans, errors = [], [], []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    page.add_init_script("window.Telegram={WebApp:{initData:'test',ready(){}}}")
++    page.set_default_timeout(30000)
++
++    def intercept(route):
++        req = route.request
++        target = urlsplit(req.url)
++        if target.scheme in ("blob", "data"):
++            return route.continue_()
++        if target.netloc != origin.netloc or target.scheme != origin.scheme:
++            return route.abort()
++        if target.path == "/api/ai":
++            data = req.post_data_json
++            action = data["action"]
++            if action == "status":
++                return route.fulfill(json={"asr": True, "grade": True, "plan": True,
++                                           "planModels": models, "maxPlanModel": models[0]})
++            calls.append(action)
++            if action == "asr":
++                words = [dict(start=i*.55+.3, end=i*.55+.68, text=t, confidence=.99)
++                         for i, t in enumerate("Я снимал 2 ролика про монтаж".split())]
++                return route.fulfill(json={"model": "elevenlabs/scribe-v2", "words": words})
++            if action == "grade":
++                return route.fulfill(json={"adjustments": {"warmth": 0, "contrast": 0,
++                                                           "exposure": .1, "saturation": .02}})
++            if action == "plan":
++                plans.append(data)
++                if len(plans) == 1:
++                    return route.fulfill(status=502, json={"error": "plan_truncated", "retryable": True})
++                scores = [dict(relevance=1, previous=0, fact=1, point=1, reaction=0, question=0)
++                          for _ in data["cues"]]
++                return route.fulfill(json={"scores": scores, "model": data["model"],
++                                           "direction": {"accentColor": "#ffb8d4"}})
++            return route.abort()
++        if target.path.startswith("/api/"):
++            return route.abort()
++        if req.resource_type == "document":
++            response = route.fetch(max_redirects=0)
++            return route.fulfill(response=response, body=response.text().replace(
++                "<head>", '<head><meta name="yapme-cloud" content="https://test.invalid">'))
++        return route.continue_()
++
++    page.route("**/*", intercept)
++    page.goto(url)
++    page.locator("#yapme-launch").wait_for(state="detached")
++
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    def tap(name):
++        target = button(name)
++        target.evaluate('e=>e.scrollIntoView({block:"center",inline:"center"})')
++        target.tap()
++
++    def submit_plan(label):
++        with page.expect_response(lambda r: urlsplit(r.url).path == "/api/ai" and
++                                  r.request.post_data_json.get("action") == "plan", timeout=90000):
++            tap(label)
++        page.locator(".yb-board").wait_for(timeout=90000)
++        expect(button("Собрать ролик")).to_be_enabled()
++        assert not page.evaluate("window.oldError")
++
++    tap("Загрузить ролик")
++    page.get_by_label("Видеофайл", exact=True).set_input_files(source)
++    page.get_by_label("Модель монтажа", exact=True).select_option(models[0])
++    page.locator("#yc-request").fill(prompt)
++    # The typing indicator can flash for just one frame on a short source.
++    page.evaluate("""() => {
++        window.stages = []
++        window.oldError = false
++        new MutationObserver(() => {
++            const loader = document.querySelector('.mp-loading [role=status]')
++            const stage = loader?.querySelector('.ypk-shimmer') ? 'shimmer'
++                : loader?.querySelectorAll('div[aria-hidden=true]').length === 3 ? 'dots' : ''
++            if (stage && stages.at(-1) !== stage) stages.push(stage)
++            if (document.body.innerText.includes('Модель не вернула')) window.oldError = true
++        }).observe(document.body, {subtree:true, childList:true, characterData:true, attributes:true})
++    }""")
++    submit_plan("Собрать черновик")
++    stages = page.evaluate("window.stages")
++    assert stages[:2] == ["shimmer", "dots"], stages
++    assert sorted(calls) == ["asr", "grade", "plan"], calls
++    assert not plans[0].get("retry") and plans[0]["model"] == models[0]
++    assert prompt in plans[0]["brief"] and "монтаж" in " ".join(plans[0]["cues"])
++    failure = page.get_by_text("Ответ модели оборвался до конца плана")
++    expect(failure).to_be_visible()
++    submit_plan("Повторить план")
++    assert plans[1].get("retry") is True
++    assert all(plans[1][k] == plans[0][k] for k in ("brief", "cues", "model"))
++    assert sorted(calls) == ["asr", "grade", "plan", "plan"], calls
++    expect(button("Повторить план")).to_have_count(0)
++    expect(failure).to_have_count(0)
++    field = page.get_by_label("Правки ко всему ролику", exact=True)
++    label = page.locator(".yb-label").first
++    expect(label).to_contain_text("Кадр 1")
++    local = "Кадр 1, Текст: Мой ролик"
++    field.fill(local)
++    tap("Отправить правку")
++    expect(label).to_contain_text("Мой ролик")
++    expect(page.locator(".yd-log summary")).to_contain_text(local)
++    expect(field).to_be_empty()
++    assert len(plans) == 2
++    field.fill(revision)
++    submit_plan("Отправить правку")
++    assert not plans[2].get("retry") and plans[2]["model"] == models[0]
++    assert prompt in plans[2]["brief"] and revision in plans[2]["brief"]
++    assert "Мой ролик" not in plans[2]["brief"]
++    expect(page.locator(".yd-log summary")).to_contain_text(revision)
++    expect(label).to_contain_text("Мой ролик")
++    assert sorted(calls) == ["asr", "grade", "plan", "plan", "plan"], calls
++    before_export = calls.copy()
++    tap("Собрать ролик")
++    button("Скачать MP4").wait_for(timeout=90000)
++    expect(button("Уточнить монтаж")).to_be_visible()
++    assert calls == before_export, calls
++    assert not page.evaluate("window.oldError")
++    assert not errors, errors
++    print("OK", stages, calls, "retry, revision and export without additional AI calls")
++
++
++def check(url, speech, engine="chromium"):
++    opts = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as folder, getattr(pw, engine).launch(**opts) as browser:
++        source = Path(folder) / "clip.mp4"
++        # Real speech exercises the on-device VAD before the mocked cloud transcript.
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=24:d=6",
++                        "-i", speech, "-map", "0:v", "-map", "1:a:0", "-t", "6", "-c:v", "libx264",
++                        "-threads", "1", "-c:a", "aac", str(source)], check=True)
++        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
++                                service_workers="block")
++        try:
++            verify(page, url, source)
++        except Exception:
++            print(page.locator("body").inner_text()[:1000], flush=True)
++            raise
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
+diff --git a/frontend/tests/board-patches.test.mjs b/frontend/tests/board-patches.test.mjs
+new file mode 100644
+index 0000000..cfa128d
+--- /dev/null
++++ b/frontend/tests/board-patches.test.mjs
+@@ -0,0 +1,143 @@
++import test,{after} from "node:test";
++import {strict as assert} from "node:assert";
++import {createServer} from "vite";
++
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load = name=>server.ssrLoadModule("/src/studio/"+name+".ts");
++const {rememberPatch,replayPatches}=await load("board-patches");
++const {reviseMoment,visibleAt}=await load("storyboard");
++const {makeLayer}=await load("layers");
++const {makeEdit,defaults}=await load("model");
++
++const shot={start:4,at:5,end:7}; // source second 21
++const fresh=()=>({
++  ...makeEdit(false,30,defaults,.5),
++  clips:[{id:"intro",start:0,end:4,text:""},{id:"body",start:20,end:25,text:""}],
++  layers:[
++    {...makeLayer("caption",0,3),anchor:"intro",text:"Заголовок"},
++    {...makeLayer("caption",20,22),anchor:"body",text:"Заголовок"},
++    {...makeLayer("text",20,22),anchor:"body",text:"Детали",name:"Инфографика 1"},
++    {...makeLayer("image",20,22),anchor:"body",materialId:"screen",poster:"data:image/jpg;base64,dummy",file:new Blob(["contents"])},
++  ],
++});
++function rebuilt() {
++  const edit=fresh();
++  edit.clips=[{id:"regenerated",start:19,end:26,text:""},edit.clips[0]];
++  return {...edit,layers:edit.layers.map(l=>l.anchor==="body"?{...l,anchor:"regenerated"}:l)};
++}
++function capture(edit,...commands) {
++  const patches=[];
++  for(const command of commands){
++    const result=reviseMoment(edit,shot,command);
++    assert.ok(result,command);
++    patches.push(rememberPatch(edit,shot,command));
++    edit=result;
++  }
++  return JSON.parse(JSON.stringify(patches));
++}
++
++test("source time, layer kind and old text survive a reordered edit with regenerated IDs",()=>{
++  const patches=capture(fresh(),"Надпись: Итого","Текст: Убери вставку","Текст крупнее","Текст выше");
++  const base=rebuilt();
++  const caption=base.layers[1];
++  caption.style.color="#ffcc00";
++  const {edit,skipped}=replayPatches(base,patches);
++  assert.equal(skipped,0);
++  const updated=visibleAt(edit,2);
++  assert.equal(updated.title.text,"Итого");
++  assert.equal(updated.caption.text,"Убери вставку");
++  assert.equal(updated.caption.pos.y,20);
++  assert.ok(updated.caption.style.size>caption.style.size);
++  assert.equal(updated.caption.style.color,"#ffcc00");
++  assert.equal(updated.insert.hidden,false);
++  assert.equal(edit.layers[0],base.layers[0]);
++  assert.equal(caption.text,"Заголовок");
++  assert.equal(base.layers[2].text,"Детали");
++});
++
++test("attachment follows the library ID, not the position or the filename",()=>{
++  const patches=capture(fresh(),"Увеличь вставку","Убери вставку");
++  assert.ok(!JSON.stringify(patches).includes("base64"));
++  const base=rebuilt();
++  const screen=base.layers[3];
++  base.layers.push({...screen,id:"different",materialId:"unrelated"});
++  screen.anchor="intro"; screen.start=1; screen.end=3;
++  const {edit,skipped}=replayPatches(base,patches);
++  assert.equal(skipped,0);
++  assert.equal(edit.layers[3].hidden,true);
++  assert.equal(edit.layers[3].width,screen.width*1.25);
++  assert.equal(edit.layers[4].hidden,false);
++  assert.equal(screen.hidden,false);
++  assert.equal(edit.layers[3].file,screen.file);
++  const replacement=rebuilt();
++  replacement.layers[3].materialId="different";
++  assert.deepEqual(replayPatches(replacement,patches),{edit:replacement,skipped:2});
++});
++
++test("ambiguous or removed targets cannot redirect commands to a neighbouring layer",()=>{
++  const patches=capture(fresh(),"Текст: Исправлено","Убери вставку");
++  const base=rebuilt();
++  base.layers[1].text="Заголовок и ещё одно слово";
++  base.layers.push({...base.layers[3],id:"second-copy"});
++  assert.deepEqual(replayPatches(base,patches),{edit:base,skipped:2});
++  const dup=rebuilt();
++  dup.clips.push({...dup.clips[0],id:"dup"});
++  assert.equal(replayPatches(dup,[patches[0]]).skipped,1);
++  const cut=rebuilt();
++  cut.clips[0].start=22;
++  assert.equal(replayPatches(cut,[patches[0]]).skipped,1);
++  assert.equal(replayPatches({...cut,clips:[]},patches).skipped,2);
++});
++
++test("a new title on a blank shot replays on the same footage and supports chained changes",()=>{
++  const patches=capture({...fresh(),layers:[]},"Текст: Кадр","Надпись: Важное","Заголовок крупнее");
++  const base=rebuilt();
++  base.layers=[base.layers[1]]; // a new subtitle must not become the target
++  const {edit,skipped}=replayPatches(base,patches);
++  assert.equal(skipped,0);
++  const {title,caption}=visibleAt(edit,2);
++  assert.equal(caption.text,"Заголовок");
++  assert.equal(title.text,"Важное");
++  assert.ok(title.style.size>6.5);
++  assert.equal(title.anchor,"regenerated");
++  assert.equal(visibleAt(edit,5).title,undefined);
++  const conflict=rebuilt();
++  assert.equal(replayPatches(conflict,patches).skipped,3);
++  assert.equal(conflict.layers[2].text,"Детали");
++});
++
++test("stock stickers are not confused with other images at the same time",()=>{
++  const before=fresh();
++  before.layers[3]={...makeLayer("image",20,22),anchor:"body",src:"cat.png"};
++  const patches=capture(before,"Без стикера");
++  const next=rebuilt();
++  next.layers[3]={...makeLayer("image",20,22),anchor:"regenerated",src:"dog.png"};
++  assert.equal(replayPatches(next,patches).skipped,1);
++  next.layers[3].src="cat.png";
++  assert.equal(replayPatches(next,patches).edit.layers[3].hidden,true);
++  assert.equal(replayPatches(next,[]).edit,next);
++});
++
++test("removing one of two copies does not retarget its edits to the surviving copy",()=>{
++  const base=fresh();
++  base.clips.push({...base.clips[1],id:"second-copy"});
++  base.layers.push({...base.layers[3],id:"duplicate",anchor:"second-copy"});
++  const patches=capture(base,"Текст: Исправлено","Без вставки");
++  const remaining=rebuilt();
++  const result=replayPatches(remaining,patches);
++  assert.equal(result.skipped,2);
++  assert.equal(result.edit,remaining);
++});
++
++test("replaying a style edit preserves the rest of the new template and keeps newer animations",()=>{
++  const [size] = capture(fresh(),"Субтитры крупнее");
++  const base=rebuilt();
++  base.layers[1].animation="Караоке";
++  base.layers[1].pos={x:34,y:25};
++  const {edit,skipped}=replayPatches(base,[size]);
++  assert.equal(skipped,0);
++  assert.deepEqual(edit.layers[1].pos,{x:34,y:25});
++  assert.equal(edit.layers[1].animation,"Караоке");
++  assert.ok(edit.layers[1].style.size>base.layers[1].style.size);
++});
 diff --git a/frontend/tests/brief-flow.py b/frontend/tests/brief-flow.py
 new file mode 100644
 index 0000000..c325bf2
@@ -25968,10 +26900,10 @@ index 0000000..3d2c141
 +    assert target.get_attribute("aria-pressed") == "true"
 diff --git a/frontend/tests/material-placement.test.mjs b/frontend/tests/material-placement.test.mjs
 new file mode 100644
-index 0000000..da8a78c
+index 0000000..1a21eeb
 --- /dev/null
 +++ b/frontend/tests/material-placement.test.mjs
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,147 @@
 +import { test, after } from 'node:test';
 +import { strict as assert } from 'node:assert';
 +import { createServer } from 'vite';
@@ -25990,6 +26922,7 @@ index 0000000..da8a78c
 +const { makeEdit, defaults, total } = await server.ssrLoadModule("/src/studio/model.ts");
 +const { layerRange, makeLayer, sequence, splitWithLayers } = await server.ssrLoadModule("/src/studio/layers.ts");
 +const { placeMaterials } = await server.ssrLoadModule("/src/studio/material-placement.ts");
++const { encodeProject, decodeProject } = await server.ssrLoadModule("/src/studio/project-files.ts");
 +const visual = (name,kind="image",more={}) => ({id:name,name,kind,file:new File(["fixture"],name,{type:kind+"/" + (kind==="image"?"jpeg":"mp4")}), ...more});
 +function project() {
 +  const edit = makeEdit(false,40,defaults,.5);
@@ -26024,6 +26957,26 @@ index 0000000..da8a78c
 +  assert.ok(demo.width>45);
 +  assert.equal(demo.pos.x,50);
 +  assert.ok(edit.layers.indexOf(demo)<edit.layers.findIndex(l=>l.kind==="caption"));
++});
++test("twelve inserts survive local placement, AI indexing and the byte-storage round trip",async()=>{
++  globalThis.assets=Array.from({length:12}, (_,i)=>visual("pic"+i));
++  const ids = globalThis.assets.map(asset=>asset.id);
++  const edit = makeEdit(false,48,defaults,.5);
++  const words = ids.map((_,i)=>({start:i*4,end:i*4+1,text:"Фраза "+i,confidence:1}));
++  edit.layers = words.map(w=>({...makeLayer("caption",w.start,w.end),text:w.text,anchor:edit.clips[0].id}));
++  const p = {edit,words,rules:defaults,duration:48};
++  const local = await run(p);
++  assert.deepEqual(local.usedMaterialIds,ids);
++  const {edit:planned,analysis}=await run(p,{},async(cues,items)=>{
++    assert.deepEqual(items.map(item=>item.id),ids);
++    return {scores:scores(cues),model:"fixture",placements:cues.map((_,cue)=>({asset:11-cue,cue}))};
++  });
++  assert.equal(analysis,"polza/fixture");
++  const restored = decodeProject(await encodeProject({...p,edit:planned}));
++  assert.deepEqual(restored.edit.brief.materialIds,ids);
++  assert.deepEqual(placed(restored.edit).map(l=>l.materialId),[...ids].reverse());
++  assert.deepEqual(placed(restored.edit).map(l=>l.file.name),[...ids].reverse());
++  assert.deepEqual(placed(restored.edit).map(l=>l.start),words.map(w=>w.start));
 +});
 +test("cloud chooses a cue by index, can skip an unrelated asset, and cannot suppress a requested label", async()=>{
 +  globalThis.assets=[visual("IMG_1234"),visual("Поговорим"),visual("IMG_5555")];
@@ -26393,10 +27346,10 @@ index 0000000..6a9ae83
 +});
 diff --git a/frontend/tests/montage-brief.test.mjs b/frontend/tests/montage-brief.test.mjs
 new file mode 100644
-index 0000000..3b17901
+index 0000000..fe09a29
 --- /dev/null
 +++ b/frontend/tests/montage-brief.test.mjs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,107 @@
 +import assert from "node:assert/strict";
 +import { after, test } from "node:test";
 +import { createServer } from "vite";
@@ -26498,7 +27451,11 @@ index 0000000..3b17901
 +  const library = [2,35,29,30,31,20].map((size,i) => ({id:String(i),file:{size:size*1024**2}}));
 +  const ids = ["gone","1","2","2","3","4","5","0"];
 +  assert.deepEqual(resolveMaterials(ids,library,true).map(m => m.id),["2","3","4","0"]);
-+  assert.deepEqual(resolveMaterials(ids,library,false).map(m => m.id),["1","2","3","4"]);
++  assert.deepEqual(resolveMaterials(ids,library,false).map(m => m.id),["1","2","3","4","5","0"]);
++  const many = Array.from({length:14}, (_,i) => ({id:"m"+i,file:{size:1024}}));
++  const reversed = many.map(m=>m.id).reverse();
++  assert.deepEqual(resolveMaterials(reversed,many,false).map(m => m.id),reversed.slice(0,12));
++  assert.deepEqual(resolveMaterials(reversed,many,true).map(m => m.id),reversed.slice(0,12));
 +});
 diff --git a/frontend/tests/montage-flow.py b/frontend/tests/montage-flow.py
 new file mode 100644
@@ -27267,6 +28224,80 @@ index 0000000..d60a979
 +        with getattr(pw, engine).launch(**args) as browser:
 +            page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
 +            verify(page, sys.argv[1], folder)
+diff --git a/frontend/tests/plan-assets.py b/frontend/tests/plan-assets.py
+new file mode 100644
+index 0000000..5f5a7e1
+--- /dev/null
++++ b/frontend/tests/plan-assets.py
+@@ -0,0 +1,68 @@
++"""Vite-only. Verify the actual planner payload with synthetic images and a mock endpoint.
++CHROMIUM_PATH=/usr/bin/chromium python tests/plan-assets.py <studio URL> [chromium|webkit]
++"""
++import os
++import sys
++from urllib.parse import urlsplit
++
++from playwright.sync_api import sync_playwright
++
++
++def verify(page, url):
++    sent = []
++
++    def serve(route):
++        target = urlsplit(route.request.url)
++        if target.scheme in ("blob", "data"):
++            return route.continue_()
++        if target.netloc != urlsplit(url).netloc:
++            return route.abort()
++        if route.request.resource_type == "document":
++            return route.fulfill(content_type="text/html", body='<meta name="yapme-cloud">')
++        if target.path != "/api/ai":
++            return route.continue_()
++        sent.append(route.request.post_data_json)
++        return route.fulfill(json={"scores": [{} for _ in range(12)],
++                                   "placements": [{"asset": 11-i, "cue": i} for i in range(12)]})
++
++    page.route("**/*", serve)
++    page.goto(url)
++    result = page.evaluate("""async () => {
++        const {planAssets} = await import('/src/studio/plan-assets.ts');
++        const {aiPlan} = await import('/src/studio/cloud-ai.ts');
++        window.Telegram = {WebApp:{initData:'test'}};
++        const {signal} = new AbortController();
++        const canvas = document.createElement('canvas');
++        canvas.width = canvas.height = 320;
++        const ctx = canvas.getContext('2d');
++        const frame = ctx.createImageData(320,320);
++        for(let i=0; i<frame.data.length; i++) frame.data[i] = i%4===3 ? 255 : Math.random()*256;
++        ctx.putImageData(frame,0,0);
++        const photo = await new Promise(resolve=>canvas.toBlob(resolve));
++        const items = Array.from({length:13},(_,i)=>({id:"internal-"+i, name:"secret-"+i, kind:"image",
++            file:new File([photo],"private-"+i+".png",{type:"image/png"})}));
++        const labels = Object.fromEntries(items.map((item,i)=>[item.id,"Метка "+i]));
++        labels[items[0].id]=items[0].file.name;
++        const assets=await planAssets(items,labels,signal);
++        const cues=assets.map(({label})=>({text:label || "Начало"}));
++        const plan=await aiPlan("clean",cues,"",signal,undefined,assets);
++        const broken = await planAssets([items[0],{...items[1],file:new Blob()},items[2]],labels,signal);
++        if (broken[1].image || broken[2].label!=="Метка 2") throw Error("Shifted indices");
++        return plan.placements?.map(row=>row.asset);
++    }""")
++    assert result == list(reversed(range(12)))
++    assert len(sent) == 1 and sent[0]["action"] == "plan"
++    assets = sent[0]["assets"]
++    assert len(assets) == 12 and assets[0]["label"] == ""
++    assert assets[-1]["label"] == "Метка 11"
++    assert all(set(a) == {"label", "image"} and a["image"].startswith("data:image/jpeg;base64,") for a in assets)
++    size = sum(len(a["image"]) for a in assets)
++    assert size <= 525000 and all(len(a["image"]) <= 131094 for a in assets)
++    print("12 indexed JPEGs and labels only, total data URI characters", size)
++
++
++if __name__ == "__main__":
++    engine = sys.argv[2] if len(sys.argv)>2 else "chromium"
++    opts = {"executable_path": os.environ.get("CHROMIUM_PATH")} if engine == "chromium" else {}
++    with sync_playwright() as pw, getattr(pw, engine).launch(**opts) as instance:
++        verify(instance.new_page(), sys.argv[1])
 diff --git a/frontend/tests/polza-pilot.py b/frontend/tests/polza-pilot.py
 new file mode 100644
 index 0000000..109a70a
@@ -27533,12 +28564,12 @@ index 0000000..6a97377
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/project-materials.py b/frontend/tests/project-materials.py
 new file mode 100644
-index 0000000..63c2664
+index 0000000..52ec3b8
 --- /dev/null
 +++ b/frontend/tests/project-materials.py
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,161 @@
 +"""Check montage attachments, with direct media requests served entirely by the test.
-+CHROMIUM_PATH=/usr/bin/chromium python tests/project-materials.py <studio URL> [chromium|webkit]
++CHROMIUM_PATH=/usr/bin/chromium python tests/project-materials.py <studio URL> [chromium|webkit] [--export]
 +"""
 +import os
 +import shutil
@@ -27552,9 +28583,12 @@ index 0000000..63c2664
 +
 +def verify(browser, url, folder):
 +    for i, name in enumerate(("Сборка.png", "Смайл.gif", "ScreenRecording_2.mp4", "Деталь.jpg", "Ролик.mp4")):
-+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=180x320:r=8:d=2",
-+                        "-pix_fmt", "yuv420p", "-frames:v", "1" if name.endswith((".png", ".jpg")) else str(i+4),
++        frames = 96 if name == "Ролик.mp4" else 1 if name.endswith((".png", ".jpg")) else i+4
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=180x320:r=8:d=12",
++                        "-pix_fmt", "yuv420p", "-frames:v", str(frames),
 +                        "-threads", "1", str(folder / name)], check=True)
++    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=80x80:r=9:d=1",
++                    "-threads", "1", str(folder / "Кадр-%d.png")], check=True)
 +    shutil.copyfile(folder / "Сборка.png", folder / "Копия.png")
 +    page = browser.new_page(viewport={"width": 320, "height": 650}, is_mobile=True, has_touch=True)
 +    page.set_default_timeout(12000)
@@ -27619,13 +28653,23 @@ index 0000000..63c2664
 +    link.fill("https://assets.example/apicture?a=private")
 +    button("Добавить").tap()
 +    expect(panel.locator(".ym-selected")).to_have_count(4)
-+    expect(button("Загрузить")).to_be_disabled()
++    expect(button("Загрузить")).to_be_enabled()
 +    assert len(calls) == 2 and not any(r[1] for r in calls)
 +    button("Убрать вставку «Сборка»").tap()
 +    button("Библиотека").tap()
 +    library.get_by_role("button", name="Сборка", exact=True).tap()
 +    expect(panel.locator(".ym-selected")).to_have_count(4)
 +    expect(panel.get_by_role("textbox", name="Фраза для вставки «Сборка»")).to_have_value("")
++    with page.expect_file_chooser() as picker:
++        button("Загрузить").tap()
++    picker.value.set_files(sorted(folder.glob("Кадр-*.png")))
++    expect(panel.locator(".ym-selected")).to_have_count(12)
++    expect(heading).to_contain_text("12 / 12")
++    expect(panel.get_by_role("status")).to_have_text("Можно добавить до 12 вставок")
++    expect(button("Загрузить")).to_be_disabled()
++    expect(button("Ссылка")).to_be_disabled()
++    last = panel.get_by_role("textbox", name="Фраза для вставки «Кадр-8»")
++    last.fill("00:11")
 +    assert page.evaluate("""async () => {
 +        const db = await new Promise((ok, fail) => {
 +            const req = indexedDB.open('montazhnaya-materials')
@@ -27638,11 +28682,46 @@ index 0000000..63c2664
 +                req.onsuccess = () => ok(req.result)
 +                req.onerror = () => fail(req.error)
 +            })
-+            return rows.length === 4 && !rows.some(r => JSON.stringify([r, r.file.name]).includes('private'))
++            return rows.length === 12 && !rows.some(r => JSON.stringify([r, r.file.name]).includes('private'))
 +        } finally { db.close() }
 +    }""")
++    # Read a saved brief back after a full reload, then assemble all 12 inserts locally.
++    saved = page.get_by_role("button", name="Мои задания", exact=True)
++    saved.tap()
++    page.get_by_label("Название задания").fill("Двенадцать")
++    page.get_by_role("button", name="Сохранить", exact=True).tap()
++    page.reload()
++    page.get_by_role("button", name="Загрузить ролик", exact=True).tap()
++    page.get_by_label("Видеофайл", exact=True).set_input_files(folder / "Ролик.mp4")
++    saved.tap()
++    page.get_by_role("button",name="Двенадцать",exact=True).tap()
++    if heading.get_attribute("aria-expanded") == "false":
++        heading.tap()
++    expect(panel.locator(".ym-selected")).to_have_count(12)
++    expect(last).to_have_value("00:11")
++    page.get_by_role("button",name="Собрать черновик",exact=True).tap()
++    board = page.locator(".yb-board")
++    expect(board).to_contain_text("Вставки 12/12", timeout=45000)
++    expect(board.locator(".yb-thumbnail img")).to_have_count(12, timeout=30000)
++    expect(board).not_to_contain_text("Часть кадров не открылась")
++    if "--export" in sys.argv:
++        page.get_by_role("button", name="Собрать ролик", exact=True).tap()
++        page.get_by_role("button", name="Скачать MP4", exact=True).wait_for(timeout=100000)
++        page.wait_for_function("document.querySelector('.mp-player video')?.duration >= 11.5")
++        snapshot = page.evaluate("""async () => {
++            const open=indexedDB.open('montazhnaya-v1');
++            const db=await new Promise((ok,no)=>{open.onsuccess=()=>ok(open.result);open.onerror=no;});
++            const query=db.transaction('projects').objectStore('projects').getAll();
++            const rows=await new Promise((ok,no)=>{query.onsuccess=()=>ok(query.result);query.onerror=no;});
++            db.close();
++            const p=rows.find(p=>p.name==='Ролик');
++            return [p.edit.brief.materialIds.length,p.edit.layers.filter(l=>l.materialId).length,
++                    Object.values(p.edit.brief.materialLabels)];
++        }""")
++        assert snapshot[:2] == [12,12] and "00:11" in snapshot[2], snapshot
++        print("MP4 ready. Saved project includes 12 materials, 12 layers and last label")
 +    assert not errors, errors
-+    print("Upload, scoped drops, grouping, deduplication, labels, direct HTTPS and selection limit passed")
++    print("Upload, scoped drops, direct HTTPS, 12 inserts, saved labels and draft frames passed")
 +
 +
 +if __name__ == "__main__":
@@ -28218,10 +29297,10 @@ index 0000000..07910f1
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/storyboard.test.mjs b/frontend/tests/storyboard.test.mjs
 new file mode 100644
-index 0000000..c681360
+index 0000000..a55ddc6
 --- /dev/null
 +++ b/frontend/tests/storyboard.test.mjs
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,80 @@
 +import test,{after} from 'node:test';
 +import {strict as assert} from 'node:assert';
 +import {createServer} from 'vite';
@@ -28276,6 +29355,10 @@ index 0000000..c681360
 + const shots=moments(long);
 + assert.ok(shots.length<=7);
 + assert.equal(shots.filter(m=>visibleAt(long,m.at).insert).length,4);
++ long.layers=Array.from({length:12},(_,i)=>({...makeLayer('image',i,i+.45),materialId:'pic'+i}));
++ const all=moments(long);
++ assert.equal(all.length,12);
++ assert.deepEqual(all.map(m=>visibleAt(long,m.at).insert.materialId),long.layers.map(l=>l.materialId));
 +});
 +test('literal caption replacement does not execute words inside it and only targets one cue',()=>{
 + const e=edit(), m={start:4,at:5.1,end:8};

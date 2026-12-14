@@ -251,7 +251,7 @@ test('Reject large, malformed or external plan assets before invoking a model',a
     asImage(Buffer.alloc(96*1024+1)),asImage(oversized),asImage(jpg.subarray(0,-2)),
     asImage(Buffer.concat([jpg,jpg])),asImage(Buffer.from('not a jpeg'))])
     assert.equal((await cuePlan([{label:'Фото',image}],702)).code,400);
-  for (const assets of [null,[null],[{label:'x'.repeat(181)}],Array(5).fill({label:'Фото'})])
+  for (const assets of [null,[null],[{label:'x'.repeat(181)}],Array(13).fill({label:'Фото'})])
     assert.equal((await cuePlan(assets,702)).code,400);
   assert.equal((await cuePlan([{label:'Фото',image:'x'.repeat(860000)}],702)).code,413);
   assert.equal(state.calls.length,0);
@@ -267,10 +267,168 @@ test('Labels only, omitted, duplicate and out-of-bounds placements retain scorin
     const result=await cuePlan([{label:'Фото '+rev++},{label:'Видео'}],703);
     assert.equal(result.code,200);
     assert.equal(result.data.scores[0].point,1);
-    assert.equal('placements' in result.data,false);
+    if (rows?.length===2) assert.deepEqual(result.data.placements,[{asset:0,cue:2}]);
+    else assert.equal('placements' in result.data,false);
   }
   assert.equal(typeof state.calls[0].body.messages[1].content,'string');
   state.result.placements=[{asset:0,cue:0},{asset:1,cue:2}];
   assert.deepEqual((await cuePlan([{label:'А'},{label:'Б'}],703)).data.placements,state.result.placements);
   assert.equal('placements' in (await cuePlan([],703)).data,false);
+});
+
+function fixture(t,id,limit=20) {
+  const orig = process.env;
+  t.after(()=>{process.env=orig;});
+  process.env={TELEGRAM_BOT_ID:bot,POLZA_API_KEY:'fixture',PILOT_TELEGRAM_IDS:String(id),POLZA_DAILY_CALLS:String(limit)};
+  const state = {calls:[],diagnostics:[]};
+  const go = (action,input)=>call(action,input,launch(id));
+  state.plan = data=>go('plan',{style:'clean',cues:['PRIVATE'],...data});
+  state.asr = n=>{
+    const bytes=Buffer.alloc(n*144);
+    for (let i=0;i<bytes.length;i+=144) bytes.writeUInt32BE(0xfff348c4,i);
+    return go('asr',{duration:bytes.length/4000,audio:bytes.toString('base64')});
+  };
+  t.mock.method(globalThis,'fetch',async (_url,opts)=>{
+    state.calls.push(JSON.parse(opts.body));
+    return state.response();
+  });
+  t.mock.method(console,'warn',(...args)=>state.diagnostics.push(...args));
+  return state;
+}
+const message = (content,finish_reason='stop')=>Response.json({choices:[{message:{content},finish_reason}]});
+
+test('A 3000-cue revision and 12 thumbnails fit a single bounded request, highlights span the whole video',async t=>{
+  const state=fixture(t,801);
+  const cues=Array.from({length:3000},(_,i)=>'Текст '+i);
+  const assets=Array.from({length:12},(_,i)=>({label:'Кадр '+i,image:asImage(jpg)}));
+  const brief='Оставь 2 мема.\n'+'с'.repeat(5400)+'.\nТеперь без мемов';
+  const placements=assets.map((_,asset)=>({asset,cue:asset*251}));
+  state.response=()=>message(JSON.stringify({
+    point:cues.map((_,i)=>String(i)),fact:[2999,3000],question:[],reaction:[-1],placements,
+    direction:{textColor:'#0000ee',memes:0,facts:false,accentColor:'not a color',cameraZoom:36,textScale:'1.2',extra:'PRIVATE'},
+  }));
+  const r=await state.plan({assets,cues,brief});
+  assert.equal(r.code,200);
+  assert.equal(r.data.scores.length,3000);
+  assert.equal(r.data.scores.filter(s=>s.relevance).length,80);
+  assert.equal(r.data.scores[0].point,1);
+  assert.equal(r.data.scores[2999].fact,1);
+  assert.deepEqual(r.data.direction,{textColor:'#0000ee',memes:0,facts:false,textScale:1.2});
+  assert.deepEqual(r.data.placements,placements);
+  assert.equal(state.calls.length,1);
+  const body=state.calls[0];
+  assert.equal(body.response_format.json_schema.strict,true);
+  assert.deepEqual(body.reasoning,{effort:'low',exclude:true});
+  assert.equal('reasoning_effort' in body,false);
+  assert.equal(body.max_tokens,6144);
+  const content=body.messages[1].content;
+  assert.equal(content.filter(row=>row.type==='image_url').length,12);
+  assert.equal(JSON.parse(content[0].text).brief,brief);
+  assert.equal((await state.plan({cues:[...cues,'Ещё']})).data.error,'invalid_cues');
+  assert.equal((await state.plan({cues:Array(100).fill('а'.repeat(451))})).data.error,'invalid_cues');
+  assert.equal((await state.plan({brief:'а'.repeat(6001)})).data.error,'invalid_brief');
+  const app = Buffer.alloc(43000);
+  app.writeUInt16BE(0xffef);
+  app.writeUInt16BE(app.length-2,2);
+  const large = asImage(Buffer.concat([jpg.subarray(0,2),app,jpg.subarray(2)]));
+  assert.equal((await state.plan({assets:Array(12).fill({label:'',image:large})})).data.error,'invalid_assets');
+  assert.equal(state.calls.length,1);
+});
+
+test('Structured output accepts text chunks and parsed JSON, rejects invalid, empty, refused or truncated plans',async t=>{
+  const state=fixture(t,802);
+  const model='google/gemini-3.8-flash';
+  state.response=()=>message([{type:'text',text:'{"poi'},{type:'output_text',text:'nt":[0]}'}]);
+  assert.equal((await state.plan({model})).data.scores[0].point,1);
+  assert.equal(state.calls[0].reasoning.effort,'low');
+  state.response=()=>Response.json({choices:[{message:{parsed:{question:[0]}}}]});
+  assert.equal((await state.plan({})).data.scores[0].question,1);
+  const examples=[
+    [()=>message({point:[0]},'length'),'plan_truncated'],
+    [()=>message('', 'content_filter'),'plan_refused'],
+    [()=>message([{type:'refusal',refusal:'PRIVATE'}]),'plan_refused'],
+    [()=>message('{"point":[0]'),'plan_json'],
+    [()=>message(''),'plan_empty'],
+    [()=>message({point:[4]}),'plan_invalid'],
+    [()=>message({point:[],question:[],fact:[],reaction:[]}),'plan_empty'],
+    [()=>Response.json({error:{code:'INSUFFICIENT_BALANCE',details:'PRIVATE'}}),'provider_balance'],
+    [()=>new Response('PRIVATE',{status:401}),'provider_auth'],
+    [()=>new Response('PRIVATE',{status:422}),'provider_rejected'],
+    [()=>new Response('PRIVATE',{status:429}),'provider_busy'],
+    [()=>new Response('PRIVATE',{status:503}),'provider_unavailable'],
+    [()=>{throw new DOMException('PRIVATE','TimeoutError');},'provider_timeout'],
+  ];
+  for (const [i,[respond,code]] of examples.entries()) {
+    state.response=respond;
+    const r=await state.plan({brief:'PRIVATE '+i});
+    assert.equal(r.code,code==='provider_timeout' ? 504 : 502);
+    assert.equal(r.data.error,code);
+    assert.equal(!!r.data.retryable,!['provider_auth','provider_balance','provider_rejected','plan_refused'].includes(code));
+    assert.doesNotMatch(JSON.stringify(r.data),/PRIVATE|fixture|signature/);
+  }
+  assert.equal(state.calls.length,examples.length+2);
+  assert.equal(state.diagnostics.length,examples.length+2);
+  assert.doesNotMatch(JSON.stringify(state.diagnostics),/PRIVATE|fixture|signature|802/);
+  for (const line of state.diagnostics)
+    assert.deepEqual(Object.keys(JSON.parse(line)),['event','action','code','status']);
+});
+
+test('Manual plan retry needs a matching failure, is locked in flight and counts twice toward quota',async t=>{
+  const state=fixture(t,803,2);
+  const retry={retry:true};
+  assert.equal((await state.plan(retry)).code,429);
+  assert.equal(state.calls.length,0);
+  let release;
+  state.response=()=>new Promise(resolve=>{ release=resolve; });
+  const first=state.plan({});
+  assert.equal((await state.plan(retry)).code,429);
+  assert.equal(state.calls.length,1);
+  release(message('','length'));
+  assert.deepEqual((await first).data,{error:'plan_truncated',retryable:true});
+  assert.deepEqual((await state.plan({})).data,{error:'repeat',retryable:true});
+  assert.equal((await state.plan({...retry,brief:'Другой план'})).code,429);
+  const second=state.plan(retry);
+  assert.equal((await state.plan(retry)).code,429);
+  release(message({point:[0]}));
+  const output=await second;
+  assert.equal(output.code,200);
+  assert.deepEqual((await state.plan(retry)).data,output.data);
+  assert.deepEqual((await state.plan({brief:'Новый монтаж'})).data,{error:'limit'});
+  assert.equal(state.calls.length,2);
+  assert.deepEqual(state.calls[0],state.calls[1]);
+  assert.equal('retry' in state.calls[0],false);
+});
+
+test('No third paid attempt after two failed plans, even when quota remains',async t=>{
+  const state=fixture(t,804);
+  state.response=()=>message('invalid');
+  assert.deepEqual((await state.plan({})).data,{error:'plan_json',retryable:true});
+  assert.deepEqual((await state.plan({retry:true})).data,{error:'plan_json'});
+  assert.deepEqual((await state.plan({retry:true})).data,{error:'repeat'});
+  assert.equal(state.calls.length,2);
+});
+
+test('Scribe and Whisper word formats, bounded synchronization and no repeat ASR charges',async t=>{
+  const state=fixture(t,805);
+  state.response=()=>Response.json({words:[
+    {type:'word',text:'Раз',start:'0.3',end:'0.7',logprob:-.1},
+    {type:'spacing',text:' ',start:.7,end:.71},
+    {type:'word',text:'Два',start:.69,end:.99,confidence:.85},
+    {type:'word',text:'...',start:.99,end:.99},
+    {type:'word',text:'Три',start:1.1,end:1.45,probability:.94},
+  ]});
+  const result=await state.asr(3400);
+  assert.equal(result.code,200);
+  assert.equal(result.data.words.length,3);
+  assert.equal(result.data.words[1].start,.7);
+  assert.equal(state.calls[0].timestamps_granularity,'word');
+  assert.deepEqual((await state.asr(3400)).data,{error:'repeat'});
+  process.env.POLZA_ASR_MODEL='openai/whisper-1';
+  state.response=()=>Response.json({segments:[{words:[{word:'Раз',start:.03,end:.4}]}]});
+  assert.equal((await state.asr(3400)).data.words[0].text,'Раз');
+  assert.deepEqual(state.calls[1].timestamp_granularities,['word']);
+  assert.equal(state.calls[1].response_format,'verbose_json');
+  state.response=()=>Response.json({words:[{word:'Опоздал',start:1000,end:1100}]});
+  assert.deepEqual((await state.asr(3401)).data,{error:'asr_invalid'});
+  assert.equal(state.calls.length,3);
 });
