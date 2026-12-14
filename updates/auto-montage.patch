@@ -22123,7 +22123,7 @@ index 97ef32a..e6b49db 100644
 +  return result.adjustments ?? null;
  }
 diff --git a/frontend/src/studio/source-controls.tsx b/frontend/src/studio/source-controls.tsx
-index 2e8c3c1..91499ba 100644
+index 2e8c3c1..2e1bc06 100644
 --- a/frontend/src/studio/source-controls.tsx
 +++ b/frontend/src/studio/source-controls.tsx
 @@ -1,6 +1,9 @@
@@ -22139,7 +22139,7 @@ index 2e8c3c1..91499ba 100644
  import { hosted } from "./service";
  import hero from "./assets/hero.webp";
  
-@@ -24,47 +27,66 @@ export function Hero({ start }: { start: () => void }) {
+@@ -24,47 +27,67 @@ export function Hero({ start }: { start: () => void }) {
    );
  }
  export function UploadCard({
@@ -22157,13 +22157,14 @@ index 2e8c3c1..91499ba 100644
    const [msg, setMsg] = useState("");
 +  const [recent, setRecent] = useState<VisualMaterial[]>([]);
 +  useEffect(() => {
++    if (!grade) return;
 +    let active = true;
 +    listMaterials().then(rows => {
 +      if (active) setRecent(rows.filter((item): item is VisualMaterial =>
 +        item.kind === "video" && !!item.poster && (!hosted || item.file.type !== "video/webm")).slice(0, 8));
 +    }).catch(() => { /* Device import is independent of the optional local library. */ });
 +    return () => { active = false; };
-+  }, []);
++  }, [grade]);
 +  const formats = hosted ? "MP4 или MOV · SDR · до 100 МиБ" : "MP4, MOV или WebM";
 +  const accept = "video/mp4,.mp4,video/quicktime,.mov" + (hosted ? "" : ",video/webm,.webm");
 +  const reject = () => setMsg(hosted ? "Выбери один MP4 или MOV до 100 МиБ" : "Выбери один файл MP4, MOV или WebM");
@@ -22216,7 +22217,7 @@ index 2e8c3c1..91499ba 100644
 +      onMultipleRejected={reject}>
 +      <FileUploadContent>Отпусти, чтобы добавить видео</FileUploadContent>
 +      <div className="mp-import-body">
-+        {!busy && recent.length ? <>
++        {grade && !busy && recent.length ? <>
 +          <h2>Из библиотеки</h2>
 +          <div className="mp-import-grid">
 +            {recent.map(item => <button key={item.id} aria-label={"Выбрать видео «" + item.name + "»"}
@@ -29383,10 +29384,10 @@ index 0000000..a55ddc6
 +});
 diff --git a/frontend/tests/studio-navigation.py b/frontend/tests/studio-navigation.py
 new file mode 100644
-index 0000000..2a340a0
+index 0000000..4236b8b
 --- /dev/null
 +++ b/frontend/tests/studio-navigation.py
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,125 @@
 +"""Check studio navigation, media viewer, primary import buttons, and Telegram BackButton fallback.
 +CHROMIUM_PATH=/usr/bin/chromium python tests/studio-navigation.py <url> [chromium|webkit]
 +"""
@@ -29485,7 +29486,10 @@ index 0000000..2a340a0
 +        expect(button("Выбрать видео")).to_be_in_viewport(ratio=.99)
 +        fits()
 +        if host in ("browser", "ios") and label == "Загрузить ролик":
-+            button("Выбрать видео «Видео»").tap()
++            expect(page.get_by_text("Из библиотеки", exact=True)).to_have_count(0)
++            with page.expect_file_chooser() as picker:
++                button("Открыть видео с устройства").tap()
++            picker.value.set_files(sources[1])
 +            button("Собрать черновик").wait_for()
 +            page.get_by_role("textbox", name="Как смонтировать ролик?").wait_for()
 +            back()
