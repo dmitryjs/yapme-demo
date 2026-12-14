@@ -1785,6 +1785,17 @@ index 8e59700..a263354 100644
 +### Сборка для GitHub Pages
 +
 +Команда `npm run build:pages` готовит каталог `dist-pages`. Публикуй его содержимое целиком. Сборка проверяет SHA-256 моделей. Silero VAD 6.2 определяет интервалы речи в сигнале 16 кГц, Whisper распознаёт текст, редактор собирает клипы и привязывает субтитры к оставшимся фразам. Части Small нужны для ограничения GitHub на размер одного файла и при наличии места кэшируются в браузере. В обычном режиме при включённом только сокращении пауз модель Whisper не загружается. Для остальных стилей RuBERT-tiny2 в ONNX Runtime Web оценивает сходство реплик с примерами фактов, вопросов, выводов и реакций. Файлы модели и рантайма в assets/semantic загружаются с того же сайта. При недоступности модели акценты выбирает упрощённый алгоритм.
+diff --git a/frontend/components.json b/frontend/components.json
+index 2d73079..37d6467 100644
+--- a/frontend/components.json
++++ b/frontend/components.json
+@@ -6,5 +6,5 @@
+   "tailwind": {"config":"","css":"src/style.css","baseColor":"neutral","cssVariables":true,"prefix":""},
+   "iconLibrary":"lucide",
+   "aliases":{"components":"@/components","utils":"@/lib/utils","ui":"@/components/ui","lib":"@/lib","hooks":"@/hooks"},
+-  "registries":{"@kibo-ui":"https://www.kibo-ui.com/r/{name}.json","@magicui":"https://magicui.design/r/{name}.json"}
++  "registries":{"@prompt-kit":"https://www.prompt-kit.com/c/{name}.json","@kibo-ui":"https://www.kibo-ui.com/r/{name}.json","@magicui":"https://magicui.design/r/{name}.json"}
+ }
 diff --git a/frontend/licenses/ffmpeg-wasm.txt b/frontend/licenses/ffmpeg-wasm.txt
 new file mode 100644
 index 0000000..9bee22d
@@ -3365,6 +3376,21 @@ index 0000000..9e2da16
 +</clipPath>
 +</defs>
 +</svg>
+diff --git a/frontend/public/assets/licenses/prompt-kit.txt b/frontend/public/assets/licenses/prompt-kit.txt
+new file mode 100644
+index 0000000..ad07c97
+--- /dev/null
++++ b/frontend/public/assets/licenses/prompt-kit.txt
+@@ -0,0 +1,9 @@
++MIT License
++
++Copyright (c) 2025 Julien Thibeaut
++
++Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. app/page.tsx
 diff --git a/frontend/public/assets/montage-rules.json b/frontend/public/assets/montage-rules.json
 new file mode 100644
 index 0000000..8895d3a
@@ -3549,10 +3575,10 @@ index 0000000..5d1bdbe
 +};
 diff --git a/frontend/scripts/pages.mjs b/frontend/scripts/pages.mjs
 new file mode 100644
-index 0000000..e913a72
+index 0000000..3e8f39d
 --- /dev/null
 +++ b/frontend/scripts/pages.mjs
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,40 @@
 +import { createHash } from "node:crypto";
 +import { copyFile, cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 +import { join } from "node:path";
@@ -3591,6 +3617,8 @@ index 0000000..e913a72
 +await copyFile(join(built, "montazhnaya.html"), join(site, "index.html"));
 +
 +await cp("public/assets/brand", join(assets,"brand"), {recursive:true});
++
++await cp("public/assets/licenses", join(assets,"licenses"), {recursive:true});
 diff --git a/frontend/scripts/prepare-semantic.mjs b/frontend/scripts/prepare-semantic.mjs
 new file mode 100644
 index 0000000..97e6322
@@ -3637,6 +3665,714 @@ index a288949..6c2da7a 100644
  const notices = await Promise.all(
    (await readdir("licenses")).map(
      async (f) => f + "\n" + (await readFile(resolve("licenses", f), "utf8")),
+diff --git a/frontend/src/components/prompt-kit/README.md b/frontend/src/components/prompt-kit/README.md
+new file mode 100644
+index 0000000..ca988e3
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/README.md
+@@ -0,0 +1,12 @@
++# Prompt Kit in YAPme
++
++Installed from the [official Prompt Kit registry](https://github.com/ibelick/prompt-kit/tree/5a9496635cc0e1bf7679fe2a9e35d9b36b99c08a/public/c) at commit `5a9496635cc0e1bf7679fe2a9e35d9b36b99c08a`. The app serves the [MIT notice](../../../public/assets/licenses/prompt-kit.txt) with its static assets.
++
++The components live in source control as in shadcn. No hosted scripts or new runtime packages are required. The local shadcn Textarea came from the same commit, alongside the existing Button and cn utility. The registry alias is in components.json.
++
++- PromptInput and its textarea and actions support multiline briefs, IME composition, stable external refs and resizing inside Telegram. Touch controls do not reopen the keyboard.
++- PromptSuggestion is unchanged. Message and MessageContent render plain text only. Optional Markdown, code, avatars and tooltips were omitted for the mobile bundle.
++- FileUpload scopes drag events to one target so a reference and an attachment cannot receive the same file. It accepts a label and a multiple-file rejection handler. FileUploadContent stays in its own drop area.
++- CircularLoader is the circular variant of Loader. TextShimmer uses the studio palette and respects reduced motion.
++
++Voice recording, the permission flow and recognition are implemented by YAPme in src/studio. No model or audio data is sent to Prompt Kit.
+diff --git a/frontend/src/components/prompt-kit/file-upload.tsx b/frontend/src/components/prompt-kit/file-upload.tsx
+new file mode 100644
+index 0000000..3b306b8
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/file-upload.tsx
+@@ -0,0 +1,195 @@
++"use client"
++
++import { cn } from "@/lib/utils"
++import {
++  Children,
++  cloneElement,
++  createContext,
++  useCallback,
++  useContext,
++  useEffect,
++  useRef,
++  useState,
++} from "react"
++
++
++type FileUploadContextValue = {
++  isDragging: boolean
++  inputRef: React.RefObject<HTMLInputElement | null>
++  multiple?: boolean
++  disabled?: boolean
++}
++
++const FileUploadContext = createContext<FileUploadContextValue | null>(null)
++
++export type FileUploadProps = {
++  onFilesAdded: (files: File[]) => void
++  onMultipleRejected?: () => void
++  inputLabel?: string
++  className?: string
++  children: React.ReactNode
++  multiple?: boolean
++  accept?: string
++  disabled?: boolean
++}
++
++function FileUpload({
++  onFilesAdded, onMultipleRejected, inputLabel, className,
++  children,
++  multiple = true,
++  accept,
++  disabled = false,
++}: FileUploadProps) {
++  const zone = useRef<HTMLDivElement>(null)
++  const inputRef = useRef<HTMLInputElement>(null)
++  const [isDragging, setIsDragging] = useState(false)
++  const dragCounter = useRef(0)
++
++  const handleFiles = useCallback(
++    (files: FileList) => {
++      if (disabled) return
++      if (!multiple && files.length > 1 && onMultipleRejected) return onMultipleRejected()
++      const newFiles = Array.from(files)
++      if (multiple) {
++        onFilesAdded(newFiles)
++      } else {
++        onFilesAdded(newFiles.slice(0, 1))
++      }
++    },
++    [disabled, multiple, onFilesAdded, onMultipleRejected]
++  )
++
++  useEffect(() => {
++    // More than one picker can be mounted in a single conversation.
++    const element = zone.current
++    if (!element) return
++    if (disabled) {
++      setIsDragging(false)
++      dragCounter.current = 0
++    }
++
++    const handleDrag = (e: DragEvent) => {
++      e.preventDefault()
++      e.stopPropagation()
++    }
++
++    const handleDragIn = (e: DragEvent) => {
++      if (disabled) return
++      handleDrag(e)
++      dragCounter.current++
++      if (e.dataTransfer?.items.length) setIsDragging(true)
++    }
++
++    const handleDragOut = (e: DragEvent) => {
++      handleDrag(e)
++      dragCounter.current = Math.max(0, dragCounter.current - 1)
++      if (dragCounter.current === 0) setIsDragging(false)
++    }
++
++    const handleDrop = (e: DragEvent) => {
++      handleDrag(e)
++      setIsDragging(false)
++      dragCounter.current = 0
++      if (e.dataTransfer?.files.length) {
++        handleFiles(e.dataTransfer.files)
++      }
++    }
++
++    element.addEventListener("dragenter", handleDragIn)
++    element.addEventListener("dragleave", handleDragOut)
++    element.addEventListener("dragover", handleDrag)
++    element.addEventListener("drop", handleDrop)
++
++    return () => {
++      element.removeEventListener("dragenter", handleDragIn)
++      element.removeEventListener("dragleave", handleDragOut)
++      element.removeEventListener("dragover", handleDrag)
++      element.removeEventListener("drop", handleDrop)
++    }
++  }, [handleFiles, disabled])
++
++  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
++    if (e.target.files?.length) {
++      handleFiles(e.target.files)
++      e.target.value = ""
++    }
++  }
++
++  return (
++    <FileUploadContext.Provider
++      value={{ isDragging, inputRef, multiple, disabled }}
++    >
++      <div ref={zone} className={cn("ypk-upload",className)} data-dragging={isDragging}>
++      <input
++        type="file"
++        ref={inputRef}
++        onChange={handleFileSelect}
++        className="hidden"
++        multiple={multiple}
++        accept={accept}
++        hidden
++        aria-label={inputLabel}
++        disabled={disabled}
++      />
++      {children}
++      </div>
++    </FileUploadContext.Provider>
++  )
++}
++
++export type FileUploadTriggerProps =
++  React.ComponentPropsWithoutRef<"button"> & {
++    asChild?: boolean
++  }
++
++function FileUploadTrigger({
++  asChild = false,
++  className,
++  children,
++  ...props
++}: FileUploadTriggerProps) {
++  const context = useContext(FileUploadContext)
++  const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
++    if (context?.disabled || props.disabled) return
++    props.onClick?.(event)
++    if (!event.defaultPrevented) context?.inputRef.current?.click()
++  }
++
++  if (asChild) {
++    const child = Children.only(children) as React.ReactElement<
++      React.HTMLAttributes<HTMLElement>
++    >
++    return cloneElement(child, {
++      ...props,
++      role: "button",
++      className: cn(className, child.props.className),
++      onClick: (e: React.MouseEvent) => {
++        e.stopPropagation()
++        child.props.onClick?.(e as React.MouseEvent<HTMLElement>)
++        if (!e.defaultPrevented) handleClick(e as React.MouseEvent<HTMLButtonElement>)
++      },
++    })
++  }
++
++  return (
++    <button
++      type="button"
++      className={className}
++      {...props}
++      disabled={context?.disabled || props.disabled}
++      onClick={handleClick}
++    >
++      {children}
++    </button>
++  )
++}
++
++type FileUploadContentProps = React.HTMLAttributes<HTMLDivElement>
++
++function FileUploadContent({ className, ...props }: FileUploadContentProps) {
++  const context = useContext(FileUploadContext)
++  if (!context?.isDragging || context.disabled) return null
++  return <div className={cn("ypk-drop", className)} {...props} />
++}
++
++export { FileUpload, FileUploadTrigger, FileUploadContent }
+diff --git a/frontend/src/components/prompt-kit/loader.tsx b/frontend/src/components/prompt-kit/loader.tsx
+new file mode 100644
+index 0000000..dc43345
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/loader.tsx
+@@ -0,0 +1,30 @@
++"use client"
++
++import { cn } from "@/lib/utils"
++import React from "react"
++
++export function CircularLoader({
++  className,
++  as: Tag = "div",
++  size = "md",
++}: {
++  as?: "div" | "span"
++  className?: string
++  size?: "sm" | "md" | "lg"
++}) {
++  const sizeClasses = {
++    sm: "size-4",
++    md: "size-5",
++    lg: "size-6",
++  }
++
++  return (
++    <Tag aria-hidden="true"
++      className={cn(
++        "border-primary animate-spin rounded-full border-2 border-t-transparent",
++        sizeClasses[size],
++        className
++      )}
++    />
++  )
++}
+diff --git a/frontend/src/components/prompt-kit/message.tsx b/frontend/src/components/prompt-kit/message.tsx
+new file mode 100644
+index 0000000..53dd18f
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/message.tsx
+@@ -0,0 +1,56 @@
++import { cn } from "@/lib/utils"
++
++export type MessageProps = {
++  children: React.ReactNode
++  className?: string
++} & React.HTMLProps<HTMLDivElement>
++
++const Message = ({ children, className, ...props }: MessageProps) => (
++  <div className={cn("flex gap-3", className)} {...props}>
++    {children}
++  </div>
++)
++
++export type MessageContentProps = {
++  children: React.ReactNode
++  className?: string
++  as?: "p" | "div"
++} & React.HTMLProps<HTMLDivElement>
++
++const MessageContent = ({
++  as: Tag = "div",
++  children,
++  className,
++  ...props
++}: MessageContentProps) => {
++  const classNames = cn(
++    "rounded-lg p-2 text-foreground bg-secondary prose break-words whitespace-normal",
++    className
++  )
++
++  return (
++    <Tag className={classNames} {...props}>
++      {children}
++    </Tag>
++  )
++}
++
++export type MessageActionsProps = {
++  children: React.ReactNode
++  className?: string
++} & React.HTMLProps<HTMLDivElement>
++
++const MessageActions = ({
++  children,
++  className,
++  ...props
++}: MessageActionsProps) => (
++  <div
++    className={cn("text-muted-foreground flex items-center gap-2", className)}
++    {...props}
++  >
++    {children}
++  </div>
++)
++
++export { Message, MessageContent, MessageActions }
+diff --git a/frontend/src/components/prompt-kit/prompt-input.tsx b/frontend/src/components/prompt-kit/prompt-input.tsx
+new file mode 100644
+index 0000000..102221a
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/prompt-input.tsx
+@@ -0,0 +1,194 @@
++"use client"
++
++import { Textarea } from "@/components/ui/textarea"
++import { cn } from "@/lib/utils"
++import React, {
++  createContext,
++  useContext,
++  useCallback,
++  useLayoutEffect,
++  useRef,
++  useState,
++} from "react"
++
++type PromptInputContextType = {
++  isLoading: boolean
++  value: string
++  setValue: (value: string) => void
++  maxHeight: number | string
++  onSubmit?: () => void
++  disabled?: boolean
++  textareaRef: React.RefObject<HTMLTextAreaElement | null>
++}
++
++const PromptInputContext = createContext<PromptInputContextType>({
++  isLoading: false,
++  value: "",
++  setValue: () => {},
++  maxHeight: 240,
++  onSubmit: undefined,
++  disabled: false,
++  textareaRef: React.createRef<HTMLTextAreaElement>(),
++})
++
++function usePromptInput() {
++  return useContext(PromptInputContext)
++}
++
++export type PromptInputProps = {
++  isLoading?: boolean
++  value?: string
++  onValueChange?: (value: string) => void
++  maxHeight?: number | string
++  onSubmit?: () => void
++  children: React.ReactNode
++  className?: string
++  disabled?: boolean
++} & React.ComponentProps<"div">
++
++function PromptInput({
++  className,
++  isLoading = false,
++  maxHeight = 240,
++  value,
++  onValueChange,
++  onSubmit,
++  children,
++  disabled = false,
++  onClick,
++  ...props
++}: PromptInputProps) {
++  const [internalValue, setInternalValue] = useState(value || "")
++  const textareaRef = useRef<HTMLTextAreaElement>(null)
++
++  const handleChange = (newValue: string) => {
++    setInternalValue(newValue)
++    onValueChange?.(newValue)
++  }
++
++  const handleClick: React.MouseEventHandler<HTMLDivElement> = (e) => {
++    if (!disabled && e.target === e.currentTarget) textareaRef.current?.focus()
++    onClick?.(e)
++  }
++
++  return (
++      <PromptInputContext.Provider
++        value={{
++          isLoading,
++          value: value ?? internalValue,
++          setValue: handleChange,
++          maxHeight,
++          onSubmit,
++          disabled,
++          textareaRef,
++        }}
++      >
++        <div
++          data-slot="prompt-input"
++          onClick={handleClick}
++          className={cn(
++            "border-input bg-background cursor-text rounded-3xl border p-2 shadow-xs",
++            disabled && "cursor-not-allowed opacity-60",
++            className
++          )}
++          {...props}
++        >
++          {children}
++        </div>
++      </PromptInputContext.Provider>
++  )
++}
++
++export type PromptInputTextareaProps = {
++  inputRef?: React.RefObject<HTMLTextAreaElement | null>
++  disableAutosize?: boolean
++} & React.ComponentProps<typeof Textarea>
++
++function PromptInputTextarea({
++  className,
++  onKeyDown,
++  inputRef,
++  disableAutosize = false,
++  ...props
++}: PromptInputTextareaProps) {
++  const { value, setValue, maxHeight, onSubmit, disabled, textareaRef } =
++    usePromptInput()
++
++  const adjustHeight = useCallback((el: HTMLTextAreaElement | null) => {
++    if (!el || disableAutosize) return
++
++    el.style.height = "auto"
++
++    if (typeof maxHeight === "number") {
++      el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`
++    } else {
++      el.style.height = `min(${el.scrollHeight}px, ${maxHeight})`
++    }
++  }, [maxHeight, disableAutosize])
++
++  const handleRef = useCallback((el: HTMLTextAreaElement | null) => {
++    if (inputRef) inputRef.current = el
++    textareaRef.current = el
++  }, [inputRef, textareaRef])
++
++  useLayoutEffect(() => {
++    adjustHeight(textareaRef.current)
++  }, [adjustHeight, textareaRef, value, props.placeholder])
++
++  useLayoutEffect(() => {
++    const el = textareaRef.current
++    if (!el || disableAutosize) return
++    let width = el.clientWidth
++    const resize = new ResizeObserver(() => {
++      if (width === el.clientWidth) return
++      width = el.clientWidth
++      adjustHeight(el)
++    })
++    resize.observe(el)
++    return () => resize.disconnect()
++  }, [adjustHeight, disableAutosize, textareaRef])
++
++  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
++    setValue(e.target.value)
++  }
++
++  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
++    if (onSubmit && !disabled && !e.nativeEvent.isComposing && e.key === "Enter" && !e.shiftKey) {
++      e.preventDefault()
++      onSubmit?.()
++    }
++    onKeyDown?.(e)
++  }
++
++  return (
++    <Textarea
++      ref={handleRef}
++      value={value}
++      onChange={handleChange}
++      onKeyDown={handleKeyDown}
++      className={cn(
++        "text-primary min-h-[44px] w-full resize-none border-none bg-transparent shadow-none outline-none focus-visible:ring-0 focus-visible:ring-offset-0",
++        className
++      )}
++      rows={1}
++      disabled={disabled}
++      {...props}
++    />
++  )
++}
++
++export type PromptInputActionsProps = React.HTMLAttributes<HTMLDivElement>
++
++function PromptInputActions({
++  children,
++  className,
++  ...props
++}: PromptInputActionsProps) {
++  return (
++    <div className={cn("flex items-center gap-2", className)} {...props}>
++      {children}
++    </div>
++  )
++}
++
++export { PromptInput, PromptInputTextarea, PromptInputActions }
+diff --git a/frontend/src/components/prompt-kit/prompt-suggestion.tsx b/frontend/src/components/prompt-kit/prompt-suggestion.tsx
+new file mode 100644
+index 0000000..7454192
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/prompt-suggestion.tsx
+@@ -0,0 +1,117 @@
++"use client"
++
++import { Button, buttonVariants } from "@/components/ui/button"
++import { cn } from "@/lib/utils"
++import { VariantProps } from "class-variance-authority"
++
++export type PromptSuggestionProps = {
++  children: React.ReactNode
++  variant?: VariantProps<typeof buttonVariants>["variant"]
++  size?: VariantProps<typeof buttonVariants>["size"]
++  className?: string
++  highlight?: string
++} & React.ButtonHTMLAttributes<HTMLButtonElement>
++
++function PromptSuggestion({
++  children,
++  variant,
++  size,
++  className,
++  highlight,
++  ...props
++}: PromptSuggestionProps) {
++  const isHighlightMode = highlight !== undefined && highlight.trim() !== ""
++  const content = typeof children === "string" ? children : ""
++
++  if (!isHighlightMode) {
++    return (
++      <Button
++        variant={variant || "outline"}
++        size={size || "lg"}
++        className={cn("rounded-full", className)}
++        {...props}
++      >
++        {children}
++      </Button>
++    )
++  }
++
++  if (!content) {
++    return (
++      <Button
++        variant={variant || "ghost"}
++        size={size || "sm"}
++        className={cn(
++          "w-full cursor-pointer justify-start rounded-xl py-2",
++          "hover:bg-accent",
++          className
++        )}
++        {...props}
++      >
++        {children}
++      </Button>
++    )
++  }
++
++  const trimmedHighlight = highlight.trim()
++  const contentLower = content.toLowerCase()
++  const highlightLower = trimmedHighlight.toLowerCase()
++  const shouldHighlight = contentLower.includes(highlightLower)
++
++  return (
++    <Button
++      variant={variant || "ghost"}
++      size={size || "sm"}
++      className={cn(
++        "w-full cursor-pointer justify-start gap-0 rounded-xl py-2",
++        "hover:bg-accent",
++        className
++      )}
++      {...props}
++    >
++      {shouldHighlight ? (
++        (() => {
++          const index = contentLower.indexOf(highlightLower)
++          if (index === -1)
++            return (
++              <span className="text-muted-foreground whitespace-pre-wrap">
++                {content}
++              </span>
++            )
++
++          const actualHighlightedText = content.substring(
++            index,
++            index + highlightLower.length
++          )
++
++          const before = content.substring(0, index)
++          const after = content.substring(index + actualHighlightedText.length)
++
++          return (
++            <>
++              {before && (
++                <span className="text-muted-foreground whitespace-pre-wrap">
++                  {before}
++                </span>
++              )}
++              <span className="text-primary font-medium whitespace-pre-wrap">
++                {actualHighlightedText}
++              </span>
++              {after && (
++                <span className="text-muted-foreground whitespace-pre-wrap">
++                  {after}
++                </span>
++              )}
++            </>
++          )
++        })()
++      ) : (
++        <span className="text-muted-foreground whitespace-pre-wrap">
++          {content}
++        </span>
++      )}
++    </Button>
++  )
++}
++
++export { PromptSuggestion }
+diff --git a/frontend/src/components/prompt-kit/text-shimmer.tsx b/frontend/src/components/prompt-kit/text-shimmer.tsx
+new file mode 100644
+index 0000000..70c7ed9
+--- /dev/null
++++ b/frontend/src/components/prompt-kit/text-shimmer.tsx
+@@ -0,0 +1,39 @@
++"use client"
++
++import { cn } from "@/lib/utils"
++
++export type TextShimmerProps = {
++  as?: string
++  duration?: number
++  spread?: number
++  children: React.ReactNode
++} & React.HTMLAttributes<HTMLElement>
++
++export function TextShimmer({
++  as = "span",
++  className,
++  duration = 4,
++  spread = 20,
++  children,
++  ...props
++}: TextShimmerProps) {
++  const dynamicSpread = Math.min(Math.max(spread, 5), 45)
++  const Component = as as React.ElementType
++
++  return (
++    <Component
++      className={cn(
++        "bg-size-[200%_auto] bg-clip-text font-medium text-transparent",
++        "animate-[shimmer_4s_infinite_linear]",
++        className
++      )}
++      style={{
++        backgroundImage: `linear-gradient(to right, var(--muted-foreground) ${50 - dynamicSpread}%, var(--foreground) 50%, var(--muted-foreground) ${50 + dynamicSpread}%)`,
++        animationDuration: `${duration}s`,
++      }}
++      {...props}
++    >
++      {children}
++    </Component>
++  )
++}
+diff --git a/frontend/src/components/ui/textarea.tsx b/frontend/src/components/ui/textarea.tsx
+new file mode 100644
+index 0000000..83ad17d
+--- /dev/null
++++ b/frontend/src/components/ui/textarea.tsx
+@@ -0,0 +1,17 @@
++import { cn } from "@/lib/utils"
++import * as React from "react"
++
++function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
++  return (
++    <textarea
++      data-slot="textarea"
++      className={cn(
++        "border-input placeholder:text-muted-foreground ring-ring/10 dark:ring-ring/20 dark:outline-ring/40 outline-ring/50 aria-invalid:outline-destructive/60 dark:aria-invalid:outline-destructive dark:aria-invalid:ring-destructive/40 aria-invalid:ring-destructive/20 aria-invalid:border-destructive/60 dark:aria-invalid:border-destructive dark:aria-invalid:ring-destructive/50 flex field-sizing-content min-h-16 w-full rounded-md border bg-transparent px-3 py-2 text-base shadow-xs transition-[color,box-shadow] focus-visible:ring-4 focus-visible:outline-1 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:focus-visible:ring-[3px] aria-invalid:focus-visible:outline-none md:text-sm dark:aria-invalid:focus-visible:ring-4",
++        className
++      )}
++      {...props}
++    />
++  )
++}
++
++export { Textarea }
 diff --git a/frontend/src/editor-kit/studio/assets/heading.svg b/frontend/src/editor-kit/studio/assets/heading.svg
 index 903092c..7362cd5 100644
 --- a/frontend/src/editor-kit/studio/assets/heading.svg
@@ -3823,10 +4559,13 @@ index 25865b0..afb5f08 100644
    color-scheme: dark;
 diff --git a/frontend/src/studio/ChatComposer.tsx b/frontend/src/studio/ChatComposer.tsx
 new file mode 100644
-index 0000000..6ae7dc0
+index 0000000..d18f5eb
 --- /dev/null
 +++ b/frontend/src/studio/ChatComposer.tsx
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,78 @@
++import { Message, MessageActions, MessageContent } from "@/components/prompt-kit/message";
++import { PromptSuggestion } from "@/components/prompt-kit/prompt-suggestion";
++import { VoicePrompt } from "./VoicePrompt";
 +import { useEffect, useRef, useState } from "react";
 +import { ChevronDown } from "react-iconly";
 +import { describeModel, instructions, summary, supportedLocally } from "./chat-plan";
@@ -3845,6 +4584,7 @@ index 0000000..6ae7dc0
 +  reply?:string; sharing: string; refining: boolean;
 +  context:string; duration:number; suggest:(style:MontageStyle)=>void;
 +  saved?:React.ReactNode;
++  onActive:(value:boolean)=>void; dictating:boolean; canRecord:boolean; cloud:boolean;
 +};
 +
 +export function ChatComposer(p:Props) {
@@ -3856,7 +4596,7 @@ index 0000000..6ae7dc0
 +  const d = instructions(p.brief);
 +  const incomplete = p.draft.trim() && !p.selected && !supportedLocally(p.draft);
 +  // One stable, accessible label. Rotating examples never touch the draft.
-+  const suggest = !p.draft && !p.refining;
++  const suggest = !p.draft && !p.refining && !p.dictating;
 +  useEffect(()=>{
 +    if (!suggest || focus || p.busy || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 +    const interval = setInterval(()=>{ if (!document.hidden) setIndex(i=>(i+1)%3); },5200);
@@ -3867,17 +4607,19 @@ index 0000000..6ae7dc0
 +    p.refining ? "Например, убери зумы и сделай текст крупнее" : options[index].text;
 +  return <section className="yc-compose">
 +    {p.turns.length > 0 && <div className="yc-history">
-+      {p.turns.map((turn,i)=><p key={i}>{turn}</p>)}
-+      {p.reply && <div>{p.reply}</div>}
-+      <button disabled={p.busy} onClick={() => {p.editHistory(); requestAnimationFrame(()=>box.current?.focus());}}>Изменить задание</button>
++      {p.turns.map((turn,i)=><Message key={i} className="yc-turn">
++        <MessageContent as="p">{turn}</MessageContent>
++      </Message>)}
++      {p.reply && <Message className="yc-response"><MessageContent>{p.reply}</MessageContent></Message>}
++      <MessageActions>
++        <button disabled={p.busy || p.dictating} onClick={() => {p.editHistory(); requestAnimationFrame(()=>box.current?.focus());}}>Изменить задание</button>
++      </MessageActions>
 +    </div>}
-+    <div className="yc-field">
-+      <textarea id="yc-request" aria-label={p.refining ? "Что изменить в ролике?" : "Как смонтировать ролик?"}
-+        ref={box} rows={3} value={p.draft} maxLength={Math.max(0,remaining)}
-+        disabled={p.busy || remaining <= 0}
-+        placeholder={focus && frozen ? frozen : placeholder} onFocus={()=>{setFrozen(placeholder);setFocus(true);}} onBlur={()=>setFocus(false)}
-+        onChange={e=>p.setDraft(e.target.value)}/>
-+      <div className="yc-tools">
++    <VoicePrompt id="yc-request" label={p.refining ? "Что изменить в ролике?" : "Как смонтировать ролик?"}
++      inputRef={box} value={p.draft} maxLength={remaining} disabled={p.busy} change={p.setDraft}
++      canRecord={p.canRecord} cloud={p.cloud} onActive={p.onActive}
++      placeholder={focus && frozen ? frozen : placeholder} onFocus={()=>{setFrozen(placeholder);setFocus(true);}} onBlur={()=>setFocus(false)}
++      tools={<>
 +        {p.models.length > 0 ? <label className="yc-model">
 +          <span>{p.selected ? describeModel(p.selected) : "На устройстве"}</span><ChevronDown set="bold" label="" size={16}/>
 +          <select aria-label="Модель монтажа" disabled={p.busy} value={p.selected} onChange={e=>p.select(e.target.value)}>
@@ -3887,15 +4629,14 @@ index 0000000..6ae7dc0
 +        </label> : <span>На устройстве</span>}
 +        {p.draft.length > 400 && <span>{p.draft.length} / {Math.max(0,remaining)}</span>}
 +        {p.saved}
-+      </div>
-+    </div>
++      </>}/>
 +    {suggest && <div className="yc-examples" role="group" aria-label="Идеи для монтажа">
-+      <button disabled={p.busy} onClick={()=>{p.setDraft("На твой вкус"); track("suggestion","chat");}}>На твой вкус</button>
-+      {options.map(idea=><button key={idea.name} disabled={p.busy} onClick={()=>{
++      <PromptSuggestion type="button" disabled={p.busy} onClick={()=>{p.setDraft("На твой вкус"); track("suggestion","chat");}}>На твой вкус</PromptSuggestion>
++      {options.map(idea=><PromptSuggestion type="button" key={idea.name} disabled={p.busy} onClick={()=>{
 +        p.setDraft(idea.text); p.suggest(idea.style); track("suggestion","chat");
-+      }}>{idea.name}</button>)}
++      }}>{idea.name}</PromptSuggestion>)}
 +    </div>}
-+    {p.selected && <p className="yc-hint">При сборке черновика отправим в Polza.ai {p.sharing}</p>}
++    {p.selected && p.sharing && <p className="yc-hint">При сборке черновика отправим в Polza.ai {p.sharing}</p>}
 +    {incomplete ? <p className="yc-hint">На устройстве доступны команды про темп, паузы, зум, вставки и субтитры. Попробуй «убери паузы и добавь крупные субтитры»</p>
 +      : !!p.brief.text && <p className="yc-hint" aria-live="polite">{summary(d,p.rules)}</p>}
 +  </section>;
@@ -6272,10 +7013,10 @@ index 0000000..b7f8ad3
 +  </>;
 +}
 diff --git a/frontend/src/studio/GradeSheet.tsx b/frontend/src/studio/GradeSheet.tsx
-index a2c3491..9e1a486 100644
+index a2c3491..4208d78 100644
 --- a/frontend/src/studio/GradeSheet.tsx
 +++ b/frontend/src/studio/GradeSheet.tsx
-@@ -1,397 +1,260 @@
+@@ -1,397 +1,258 @@
 -import policy from "./montage-policy.json";
 -import { useEffect, useRef, useState } from "react";
 -import { ArrowRight, Check, ImagePlus } from "lucide-react";
@@ -6291,6 +7032,8 @@ index a2c3491..9e1a486 100644
 -} from "./grade-profile";
 -import { serverColor } from "./service";
 -import { time, total, type Project } from "./model";
++import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
++import { TextShimmer } from "@/components/prompt-kit/text-shimmer";
 +import { track } from "./analytics";
 +import { useEffect, useRef, useState, type CSSProperties } from "react";
 +import { Image as Photo, CloseSquare } from "react-iconly";
@@ -6442,7 +7185,6 @@ index a2c3491..9e1a486 100644
 +  const [working, setWorking] = useState(false);
 +  const [failure, setFailure] = useState("");
 +  const [note, setNote] = useState("");
-+  const file = useRef<HTMLInputElement>(null);
 +  const task = useRef<AbortController | null>(null);
 +  const latest = useRef(props);
 +  latest.current = props;
@@ -6524,7 +7266,7 @@ index a2c3491..9e1a486 100644
 +      <p role="alert">{failure}</p>
 +      <button className="me-primary" onClick={load}>Повторить анализ</button>
 +    </> : <div className="me-progress" role="status">
-+      <span>Анализ освещения · {progress ?? 0}%</span>
++      <TextShimmer className="ypk-shimmer">Анализ освещения · {progress ?? 0}%</TextShimmer>
 +      <progress value={progress ?? 0} max="100"/>
 +    </div>}
 +  </div>;
@@ -6771,6 +7513,18 @@ index a2c3491..9e1a486 100644
 -          )}
 -          <button className="me-primary" onClick={() => render(plan)}>
 -            Применить и экспортировать <ArrowRight size={16} />
+-          </button>
+-        </>
+-      )}
+-      {error && <p role="alert">{error}</p>}
+-      <button
+-        className="me-secondary"
+-        onClick={() => {
+-          control.current?.abort();
+-          render(undefined);
+-        }}
+-      >
+-        Экспорт без цветокора
 +  const manual = plan.manual ?? neutralAdjustments;
 +
 +  function change(patch: Partial<GradePlan>) {
@@ -6845,33 +7599,19 @@ index a2c3491..9e1a486 100644
 +          <span>Уточнить через Polza.ai<small>Тестовый доступ · 0 ₽. Передадим замеры света и цвета</small></span>
 +          <i className="me-audio-switch" aria-hidden="true"/>
 +        </button>}
-+        <div className="gc-ref">
-+          <button className="me-option-row" disabled={working} onClick={() => file.current?.click()}>
++        <FileUpload className="gc-ref" inputLabel="Загрузить фотореференс" multiple={false}
++          disabled={working} accept="image/png,image/jpeg,image/webp,image/avif"
++          onMultipleRejected={()=>setFailure("Выбери одно фото для цветокора")}
++          onFilesAdded={([photo])=>{if (photo) void reference(photo);}}>
++          <FileUploadContent>Отпусти, чтобы добавить фото</FileUploadContent>
++          <FileUploadTrigger className="me-option-row">
 +            {plan.ref ? <img src={plan.ref.url} alt=""/> : <Photo set="bold" label="" size={19}/>}
 +            <span>{plan.ref?.name || "Цвет по референсу"}</span>
-           </button>
--        </>
--      )}
--      {error && <p role="alert">{error}</p>}
--      <button
--        className="me-secondary"
--        onClick={() => {
--          control.current?.abort();
--          render(undefined);
--        }}
--      >
--        Экспорт без цветокора
++          </FileUploadTrigger>
 +          {plan.ref && <button aria-label="Убрать референс" onClick={() => change({ ref: undefined, style: "natural" })}>
 +            <CloseSquare label="" set="bold" size={20}/>
 +          </button>}
-+        </div>
-+        <input ref={file} type="file" aria-label="Загрузить фотореференс" hidden
-+          accept="image/png,image/jpeg,image/webp,image/avif"
-+          onChange={e => {
-+            const f = e.target.files?.[0];
-+            e.target.value = "";
-+            if (f) void reference(f);
-+          }}/>
++        </FileUpload>
 +      </> : <>
 +        {multiple && !!plan.strength && <button role="switch" aria-checked={sceneOnly}
 +          className="me-option-row" onClick={() => setLocal(!sceneOnly)}>
@@ -6906,7 +7646,7 @@ index a2c3491..9e1a486 100644
 +      </div>
 +      <button className="me-primary" disabled={working}
 +        onClick={() => render(plan)}>
-+        {working ? "Подбираем…" : "Готово"}
++        {working ? <TextShimmer className="ypk-shimmer">Подбираем…</TextShimmer> : "Готово"}
        </button>
      </div>
 -  );
@@ -7573,10 +8313,11 @@ index 0000000..85336f8
 +}
 diff --git a/frontend/src/studio/MontageBrief.tsx b/frontend/src/studio/MontageBrief.tsx
 new file mode 100644
-index 0000000..c87568d
+index 0000000..d6d72d9
 --- /dev/null
 +++ b/frontend/src/studio/MontageBrief.tsx
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,179 @@
++import { VoicePrompt } from "./VoicePrompt";
 +import { useEffect, useRef, useState } from "react";
 +import { Bookmark, ChevronDown, Delete, Image as Photo, TickSquare } from "react-iconly";
 +import { MediaThumb } from "./MediaPicker";
@@ -7597,7 +8338,8 @@ index 0000000..c87568d
 +  } catch { return []; }
 +}
 +
-+export function MontageBrief({ value, change, mode, choose, uid, busy, remote, expandedOnMount }: {
++export function MontageBrief({ value, change, mode, choose, uid, busy, remote, expandedOnMount, onActive }: {
++  onActive:(active:boolean)=>void;
 +  value: Brief; change: (next: Brief) => void; mode: MontageStyle; choose: (mode: MontageStyle) => void;
 +  uid?: number; busy: boolean; remote?: boolean; expandedOnMount?: boolean;
 +}) {
@@ -7669,9 +8411,9 @@ index 0000000..c87568d
 +            setNotice("");
 +          }}>{item.name}</button>)}
 +      </div>}
-+      <textarea maxLength={600} rows={3} aria-label="Пожелания к ролику"
++      <VoicePrompt maxLength={600} label="Пожелания к ролику" onActive={onActive}
 +        disabled={busy} value={value.text} placeholder="Крупные белые субтитры, цифры выдели лаймовым, без зумов"
-+        onChange={e => change({...value, text: e.target.value})}/>
++        change={text=>change({...value,text})} tools={<span>На устройстве</span>}/>
 +      <div className="mp-brief-tools">
 +        <button aria-expanded={showLibrary} disabled={busy} onClick={() => { show(v => !v); setNotice(""); }}>
 +          <Photo set="bold" size={19} label=""/>Вставки из библиотеки
@@ -7972,10 +8714,11 @@ index 0000000..10eed34
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
 new file mode 100644
-index 0000000..ccde9c1
+index 0000000..a8e1152
 --- /dev/null
 +++ b/frontend/src/studio/MontageResult.tsx
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,72 @@
++import { TextShimmer } from "@/components/prompt-kit/text-shimmer";
 +import { useEffect, useState } from "react";
 +import { Download } from "react-iconly";
 +import { download } from "./media";
@@ -8011,7 +8754,7 @@ index 0000000..ccde9c1
 +  return <main className="ms-studio mp-flow mp-result">
 +    <header>
 +      <div className="mp-result-heading">
-+        <h1 aria-live="polite">{title}</h1>
++        <h1 aria-live="polite">{working ? <TextShimmer className="ypk-shimmer">{title}</TextShimmer> : title}</h1>
 +        {!nativeBack && <button className="mp-close-result" aria-label="Закрыть результат" onClick={home}>
 +          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 +            <path d="M5 5l14 14m0-14L5 19" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
@@ -8791,12 +9534,14 @@ index 3c2a9ca..f5a3493 100644
                style={{ height: visibleRows * 33 }}
 diff --git a/frontend/src/studio/ProjectMaterials.tsx b/frontend/src/studio/ProjectMaterials.tsx
 new file mode 100644
-index 0000000..3d85264
+index 0000000..a5ddd9a
 --- /dev/null
 +++ b/frontend/src/studio/ProjectMaterials.tsx
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,189 @@
 +import { useEffect, useRef, useState } from "react";
 +import { ChevronDown, CloseSquare, Discovery, Folder, PaperUpload, TickSquare } from "react-iconly";
++import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
++import { CircularLoader } from "@/components/prompt-kit/loader";
 +import { MediaThumb } from "./MediaPicker";
 +import { addVisual, fetchMaterial, mediaGroup } from "./material-import";
 +import { resolveMaterials } from "./montage-brief";
@@ -8826,7 +9571,6 @@ index 0000000..3d85264
 +  const [notice, setNotice] = useState("");
 +  const [progress, setProgress] = useState("");
 +  const [url, setUrl] = useState("");
-+  const file = useRef<HTMLInputElement>(null);
 +  const job = useRef<AbortController | null>(null);
 +  const listRequest = useRef<Promise<VisualMaterial[]> | null>(null);
 +  const locked = busy || !!progress;
@@ -8919,17 +9663,13 @@ index 0000000..3d85264
 +      Материалы для ролика <span>{ids.length} / 4</span><ChevronDown set="bold" label="" size={16}/>
 +    </button>
 +    {hint && <p className="ym-suggestion">{hint}</p>}
-+    {open && <div className="ym-body">
-+      <input hidden ref={file} type="file" accept={visualAccept} multiple disabled={locked} aria-label="Файлы для вставки"
-+        onChange={event => {
-+          const files = Array.from(event.currentTarget.files ?? []);
-+          event.currentTarget.value = "";
-+          void add(files);
-+        }}/>
++    {open && <FileUpload className="ym-body" inputLabel="Файлы для вставки" accept={visualAccept}
++      multiple disabled={locked || selected.length >= 4} onFilesAdded={files => void add(files)}>
++      <FileUploadContent>Отпусти, чтобы добавить материалы</FileUploadContent>
 +      <div className="ym-sources">
-+        <button type="button" disabled={locked || selected.length >= 4}
-+          onClick={() => {setMode(null); setUrl(""); file.current?.click();}}>
-+          <PaperUpload set="bold" label="" size={18}/>Загрузить</button>
++        <FileUploadTrigger disabled={locked || selected.length >= 4} onClick={() => {setMode(null); setUrl("");}}>
++          <PaperUpload set="bold" label="" size={18}/>Загрузить
++        </FileUploadTrigger>
 +        <button type="button" disabled={locked} aria-expanded={mode === "library"} onClick={() => toggle("library")}>
 +          <Folder set="bold" label="" size={18}/>Библиотека</button>
 +        <button type="button" disabled={locked || (selected.length >= 4 && mode !== "link")}
@@ -8947,6 +9687,7 @@ index 0000000..3d85264
 +        <button type="button" disabled={locked || !url.trim()} onClick={() => void add([url])}>Добавить</button>
 +      </div>}
 +      {progress ? <div className="ym-progress">
++        <CircularLoader className="ypk-spinner"/>
 +        <span role="status">{progress}</span>
 +        <button type="button" onClick={() => job.current?.abort()}>Отменить</button>
 +      </div> : notice ? <p className="ym-notice" role="status">{notice}</p> :
@@ -8983,7 +9724,7 @@ index 0000000..3d85264
 +          <CloseSquare set="bold" label="" size={20}/>
 +        </button>
 +      </div>)}
-+    </div>}
++    </FileUpload>}
 +  </section>;
 +}
 diff --git a/frontend/src/studio/QualityReview.tsx b/frontend/src/studio/QualityReview.tsx
@@ -9070,12 +9811,14 @@ index 0000000..68a9fd7
 +}
 diff --git a/frontend/src/studio/ReferenceInput.tsx b/frontend/src/studio/ReferenceInput.tsx
 new file mode 100644
-index 0000000..b751e1b
+index 0000000..e636aed
 --- /dev/null
 +++ b/frontend/src/studio/ReferenceInput.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,87 @@
 +import { useEffect, useRef, useState } from "react";
 +import { Plus, Video, CloseSquare } from "react-iconly";
++import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
++import { CircularLoader } from "@/components/prompt-kit/loader";
 +import { inspectReference, type ReferenceSample } from "./reference-video";
 +import "./reference-input.css";
 +
@@ -9087,7 +9830,6 @@ index 0000000..b751e1b
 +  busy: boolean;
 +  onBusy: (value: boolean) => void;
 +}) {
-+  const file = useRef<HTMLInputElement>(null);
 +  const job = useRef<AbortController | null>(null);
 +  const [pending,setPending] = useState(false);
 +  const [error,setError] = useState("");
@@ -9127,23 +9869,21 @@ index 0000000..b751e1b
 +  }
 +
 +  const measured = value?.measured;
-+  return <div className="mp-reference">
-+    <input ref={file} type="file" accept="video/*" disabled={busy || pending} hidden
-+      onChange={event => {
-+        const source = event.target.files?.[0];
-+        event.target.value = "";
-+        if (source) void pick(source);
-+      }}/>
++  return <FileUpload className="mp-reference" inputLabel="Файл видео-референса" accept="video/*"
++    multiple={false} disabled={busy || pending} onFilesAdded={([source]) => { if (source) void pick(source); }}
++    onMultipleRejected={() => setError("Выбери одно видео для референса")}>
++    <FileUploadContent>Отпусти, чтобы добавить референс</FileUploadContent>
 +    <div className="mp-ref-row">
 +      {pending ? <>
++        <CircularLoader className="ypk-spinner"/>
 +        <span role="status">Анализируем первые 30 с…</span>
 +        <button type="button" aria-label="Отменить анализ" onClick={()=>job.current?.abort()}>
 +          <CloseSquare label="" size={19} set="bold"/>
 +        </button>
 +      </> : value && measured ? <>
-+        <button type="button" title={value.name} aria-label="Заменить референс" disabled={busy} onClick={()=>file.current?.click()}>
++        <FileUploadTrigger title={value.name} aria-label="Заменить референс" disabled={busy}>
 +          <Video label="" size={19} set="bold"/>
-+        </button>
++        </FileUploadTrigger>
 +        {measured.interval && <button type="button" className="mp-ref-choice" aria-pressed={!!value.interval}
 +          disabled={busy || !value.accentColor} onClick={()=>change({...value, interval:value.interval ? undefined : measured.interval})}>
 +          {measured.accentColor ? "Темп" : "Только темп"} {String(measured.interval).replace(".",",")} с
@@ -9155,19 +9895,22 @@ index 0000000..b751e1b
 +        <button type="button" aria-label="Убрать референс" disabled={busy} onClick={()=>{ change(); setError(""); }}>
 +          <CloseSquare label="" size={19} set="bold"/>
 +        </button>
-+      </> : <button className="mp-ref-add" type="button" aria-label="Видео-референс" disabled={busy} onClick={()=>file.current?.click()}>
++      </> : <FileUploadTrigger className="mp-ref-add" aria-label="Видео-референс" disabled={busy}>
 +        <Plus label="" size={19} set="bold"/>Видео-референс<span>Темп и цвет</span>
-+      </button>}
++      </FileUploadTrigger>}
 +    </div>
 +    {error && <small role="alert">{error}</small>}
-+  </div>;
++  </FileUpload>;
 +}
 diff --git a/frontend/src/studio/Storyboard.tsx b/frontend/src/studio/Storyboard.tsx
 new file mode 100644
-index 0000000..ad9e85d
+index 0000000..03a1c51
 --- /dev/null
 +++ b/frontend/src/studio/Storyboard.tsx
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,144 @@
++import { PromptSuggestion } from "@/components/prompt-kit/prompt-suggestion";
++import { CircularLoader } from "@/components/prompt-kit/loader";
++import { VoicePrompt } from "./VoicePrompt";
 +import { useEffect, useMemo, useRef, useState } from "react";
 +import { ChevronDown, Play, Send } from "react-iconly";
 +import { boardFrames } from "./board-frames";
@@ -9176,12 +9919,14 @@ index 0000000..ad9e85d
 +import { track } from "./analytics";
 +import "./storyboard.css";
 +
-+function Revision({edit,shot,change}:{edit:Edit;shot:Moment;change:(e:Edit)=>void}) {
++type VoiceProps = {onActive:(active:boolean)=>void; dictating:boolean; cloud:boolean};
++function Revision({edit,shot,change,onActive,dictating,cloud}:VoiceProps & {edit:Edit;shot:Moment;change:(e:Edit)=>void}) {
 +  const {insert,caption,title} = visibleAt(edit,shot.at);
 +  const [value,setValue] = useState("");
 +  const [error,setError] = useState("");
-+  const input = useRef<HTMLInputElement>(null);
++  const input = useRef<HTMLTextAreaElement>(null);
 +  function submit(command:string) {
++    if (!command.trim() || dictating) return;
 +    const revised = reviseMoment(edit,shot,command);
 +    if (!revised) {
 +      setError("Попробуй одну из подсказок или напиши «Текст: новая фраза»");
@@ -9194,24 +9939,26 @@ index 0000000..ad9e85d
 +  }
 +  return <div className="yb-revise">
 +    <div className="yb-prompts">
-+      <button onClick={()=>{setValue("Текст: "+(caption?.text ?? title?.text ?? ""));input.current?.focus();}}>
++      <PromptSuggestion type="button" disabled={dictating} onClick={()=>{setValue("Текст: "+(caption?.text ?? title?.text ?? ""));input.current?.focus();}}>
 +        {caption || title ? "Изменить текст" : "Добавить текст"}
-+      </button>
-+      {insert && <button onClick={()=>submit("Убери вставку")}>Убрать вставку</button>}
-+      {caption && <button onClick={()=>submit("Текст крупнее")}>Текст крупнее</button>}
-+      {title && <button onClick={()=>submit("Убери плашку")}>Убрать плашку</button>}
-+      {caption && <button onClick={()=>submit("Убери субтитры")}>Убрать субтитры</button>}
++      </PromptSuggestion>
++      {insert && <PromptSuggestion type="button" disabled={dictating} onClick={()=>submit("Убери вставку")}>Убрать вставку</PromptSuggestion>}
++      {caption && <PromptSuggestion type="button" disabled={dictating} onClick={()=>submit("Текст крупнее")}>Текст крупнее</PromptSuggestion>}
++      {title && <PromptSuggestion type="button" disabled={dictating} onClick={()=>submit("Убери плашку")}>Убрать плашку</PromptSuggestion>}
++      {caption && <PromptSuggestion type="button" disabled={dictating} onClick={()=>submit("Убери субтитры")}>Убрать субтитры</PromptSuggestion>}
 +    </div>
-+    <form onSubmit={e=>{e.preventDefault();submit(value);}}>
-+      <input ref={input} value={value} aria-label="Правка кадра" maxLength={180} placeholder="Что изменить в кадре?"
-+        onChange={e=>{setValue(e.target.value);setError("");}}/>
-+      <button aria-label="Применить правку" disabled={!value.trim()}><Send label="" set="bold" size={20}/></button>
-+    </form>
++    <VoicePrompt inputRef={input} value={value} label="Правка кадра" maxLength={180} placeholder="Что изменить в кадре?"
++      onActive={onActive} compact cloud={cloud} submit={()=>submit(value)}
++      change={v=>{setValue(v);setError("");}}>
++      <button type="button" className="yv-send" aria-label="Применить правку" disabled={!value.trim()} onClick={()=>submit(value)}>
++        <Send label="" set="bold" size={20}/>
++      </button>
++    </VoicePrompt>
 +    {error && <p role="status">{error}</p>}
 +  </div>;
 +}
 +
-+export function Storyboard({project,change}:{project:Project;change:(p:Project)=>void}) {
++export function Storyboard({project,change,...voice}:VoiceProps & {project:Project;change:(p:Project)=>void}) {
 +  const [shots] = useState(()=>moments(project.edit));
 +  const [frames,setFrames] = useState<string[]>([]);
 +  const [active,setActive] = useState<number>();
@@ -9277,7 +10024,7 @@ index 0000000..ad9e85d
 +  return <section className="yb-board">
 +    <div className="yb-heading">
 +      <h1>Черновик</h1>
-+      {!!history.length && <button onClick={()=>revise(history.at(-1)!,true)}>Отменить правку</button>}
++      {!!history.length && <button disabled={voice.dictating} onClick={()=>revise(history.at(-1)!,true)}>Отменить правку</button>}
 +    </div>
 +    <p>{time(duration,true)}{shorter>.09 && " · Убрано "+shorter.toFixed(1).replace(".",",")+" с"}{used.size>0 && " · Вставки "+used.size+"/"+brief?.materialIds.length}</p>
 +    <p>Кадр откроет превью без звука, текст — правки</p>
@@ -9291,7 +10038,7 @@ index 0000000..ad9e85d
 +          <button className="yb-thumbnail" disabled={!frames[i]} aria-label={"Посмотреть фрагмент "+(i+1)} aria-pressed={preview}
 +            onClick={()=>{setMotion(undefined);setPlaying(preview ? undefined : i);}}>
 +            {frames[i] && <img alt="" src={preview && motion ? motion : frames[i]}/>}
-+            {preview ? !motion && <i className="yb-spinner"/> : <Play set="bold" label="" size={16}/>}
++            {preview ? !motion && <CircularLoader as="span" className="yb-spinner"/> : <Play set="bold" label="" size={16}/>}
 +          </button>
 +          <button className="yb-label" aria-expanded={active===i} aria-label={"Изменить кадр "+(i+1)}
 +            onClick={()=>setActive(active===i ? undefined : i)}>
@@ -9300,22 +10047,26 @@ index 0000000..ad9e85d
 +            <span>{action}</span>
 +          </button>
 +        </div>
-+        {active===i && <Revision edit={project.edit} shot={shot} change={revise}/>}
++        {active===i && <Revision {...voice} edit={project.edit} shot={shot} change={revise}/>}
 +      </article>;
 +    })}
 +  </section>;
 +}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
-index 8829538..417c302 100644
+index 8829538..8cacad7 100644
 --- a/frontend/src/studio/StudioHome.tsx
 +++ b/frontend/src/studio/StudioHome.tsx
-@@ -1,4 +1,4 @@
+@@ -1,6 +1,8 @@
 -import { hosted } from "./service";
 +import { StudioProfile, type ProfileSync } from "./StudioProfile";
  import { useEffect, useRef, useState } from "react";
  import { Button } from "../components/ui/button";
++import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
++import { CircularLoader } from "@/components/prompt-kit/loader";
  import {
-@@ -13,123 +13,20 @@ import {
+   SystemZone,
+   StudioHero,
+@@ -13,123 +15,20 @@ import {
    type StudioTab,
    type Material,
  } from "../editor-kit/studio/components";
@@ -9442,7 +10193,7 @@ index 8829538..417c302 100644
  function Back({ onClick }: { onClick: () => void }) {
    return (
      <Button className="ms-back" onClick={onClick}>
-@@ -139,7 +36,7 @@ function Back({ onClick }: { onClick: () => void }) {
+@@ -139,7 +38,7 @@ function Back({ onClick }: { onClick: () => void }) {
    );
  }
  export function StudioHome({
@@ -9451,7 +10202,7 @@ index 8829538..417c302 100644
    navigate,
    projects,
    open,
-@@ -148,6 +45,12 @@ export function StudioHome({
+@@ -148,6 +47,12 @@ export function StudioHome({
    work,
  }: {
    page: StudioPage;
@@ -9464,14 +10215,15 @@ index 8829538..417c302 100644
    navigate: (p: StudioPage) => void;
    projects: Project[];
    open: (p: Project) => void;
-@@ -157,23 +60,41 @@ export function StudioHome({
+@@ -157,23 +62,40 @@ export function StudioHome({
  }) {
    const [materials, setMaterials] = useState<Material[]>([]),
      [detail, setDetail] = useState<Material | null>(null),
 +    [adding, setAdding] = useState(false),
      [error, setError] = useState("");
-   const file = useRef<HTMLInputElement>(null),
-     alive = useRef(true),
+-  const file = useRef<HTMLInputElement>(null),
+-    alive = useRef(true),
++  const alive = useRef(true),
 +    viewed = useRef(new Set<string>()),
      cleanup = useRef<(() => void)[]>([]),
      scroll = useRef<HTMLDivElement>(null),
@@ -9510,7 +10262,7 @@ index 8829538..417c302 100644
            cleanup.current.push(view.release);
            setMaterials((old) =>
              old.some((x) => x.id === row.id) ? old : [...old, view.value],
-@@ -183,33 +104,40 @@ export function StudioHome({
+@@ -183,33 +105,40 @@ export function StudioHome({
        .catch(() => {
          if (active) setError("Не удалось открыть сохранённые материалы.");
        });
@@ -9567,7 +10319,7 @@ index 8829538..417c302 100644
      try {
        setError("");
        const row = newMaterial(f),
-@@ -220,22 +148,27 @@ export function StudioHome({
+@@ -220,22 +149,27 @@ export function StudioHome({
          view.release();
          throw e;
        }
@@ -9599,7 +10351,7 @@ index 8829538..417c302 100644
    const cards = (list: Project[]) => (
      <div className="ms-projects">
        {list.map((p) => {
-@@ -248,7 +181,7 @@ export function StudioHome({
+@@ -248,7 +182,7 @@ export function StudioHome({
              poster={p.poster}
              stamp={
                sample
@@ -9608,7 +10360,7 @@ index 8829538..417c302 100644
                  : !p.updated
                    ? "В работе"
                    : stamp.toLocaleTimeString("ru-RU", {
-@@ -258,7 +191,7 @@ export function StudioHome({
+@@ -258,7 +192,7 @@ export function StudioHome({
              }
              date={
                sample
@@ -9617,7 +10369,7 @@ index 8829538..417c302 100644
                  : p.updated
                    ? stamp.toLocaleDateString("ru-RU")
                    : ""
-@@ -275,17 +208,48 @@ export function StudioHome({
+@@ -275,17 +209,48 @@ export function StudioHome({
          <MaterialTile
            key={item.id}
            item={item}
@@ -9670,7 +10422,7 @@ index 8829538..417c302 100644
              <main className="ms-inset">
                <div className="ms-actions">
                  <StudioAction kind="upload" onClick={() => start("upload")} />
-@@ -293,8 +257,8 @@ export function StudioHome({
+@@ -293,8 +258,8 @@ export function StudioHome({
                </div>
                {work}
                <StudioSection kind="projects" onOpen={() => go("Проекты")}>
@@ -9681,7 +10433,7 @@ index 8829538..417c302 100644
                  ) : (
                    <p className="ms-empty">Здесь появятся твои ролики.</p>
                  )}
-@@ -304,7 +268,7 @@ export function StudioHome({
+@@ -304,7 +269,7 @@ export function StudioHome({
                    tiles(allMaterials.slice(0, 4))
                  ) : (
                    <p className="ms-empty">
@@ -9690,7 +10442,7 @@ index 8829538..417c302 100644
                    </p>
                  )}
                </StudioSection>
-@@ -312,64 +276,41 @@ export function StudioHome({
+@@ -312,64 +277,38 @@ export function StudioHome({
            </>
          ) : (
            <>
@@ -9766,18 +10518,15 @@ index 8829538..417c302 100644
 +        {cancel && <button onClick={cancel}>Прекратить ожидание</button>}
 +      </div>}
 +      {page === "Библиотека" && (
-+        <div className="ms-library-action">
-+          <button type="button" className="ms-add" disabled={adding} onClick={() => file.current?.click()}>
-+            <img src={addMaterial} alt="" width="21" height="21"/>
++        <FileUpload className="ms-library-action" inputLabel="Файл для библиотеки" accept={".otf,.ttf,.woff,.woff2," + visualAccept}
++          multiple={false} disabled={adding} onFilesAdded={([selected]) => { if (selected) void add(selected); }}
++          onMultipleRejected={() => setError("Добавляй материалы по одному")}>
++          <FileUploadContent>Отпусти, чтобы добавить в библиотеку</FileUploadContent>
++          <FileUploadTrigger className="ms-add" disabled={adding}>
++            {adding ? <CircularLoader as="span" className="ypk-spinner"/> : <img src={addMaterial} alt="" width="21" height="21"/>}
 +            {adding ? "Добавляем…" : "Добавить материал"}
-+          </button>
-+          <input ref={file} type="file" hidden accept={".otf,.ttf,.woff,.woff2," + visualAccept}
-+            onChange={event => {
-+              const selected = event.currentTarget.files?.[0];
-+              event.currentTarget.value = "";
-+              if (selected) void add(selected);
-+            }}/>
-+        </div>
++          </FileUploadTrigger>
++        </FileUpload>
 +      )}
 +      <StudioTabBar tab={page === "Проекты" ? (origin.current === "Профиль" ? "Профиль" : "Студия") : page} select={go} />
      </div>
@@ -10491,6 +11240,134 @@ index 0000000..3306d77
 +    return () => { observer.disconnect(); stop?.(); };
 +  }, [style, motion, animate, text, compact]);
 +  return <canvas aria-hidden="true" ref={ref} width={compact ? 100 : 220} height={compact ? 100 : 116} className="me-specimen"/>;
++}
+diff --git a/frontend/src/studio/VoicePrompt.tsx b/frontend/src/studio/VoicePrompt.tsx
+new file mode 100644
+index 0000000..4e8f2a8
+--- /dev/null
++++ b/frontend/src/studio/VoicePrompt.tsx
+@@ -0,0 +1,122 @@
++import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
++import { Voice } from "react-iconly";
++import { Check, X } from "lucide-react";
++import { PromptInput, PromptInputActions, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
++import { CircularLoader } from "@/components/prompt-kit/loader";
++import { useDictation } from "./useDictation";
++
++type Props = {
++  id?: string;
++  inputRef?: RefObject<HTMLTextAreaElement | null>;
++  label: string;
++  value: string;
++  change: (value: string) => void;
++  maxLength: number;
++  disabled?: boolean;
++  canRecord?: boolean;
++  cloud?: boolean;
++  onActive: (active: boolean) => void;
++  placeholder: string;
++  onFocus?: () => void;
++  onBlur?: () => void;
++  submit?: () => void;
++  compact?: boolean;
++  tools?: ReactNode;
++  children?: ReactNode;
++};
++
++function Meter({level}: {level: number}) {
++  const reading = useRef(level);
++  const [history, setHistory] = useState<number[]>(() => Array(32).fill(0));
++  useEffect(() => { reading.current = level; }, [level]);
++  useEffect(() => {
++    const id = setInterval(() => setHistory(old => [...old.slice(1), reading.current]), 85);
++    return () => clearInterval(id);
++  }, []);
++  return <span className="yv-meter" aria-hidden="true">
++    {history.map((v, i) => <i key={i} style={{height: 3 + v*21}}/>)}
++  </span>;
++}
++
++// Recording only edits this text field. Submitting or rendering remains a separate gesture.
++export function VoicePrompt(p: Props) {
++  const [choice, setChoice] = useState(false);
++  const [limit, setLimit] = useState(false);
++  const fallback = useRef<HTMLTextAreaElement>(null);
++  const input = p.inputRef ?? fallback;
++  const disabled = !!p.disabled || p.maxLength <= 0;
++  const locked = disabled || p.canRecord === false || p.value.length >= p.maxLength;
++  const voice = useDictation({
++    disabled: locked, cloud: !!p.cloud,
++    onResult: text => {
++      // Each new instruction is its own clause. Preserve literal caption edits
++      // such as “Текст: ”, which expect the dictated words on the same line.
++      const join = p.compact || /:\s*$/.test(p.value) ? " " : "\n";
++      const full = p.value + (p.value && !p.value.endsWith(join) ? join : "") + text.trim();
++      setLimit(full.length > p.maxLength);
++      const next = full.slice(0, p.maxLength).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
++      if (next.length > p.value.length) p.change(next);
++      requestAnimationFrame(() => { if (input.current) input.current.scrollTop = input.current.scrollHeight; });
++    },
++  });
++  const capturing = voice.phase !== "idle";
++  const choosing = choice && !!p.cloud && !locked;
++  const active = choosing || capturing;
++  useLayoutEffect(() => {
++    if (!active) return;
++    p.onActive(true);
++    return () => p.onActive(false);
++  }, [p.onActive, active]);
++  useEffect(() => { if (locked || !p.cloud) setChoice(false); }, [locked, p.cloud]);
++
++  function begin() {
++    input.current?.blur();
++    setLimit(false);
++    if (p.cloud) setChoice(true);
++    else void voice.start(false);
++  }
++  function record(remote: boolean) {
++    setChoice(false);
++    void voice.start(remote);
++  }
++  const clock = Math.floor(voice.seconds / 60) + ":" + String(voice.seconds % 60).padStart(2, "0");
++  const recording = voice.phase === "recording";
++  const status = voice.phase === "requesting" ? "Доступ к микрофону…" : voice.progress || "Распознаём речь…";
++  return <>
++    <PromptInput className={"yv-field" + (p.compact ? " yv-short" : " yc-field")}
++      disabled={disabled} isLoading={voice.phase==="transcribing"} value={p.value}
++      onValueChange={value => { setLimit(false); p.change(value); }}
++      maxHeight={p.compact ? 100 : 148} onSubmit={active ? undefined : p.submit}>
++      <PromptInputTextarea inputRef={input} id={p.id} aria-label={p.label} rows={p.compact ? 1 : 3}
++        maxLength={Math.max(0,p.maxLength)} readOnly={active} placeholder={p.placeholder}
++        onFocus={p.onFocus} onBlur={p.onBlur} />
++      {choosing ? <div className="yv-choice">
++        <p>Где распознать голос?</p>
++        <PromptInputActions>
++          <button type="button" onClick={()=>record(false)}>На устройстве</button>
++          <button type="button" onClick={()=>record(true)}>В Polza.ai</button>
++          <button type="button" aria-label="Закрыть выбор" onClick={()=>setChoice(false)}><X size={18}/></button>
++        </PromptInputActions>
++      </div> : capturing ? <PromptInputActions className="yv-record">
++        <button type="button" aria-label="Отменить диктовку" onClick={()=>voice.cancel()}><X size={20}/></button>
++        {recording ? <>
++          <span className="yv-time" role="timer">{clock}</span>
++          <Meter level={voice.level}/>
++          <button type="button" className="yv-accept" aria-label="Завершить диктовку" onClick={()=>voice.stop()}>
++            <Check size={21} strokeWidth={2.6}/>
++          </button>
++        </> : <span className="yv-wait" role="status"><CircularLoader as="span" className="ypk-spinner"/>{status}</span>}
++      </PromptInputActions> : <PromptInputActions className="yc-tools">
++        {p.tools}
++        <button className="yv-mic" type="button" aria-label="Голосовой ввод" disabled={locked}
++          onMouseDown={e=>e.preventDefault()} onClick={begin}>
++          <Voice set="bold" label="" size={21}/>
++        </button>
++        {p.children}
++      </PromptInputActions>}
++    </PromptInput>
++    {!active && (voice.error || limit) && <p className="yv-notice" role="status">
++      {voice.error || "Достигнут лимит символов. Проверь конец текста"}
++    </p>}
++  </>;
 +}
 diff --git a/frontend/src/studio/accent-plan.ts b/frontend/src/studio/accent-plan.ts
 new file mode 100644
@@ -12923,10 +13800,10 @@ index 0000000..f4fba48
 +}
 diff --git a/frontend/src/studio/chat.css b/frontend/src/studio/chat.css
 new file mode 100644
-index 0000000..f5d32e0
+index 0000000..1a42680
 --- /dev/null
 +++ b/frontend/src/studio/chat.css
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,58 @@
 +.yc-tabs {
 +  display:flex; background:#181818; padding:3px; border-radius:16px; gap:3px;
 +  margin:4px 0 16px;
@@ -12934,20 +13811,11 @@ index 0000000..f5d32e0
 +.yc-tabs button { flex:1; min-height:42px; font-size:14px; color:#aaaab1; font-weight:500; border-radius:13px; }
 +.yc-tabs button[aria-pressed=true] { color:#fff; background:#343438; }
 +.yc-compose { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:4px 0 12px; }
-+.yc-compose > label { font-size:17px; font-weight:600; letter-spacing:-.02em; }
-+.yc-field { background:#191919; border-radius:20px; overflow:hidden; }
-+.yc-field:focus-within { box-shadow:inset 0 0 0 1px var(--ms-action-text); }
-+.yc-field textarea {
-+  display:block; font:400 16px/1.4 var(--ms-font);
-+  color:white; background:none; padding:14px 15px 0; resize:none; box-sizing:content-box;
-+  width:calc(100% - 30px); outline:none; border:none; scroll-margin-block:85px 150px;
-+}
-+.yc-field textarea::placeholder { color:#99999f; }
-+.yc-tools { display:flex; gap:8px; align-items:center; justify-content:space-between; color:var(--sub); padding:3px 15px; font-size:12px; min-height:46px; }
-+.yc-model { position:relative; display:flex; align-items:center; gap:6px; min-height:44px; font-size:14px; font-weight:500; color:var(--ms-action-text); min-width:0; }
++.yc-model { flex:1 1 0; position:relative; display:flex; align-items:center; gap:6px; min-height:44px; font-size:14px; font-weight:500; color:var(--ms-action-text); min-width:0; }
++.yc-model svg {flex:none}
 +.yc-model span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 +.yc-model select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; }
-+.yc-examples { display:flex; gap:7px; flex-wrap:wrap; }
++.yc-examples { display:flex; gap:6px; }
 +.yc-examples button { font-size:clamp(12px,3.35vw,14px); padding:0 clamp(8px,2.4vw,14px); min-height:38px; background:#1b1b1d; color:#eee; border-radius:14px; }
 +.yc-compose .yc-hint { color:var(--sub); font-size:12px; line-height:1.45; }
 +.yc-plan { font:400 13px/1.5 var(--ms-font); color:#c1c1c7; margin-bottom:4px; }
@@ -12955,7 +13823,7 @@ index 0000000..f5d32e0
 +.yc-colors, .yc-colors span { display:flex; align-items:center; gap:6px; }
 +.yc-colors { gap:16px; margin-top:6px; }
 +.yc-colors i { width:13px; height:13px; border-radius:50%; box-shadow:0 0 0 1px #ffffff42; }
-+.yc-history { display:grid; justify-items:end; gap:5px; }
++.yc-history { display:grid; grid-template-columns:minmax(0,1fr); justify-items:end; gap:5px; }
 +.yc-history p { max-width:90%; background:#232333; padding:10px 14px; border-radius:16px 16px 3px 16px; overflow-wrap:anywhere; font-size:14px; line-height:1.45; }
 +.yc-history button { color:var(--ms-action-text); font-size:13px; min-height:36px; }
 +.yc-rules { border-top:1px solid #222; }
@@ -12967,20 +13835,15 @@ index 0000000..f5d32e0
 +.mp-flow .mp-actions:has(.yp-quote) { padding-top:0; gap:2px; }
 +.mp-result .yc-undo { color:var(--ms-action-text); min-height:40px; font-size:14px; }
 +
-+.ms-studio .yc-field textarea:focus { outline:none; box-shadow:none; }
-+.yc-tabs button:not([aria-pressed=true]) { background:transparent; }
-+.mp-flow:has(.yc-tabs) { scroll-padding-bottom:130px; }
-+
-+.yc-history > div { justify-self:start; max-width:94%; color:#c6c6ce; font-size:13px; line-height:1.45; margin-top:6px; }
++.yc-history .yc-turn {max-width:100%; min-width:0; justify-content:flex-end}
++.yc-history .yc-response > div {padding:0; overflow-wrap:anywhere}
++.yc-history .yc-response { justify-self:start; max-width:94%; color:#c6c6ce; font-size:13px; line-height:1.45; margin-top:6px; }
 +
 +.ms-studio.mp-flow:has(.yc-compose) {scroll-padding-bottom:132px}
-+.yc-compose .yc-examples {overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;margin-inline:calc(-1 * var(--mp-inset));padding-inline:var(--mp-inset)}
-+.yc-examples button {flex:none;min-height:40px;padding-inline:14px;font-size:13px}
-+.yc-compose .yc-field {overflow:visible}
-+.yc-field textarea {line-height:1.35; min-height:4.05em}
-+.yc-tools {flex-wrap:wrap;position:relative;min-height:48px}
++.yc-compose .yc-examples {overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none;margin-inline:-8px;padding-inline:8px;mask-image:linear-gradient(to right,transparent,#000 8px,#000 calc(100% - 8px),transparent)}
++.yc-examples button {flex:1 0 auto;min-height:40px;padding:0 8px;font-size:clamp(12px,3.15vw,14px);border:0;box-shadow:none;font-weight:450}
 +.yc-saved {display:contents}
-+.yc-saved > button {height:44px;width:44px;display:grid;place-items:center;margin-right:-10px;color:var(--sub)}
++.yc-saved > button {height:44px;width:44px;display:grid;place-items:center;color:var(--sub)}
 +.yc-saved > button[aria-expanded=true] {color:var(--ms-action-text)}
 +.yc-saved-list {width:100%;margin-bottom:8px;max-height:30dvh;overflow:auto;scrollbar-width:none}
 +.yc-saved-list > div {display:flex;align-items:center;gap:8px;border-top:1px solid var(--ms-edge)}
@@ -13779,6 +14642,226 @@ index e5c6450..8e2feae 100644
      </div>
    );
  }
+diff --git a/frontend/src/studio/dictation-capture.ts b/frontend/src/studio/dictation-capture.ts
+new file mode 100644
+index 0000000..68fa11e
+--- /dev/null
++++ b/frontend/src/studio/dictation-capture.ts
+@@ -0,0 +1,140 @@
++import { maxDictationSeconds } from "./dictation";
++import { speechRate } from "./speech-timings";
++
++// Native microphone rates vary (especially when iOS changes audio routes).
++// Capture at the device rate. Resample once, after releasing the microphone.
++async function mono16k(input: Float32Array<ArrayBuffer>, sampleRate: number) {
++  if (sampleRate === speechRate || !input.length) return input;
++  const output = new OfflineAudioContext(1, Math.ceil(input.length * speechRate / sampleRate), speechRate);
++  const source = output.createBufferSource();
++  const buffer = output.createBuffer(1, input.length, sampleRate);
++  buffer.copyToChannel(input, 0);
++  source.buffer = buffer;
++  source.connect(output.destination);
++  source.start();
++  return (await output.startRendering()).getChannelData(0);
++}
++
++// A small batch avoids sending hundreds of messages per second to React.
++// Output channels are left silent, so microphone audio is never monitored.
++const processor = `
++class Recorder extends AudioWorkletProcessor {
++  samples = new Float32Array(1024);
++  cursor = 0;
++  process(inputs) {
++    const block = inputs[0][0];
++    if (block) {
++      for (let i=0; i<block.length; i++) {
++        this.samples[this.cursor++] = block[i];
++        if (this.cursor === this.samples.length) {
++          this.port.postMessage(this.samples);
++          this.cursor = 0;
++        }
++      }
++    }
++    return true;
++  }
++}
++registerProcessor("yapme-recorder", Recorder);
++`;
++
++async function inputNode(context: AudioContext, signal: AbortSignal,
++  collect: (samples: Float32Array) => void, interrupted: () => void) {
++  if (context.audioWorklet && typeof AudioWorkletNode !== "undefined") {
++    const url = URL.createObjectURL(new Blob([processor], { type: "text/javascript" }));
++    try {
++      await context.audioWorklet.addModule(url);
++      signal.throwIfAborted();
++      const recorder = new AudioWorkletNode(context, "yapme-recorder", {
++        channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1],
++      });
++      recorder.port.onmessage = event => collect(event.data);
++      recorder.onprocessorerror = interrupted;
++      return { node: recorder, dispose: () => {
++        recorder.onprocessorerror = null;
++        recorder.port.onmessage = null;
++        recorder.port.close();
++      } };
++    } catch {
++      signal.throwIfAborted();
++      // Some WKWebViews expose audioWorklet but reject blob modules.
++    } finally { URL.revokeObjectURL(url); }
++  }
++  const legacy = context.createScriptProcessor(2048, 1, 1);
++  legacy.onaudioprocess = event => collect(event.inputBuffer.getChannelData(0));
++  return { node: legacy, dispose: () => { legacy.onaudioprocess = null; } };
++}
++
++export async function captureMicrophone(signal: AbortSignal,
++  meter: (level: number) => void, interrupted: () => void) {
++  const Context = window.AudioContext ??
++    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
++  if (!Context || !navigator.mediaDevices?.getUserMedia) throw Error();
++  signal.throwIfAborted();
++  const context = new Context();
++  const { sampleRate } = context;
++  let stream: MediaStream | undefined;
++  let source: MediaStreamAudioSourceNode | undefined;
++  let tap: Awaited<ReturnType<typeof inputNode>> | undefined;
++  let closed = false;
++  function release() {
++    if (closed) return;
++    closed = true;
++    signal.removeEventListener("abort", release);
++    for (const track of stream?.getTracks() ?? []) {
++      track.removeEventListener("ended", interrupted);
++      track.stop();
++    }
++    tap?.dispose();
++    tap?.node.disconnect();
++    source?.disconnect();
++    void context.close().catch(() => {});
++  }
++  signal.addEventListener("abort", release, { once: true });
++  try {
++    // Start both calls in the original tap to keep iOS user activation.
++    const request = navigator.mediaDevices.getUserMedia({ audio: {
++      channelCount: { ideal: 1 }, echoCancellation: true, noiseSuppression: true,
++    } }).then(media => {
++      // Permission dialogs can resolve after cancellation or navigation.
++      if (closed) {
++        media.getTracks().forEach(track => track.stop());
++        return;
++      }
++      stream = media;
++      const track = media.getAudioTracks()[0];
++      if (!track || track.readyState === "ended") throw Error();
++      track.addEventListener("ended", interrupted);
++      source = context.createMediaStreamSource(media);
++    });
++    await Promise.all([request, context.resume()]);
++    signal.throwIfAborted();
++    if (!source) throw Error();
++    const samples = new Float32Array(maxDictationSeconds * sampleRate);
++    let offset = 0, level = 0, last = 0;
++    function collect(block: Float32Array) {
++      if (closed || offset >= samples.length) return;
++      const length = Math.min(samples.length - offset, block.length);
++      samples.set(block.subarray(0, length), offset);
++      offset += length;
++      let power = 0;
++      for (const x of block) power += x * x;
++      level = Math.min(1, Math.max(level * .8, Math.sqrt(power / length) * 7));
++      if (offset - last >= sampleRate / 20) {
++        last = offset;
++        meter(level);
++      }
++    }
++    tap = await inputNode(context, signal, collect, interrupted);
++    signal.throwIfAborted();
++    source.connect(tap.node);
++    tap.node.connect(context.destination);
++    return () => {
++      release();
++      return mono16k(samples.subarray(0, offset), sampleRate);
++    };
++  } catch (error) {
++    release();
++    throw error;
++  }
++}
+diff --git a/frontend/src/studio/dictation.ts b/frontend/src/studio/dictation.ts
+new file mode 100644
+index 0000000..58a68b9
+--- /dev/null
++++ b/frontend/src/studio/dictation.ts
+@@ -0,0 +1,68 @@
++import { speechRate, speechWindow } from "./speech-timings";
++import type { Word } from "./auto-edit";
++
++export const maxDictationSeconds = 60;
++
++// Skip silence before loading Whisper or sending anything to speech recognition.
++// A lone click, a DC offset or steady background hiss is not an utterance.
++export function audible(pcm: Float32Array) {
++  if (pcm.length < speechRate * .3) return false;
++  const frame = speechRate / 50;
++  const power: number[] = [];
++  for (let from = 0; from + frame <= pcm.length; from += frame) {
++    let sum = 0, squares = 0;
++    for (let i = from; i < from + frame; i++) {
++      const sample = pcm[i];
++      sum += sample;
++      squares += sample * sample;
++    }
++    power.push(squares / frame - (sum / frame) ** 2);
++  }
++  power.sort((a, b) => a - b);
++  const floor = power[Math.floor(power.length * .1)];
++  return power[power.length - 7] >= Math.max(.002 ** 2, floor * 2);
++}
++
++export function dictatedText(words: Word[], voice?: [number, number][]) {
++  // Ignore subtitles invented for silent tails and non-speech sound labels.
++  if (!voice?.length) return "";
++  const text = words.filter(w => voice.some(([from, to]) => w.end > from - .2 && w.start < to + .2))
++    .map(w => w.text.trim()).join(" ")
++    .replace(/\[[^\]]+\]/gu, " ")
++    .replace(/\s+/gu, " ")
++    .replace(/\s+([.,!?…])/gu, "$1")
++    .trim();
++  return /[\p{L}\p{N}]/u.test(text) ? text : "";
++}
++
++export async function dictate(
++  pcm: Float32Array<ArrayBuffer>, cloud: boolean, signal: AbortSignal, report: (progress: string) => void,
++) {
++  signal.throwIfAborted();
++  if (!audible(pcm)) return "";
++  const audio = speechWindow(pcm);
++  if (!audio) return "";
++  if (cloud) {
++    const { aiSpeech } = await import("./cloud-ai");
++    signal.throwIfAborted();
++    const result = await aiSpeech(pcm, audio, pcm.length / speechRate, false, report, signal);
++    signal.throwIfAborted();
++    if (result) return dictatedText(result.words, result.voice);
++    // A provider error must not trigger an unexpected full model download.
++    throw Error("Cloud dictation unavailable");
++  }
++  const { transcribePcm } = await import("./speech");
++  signal.throwIfAborted();
++  const result = await transcribePcm(audio, "ru", null, report, signal);
++  signal.throwIfAborted();
++  return dictatedText(result.words, result.voice);
++}
++
++export function microphoneError(error: unknown) {
++  const name = error instanceof Error || error instanceof DOMException ? error.name : "";
++  if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError")
++    return "Разреши доступ к микрофону в настройках Telegram и устройства или используй диктовку на клавиатуре";
++  if (name === "NotReadableError" || name === "AbortError")
++    return "Микрофон занят. Закрой другие приложения или используй диктовку на клавиатуре";
++  return "Микрофон недоступен. Используй диктовку на клавиатуре";
++}
 diff --git a/frontend/src/studio/editor-panels.css b/frontend/src/studio/editor-panels.css
 new file mode 100644
 index 0000000..577d288
@@ -14161,6 +15244,32 @@ index 0000000..2f6e8c3
 +    bitrate: Math.round(profile[width] * 1000 * fps / 24),
 +    crf: profile.crf,
 +  };
++}
+diff --git a/frontend/src/studio/flow-keyboard.css b/frontend/src/studio/flow-keyboard.css
+new file mode 100644
+index 0000000..a174fbf
+--- /dev/null
++++ b/frontend/src/studio/flow-keyboard.css
+@@ -0,0 +1,20 @@
++/* The scrolling style gallery reaches both edges. Its sticky cover must
++   span the same width, with the original inset reserved for the button. */
++.ms-studio.mp-flow > .mp-actions {
++  margin-inline: calc(-1 * var(--mp-inset));
++  padding-inline: var(--mp-inset);
++}
++
++.ms-studio.mp-flow[data-flow-writing] {
++  top: var(--flow-pan, 0px);
++  height: min(var(--tg-viewport-height, 100dvh), var(--flow-height, 100dvh));
++  scroll-padding-block: calc(var(--ms-host-top, 0px) + 12px) 12px;
++}
++
++.ms-studio.mp-flow[data-flow-writing] :is(input, textarea):focus {
++  scroll-margin-block: 0;
++}
++
++.ms-studio.mp-flow[data-flow-writing] > .mp-actions {
++  position: static;
 +}
 diff --git a/frontend/src/studio/frame-jpeg.ts b/frontend/src/studio/frame-jpeg.ts
 new file mode 100644
@@ -15456,11 +16565,14 @@ index 897144b..4d7826c 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..e036376 100644
+index 7d7b963..89ea768 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,35 @@
+@@ -1,13 +1,38 @@
 -import { useEffect, useRef, useState } from "react";
++import { TextShimmer } from "@/components/prompt-kit/text-shimmer";
++import { CircularLoader } from "@/components/prompt-kit/loader";
++import { useFlowKeyboard } from "./useFlowKeyboard";
 +import { ChatComposer } from "./ChatComposer";
 +import { makeChat, chatRules, instructions, supportedLocally, describeModel } from "./chat-plan";
 +import { Storyboard } from "./Storyboard";
@@ -15499,7 +16611,7 @@ index 7d7b963..e036376 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +37,16 @@ import {
+@@ -15,13 +40,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -15516,7 +16628,7 @@ index 7d7b963..e036376 100644
  import {
    defaults,
    length,
-@@ -33,18 +58,25 @@ import {
+@@ -33,18 +61,26 @@ import {
    type Rules,
    type Look,
  } from "./model";
@@ -15528,6 +16640,7 @@ index 7d7b963..e036376 100644
  import demoURL from "./assets/demo.mp4";
  import "./studio.css";
 +import "./montage-flow.css";
++import "./prompt-kit.css";
  import { StudioHome, type StudioPage } from "./StudioHome";
  import designPoster from "../editor-kit/studio/assets/portrait.jpg";
  
@@ -15546,7 +16659,7 @@ index 7d7b963..e036376 100644
  function demo(): Project {
    return {
      id: "demo",
-@@ -149,7 +181,7 @@ function Kit({
+@@ -149,7 +185,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -15555,7 +16668,7 @@ index 7d7b963..e036376 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +293,36 @@ function Kit({
+@@ -261,8 +297,38 @@ function Kit({
      </div>
    );
  }
@@ -15588,12 +16701,14 @@ index 7d7b963..e036376 100644
 +}
 +
  function App() {
++  useFlowKeyboard();
++  const [dictating, setDictating] = useState(false);
 +  const [book, setBook] = useState<Rulebook>({});
 +  useEffect(() => { void profiles.then(setBook); }, []);
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +331,7 @@ function App() {
+@@ -271,7 +337,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -15602,7 +16717,7 @@ index 7d7b963..e036376 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +340,215 @@ function App() {
+@@ -280,31 +346,215 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -15694,7 +16809,7 @@ index 7d7b963..e036376 100644
 +  const [refining, setRefining] = useState(false);
 +  const [format, setFormat] = useState(defaultExport);
 +  const hasBrief = !!brief.text.trim() || !!brief.chat?.reference || !!brief.materialIds.length;
-+  const canStart = !sampling && !importing && (!chat || (brief.text.length <= 600 &&
++  const canStart = !dictating && !sampling && !importing && (!chat || (brief.text.length <= 600 &&
 +    (!!model || !draft.trim() || supportedLocally(draft))));
 +  const paidModel = model || planModels[0];
 +  const needsText = rules.captions || rules.takes || rules.fillers || montageStyle !== "clean" || hasBrief;
@@ -15727,7 +16842,7 @@ index 7d7b963..e036376 100644
 +  // separate so a local revision does not cause a second billable upload.
 +  const cloudSpeech = useRef<{id:string;data:Recognition} | null>(null);
 +  const localRun = useRef<AbortController | null>(null);
-+  const prefetch = stage==="settings" && chat && !sampling && !importing && !usePolza &&
++  const prefetch = !dictating && stage==="settings" && chat && !sampling && !importing && !usePolza &&
 +    rules.takes && rules.fillers && rules.pauses && needsText && lastSpeech.current?.id!==pending?.id;
 +  const hints = useSpeechHints(prefetch ? pending : null);
 +  const context = (lastSpeech.current && lastSpeech.current.id===pending?.id
@@ -15824,7 +16939,7 @@ index 7d7b963..e036376 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +556,18 @@ function App() {
+@@ -312,16 +562,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -15845,7 +16960,7 @@ index 7d7b963..e036376 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +577,12 @@ function App() {
+@@ -331,11 +583,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -15859,7 +16974,7 @@ index 7d7b963..e036376 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +597,10 @@ function App() {
+@@ -350,9 +603,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -15873,7 +16988,7 @@ index 7d7b963..e036376 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +617,27 @@ function App() {
+@@ -369,8 +623,27 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -15901,7 +17016,7 @@ index 7d7b963..e036376 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +659,31 @@ function App() {
+@@ -392,35 +665,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -15954,7 +17069,7 @@ index 7d7b963..e036376 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +699,267 @@ function App() {
+@@ -436,102 +705,267 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -16274,7 +17389,7 @@ index 7d7b963..e036376 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +975,30 @@ function App() {
+@@ -547,14 +981,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -16307,7 +17422,7 @@ index 7d7b963..e036376 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1006,11 @@ function App() {
+@@ -562,10 +1012,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -16320,7 +17435,7 @@ index 7d7b963..e036376 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1020,29 @@ function App() {
+@@ -575,21 +1026,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -16353,7 +17468,7 @@ index 7d7b963..e036376 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1051,83 @@ function App() {
+@@ -598,29 +1057,83 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -16450,7 +17565,7 @@ index 7d7b963..e036376 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1147,15 @@ function App() {
+@@ -640,13 +1153,15 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -16467,7 +17582,7 @@ index 7d7b963..e036376 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1166,22 @@ function App() {
+@@ -657,13 +1172,22 @@ function App() {
              {message} ×
            </button>
          )}
@@ -16492,7 +17607,7 @@ index 7d7b963..e036376 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1215,83 @@ function App() {
+@@ -697,94 +1221,87 @@ function App() {
              </button>
            ))}
          start={start}
@@ -16585,12 +17700,12 @@ index 7d7b963..e036376 100644
 +        setStep("");
 +      }}/>
 +      {stage==="board" && board ? <>
-+        <Storyboard project={board.project} change={p=>setBoard({...board,project:p})}/>
++        <Storyboard onActive={setDictating} dictating={dictating} cloud={!!model && !!availableModels?.asr} project={board.project} change={p=>setBoard({...board,project:p})}/>
 +        <ExportRow value={format} change={setFormat} duration={total(board.project.edit.clips)} disabled={busy}/>
 +        <div className="mp-actions">
 +          {message && <p role="status">{message}</p>}
 +          <QuoteLine selection={{...selection, cloud:board.project.edit.processing,grade:!!board.project.edit.gradePlan?.strength}}/>
-+          <button className="mp-primary" disabled={busy} onClick={()=>approve(board.project)}>Собрать ролик</button>
++          <button className="mp-primary" disabled={busy || dictating} onClick={()=>approve(board.project)}>Собрать ролик</button>
          </div>
 -        {message && (
 -          <p className="st-error" role="status">
@@ -16605,7 +17720,8 @@ index 7d7b963..e036376 100644
 +      </> : pending && <>
 +        <h1>{refining ? "Уточнить монтаж" : chat ? "Как смонтировать ролик?" : "Настройки монтажа"}</h1>
 +        <div className="mp-source"><span>{pending.name}</span><span>{time(pending.duration)}</span></div>
-+        {chat && <ChatComposer draft={draft} setDraft={setDraft} turns={turns}
++        {chat && <ChatComposer draft={draft} dictating={dictating} onActive={setDictating}
++          canRecord={!importing && !sampling} cloud={!!model && !!availableModels?.asr} setDraft={setDraft} turns={turns}
 +          editHistory={()=>{ setDraft(brief.text); setTurns([]); }}
 +          context={context} duration={pending.duration} suggest={setMontageStyle}
 +          busy={busy} selected={model} select={setPlanModel} models={planModels} rules={rules} brief={brief}
@@ -16620,19 +17736,19 @@ index 7d7b963..e036376 100644
 +            setTuning(next);
 +            if (!storePreferences(owner,next)) say("Настройки доступны только до закрытия приложения.");
 +          }}
-+          project={pending} value={montageStyle} choose={setMontageStyle} busy={busy || sampling || importing}/>
++          project={pending} value={montageStyle} choose={setMontageStyle} busy={busy || dictating || sampling || importing}/>
 +        {chat ? <>
 +          <div className="yc-reference">
-+            <ReferenceInput busy={busy || importing} value={sample} change={setSample} onBusy={setSampling}/>
++            <ReferenceInput busy={busy || dictating || importing} value={sample} change={setSample} onBusy={setSampling}/>
 +            {sample && <p>Из первых 30 секунд берём только выбранные настройки</p>}
 +          </div>
-+          <ProjectMaterials ids={brief.materialIds} busy={busy || sampling} reading={setImporting}
++          <ProjectMaterials ids={brief.materialIds} busy={busy || dictating || sampling} reading={setImporting}
 +            change={ids=>{if (ids.length) track("materials",mode);setBrief(old=>({...old,materialIds:ids}));}}
 +            labels={brief.materialLabels ?? {}} setLabels={materialLabels=>setBrief(old=>({...old,materialLabels}))}
 +            onSaved={()=>setMaterialRevision(n=>n+1)}
 +            hint={brief.materialIds.length ? undefined : promptIdeas(context+" "+brief.text,pending.duration).hint}/>
 +        </> : <MontageBrief value={brief} change={setBrief} mode={montageStyle} choose={setMontageStyle}
-+          uid={owner} busy={busy} remote={pending.remote} expandedOnMount={refining}/>}
++          uid={owner} busy={busy} onActive={setDictating} remote={pending.remote} expandedOnMount={refining}/>}
 +        {chat ? <details className="yc-rules">
 +          <summary>Обработка<span>{rules.captions ? "С субтитрами" : "Без субтитров"}</span><ChevronDown label="" size={16}/></summary>
 +          <ToggleRow label="Согласовать черновик" hint="Посмотреть кадры перед экспортом" disabled={busy}
@@ -16647,7 +17763,10 @@ index 7d7b963..e036376 100644
 +      </>}
 +      {stage === "settings" && <div className="mp-actions">
 +        {message && <p className="mp-message st-error" role="status">{message}</p>}
-+        {busy && <p role="status">{step}</p>}
++        {busy && <p role="status" className="ypk-progress">
++          <CircularLoader as="span" className="ypk-spinner"/>
++          <TextShimmer className="ypk-shimmer" duration={2.2}>{step || "Готовим монтаж…"}</TextShimmer>
++        </p>}
 +        {!busy && <QuoteLine selection={selection}/>}
 +        {busy
 +          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
@@ -17353,7 +18472,7 @@ index 0000000..3930775
 +.mp-brief-body > small { display: block; margin: 0 0 8px; }
 diff --git a/frontend/src/studio/montage-brief.ts b/frontend/src/studio/montage-brief.ts
 new file mode 100644
-index 0000000..fe24d95
+index 0000000..8b7a1d6
 --- /dev/null
 +++ b/frontend/src/studio/montage-brief.ts
 @@ -0,0 +1,136 @@
@@ -17397,7 +18516,7 @@ index 0000000..fe24d95
 +    }
 +    if (typeof cloud.facts === "boolean") d.facts = cloud.facts;
 +  }
-+  const s = text.toLowerCase().replace(/ё/g,"е").replace(/\s+/g," ").slice(0,600);
++  const s = text.toLowerCase().replace(/ё/g,"е").replace(/[\r\n]+/g,".").replace(/\s+/g," ").slice(0,600);
 +  const negative = /(?:без|убер[иу]|убрать|удали|исключи|не (?:нуж|над|добав|использ|дела|став|показ|хочу)|никаких)/;
 +  for (const line of s.split(/[,;.!?]| (?:но|а) | и (?=сдел|добав|убер|увелич|уменьш|выдел|без |не )/)) {
 +    const off = negative.test(line);
@@ -19418,10 +20537,10 @@ index 0000000..a0440ce
 +}
 diff --git a/frontend/src/studio/project-materials.css b/frontend/src/studio/project-materials.css
 new file mode 100644
-index 0000000..92760b2
+index 0000000..8f16aec
 --- /dev/null
 +++ b/frontend/src/studio/project-materials.css
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,43 @@
 +.ym-assets { min-width:0; border-top:1px solid #222; }
 +.ym-assets button {
 +  display:flex; align-items:center; justify-content:center; min-height:44px;
@@ -19434,13 +20553,14 @@ index 0000000..92760b2
 +.ym-heading[aria-expanded=true] svg { transform:rotate(180deg); }
 +.ym-assets p, .ym-progress span { margin:0; color:var(--sub); font-size:13px; line-height:1.4; }
 +.ym-assets .ym-suggestion { margin:-5px 0 12px; }
-+.ym-body { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding-bottom:14px; }
++.ym-body { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding-bottom:14px; border-radius:14px; }
 +.ym-sources { display:grid; grid-template-columns:1fr 1.18fr .9fr; gap:5px; }
 +.ym-sources button {
 +  color:white; border-radius:14px; background:#1d1d1f; gap:5px; font-size:clamp(12px,3.35vw,14px);
 +}
 +.ym-sources [aria-expanded=true] { box-shadow:inset 0 0 0 1px var(--ms-action-text); color:var(--ms-action-text); }
 +.ym-progress, .ym-url { display:flex; gap:10px; align-items:center; justify-content:space-between; }
++.ym-progress > [role=status] { flex:1; }
 +.ym-progress button, .ym-url button { flex:none; }
 +.ym-url input, .ym-selected input {
 +  width:100%; min-width:0; min-height:44px; margin:0; border:0; border-radius:14px;
@@ -19510,6 +20630,74 @@ index 0000000..805518c
 +  if (match===interview || duration>60) return {cameraZoom:4,interval:12, animation:"Появление"} as const;
 +  return {cameraZoom:fast ? 9 : 5,interval:fast ? 4 : 7,animation:fast ? "Караоке" : "По словам"} as const;
 +}
+diff --git a/frontend/src/studio/prompt-kit.css b/frontend/src/studio/prompt-kit.css
+new file mode 100644
+index 0000000..51d2cc3
+--- /dev/null
++++ b/frontend/src/studio/prompt-kit.css
+@@ -0,0 +1,62 @@
++.ypk-upload {position:relative}
++.ypk-drop {
++  position:absolute; inset:0; pointer-events:none; display:grid;place-items:center;
++  border-radius:inherit; background:#14141bea; z-index:2; color:#fff; font-size:14px;
++}
++.ypk-spinner {
++  display:inline-block; flex:none; width:17px; height:17px;
++  border:2px solid currentColor; border-top-color:transparent; border-radius:50%;
++}
++.ypk-progress {display:flex;align-items:center;justify-content:center;gap:9px;min-height:44px;font-size:14px}
++.ypk-shimmer {--muted-foreground:#bdbdc6;--foreground:#fff;-webkit-background-clip:text}
++@keyframes shimmer {from {background-position:100% center} to {background-position:-100% center}}
++@media (prefers-reduced-motion:reduce) {
++  .ypk-shimmer {animation:none;background:none!important;color:#d4d4db}
++  .ypk-spinner {animation:none}
++}
++.mp-flow .yv-field {
++  min-width:0; border:0; padding:0; box-shadow:inset 0 0 0 1px #ffffff10;
++  border-radius:20px; background:#19191b; cursor:text; color:white;
++}
++.mp-flow .yv-field:focus-within {box-shadow:inset 0 0 0 1px var(--ms-action-text)}
++.mp-flow .yv-field textarea {
++  display:block; font:400 16px/1.38 var(--ms-font);
++  color:white; background:none; padding:14px 15px 0; resize:none; box-sizing:border-box;
++  width:100%; min-width:0; min-height:calc(4.14em + 14px); border-radius:0;
++  outline:none; border:none; box-shadow:none; field-sizing:fixed; scroll-margin-block:85px 150px;
++}
++.mp-flow .yv-field textarea:focus {outline:none;box-shadow:none}
++.yv-field textarea::placeholder {color:#a5a5ac}
++.yv-field .yc-tools,.yv-field .yv-record {
++  display:flex;gap:2px;align-items:center;color:var(--sub);padding:3px 6px 6px 15px;
++  font-size:12px;min-height:53px;cursor:default;
++}
++.yv-field .yc-tools {flex-wrap:wrap}
++.yc-tools > :first-child:not(button) {margin-right:auto;min-width:0}
++.yv-field button.yv-mic,.yv-field .yv-record button,.yv-field .yv-choice button {
++  flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;color:white;
++}
++.yv-field button.yv-mic {background:radial-gradient(circle closest-side,#333338 82%,transparent 86%);order:1}
++.yv-field .yc-saved-list {order:2}
++.yv-field button.yv-mic:disabled {opacity:.4}
++.yv-field .yv-record {padding-left:6px;gap:6px}
++.yv-field .yv-record .yv-accept {background:radial-gradient(circle closest-side,var(--ms-primary) 83%,transparent 86%)}
++.yv-time {color:#fff;font-size:14px;font-variant-numeric:tabular-nums}
++.yv-meter {display:flex;flex:1;align-items:center;justify-content:space-evenly;gap:1px;min-width:0}
++.yv-meter i {width:3px;background:var(--ms-action-text);border-radius:4px;transition:height .08s}
++.yv-wait {display:flex;align-items:center;gap:8px;line-height:1.35;color:#ddd;font-size:13px}
++.yv-choice {padding:8px 6px 6px 14px;cursor:default}
++.yv-choice p {font-size:13px;color:var(--sub);margin:0 0 3px}
++.yv-choice > div {display:flex;gap:6px}
++.yv-choice button:not(:last-child) {font-size:13px;border-radius:14px;background:#2c2c30;flex:1 1 auto;width:auto}
++.yv-choice button:nth-child(2) {color:var(--ms-action-text)}
++.mp-flow .yv-notice {font-size:13px;line-height:1.4;color:#ffc1ae}
++.mp-flow .yv-short {
++  display:flex;align-items:center;flex-wrap:wrap;border-radius:16px;
++}
++.mp-flow .yv-short textarea {flex:1 1 0;min-height:46px;padding:12px 0 12px 14px}
++.yv-short .yc-tools {padding:2px;min-height:48px}
++.yv-short .yc-tools .yv-mic {order:0}
++.yv-short .yc-tools .yv-send {display:grid;place-items:center;width:44px;height:44px;color:var(--ms-action-text)}
++.yv-short .yc-tools .yv-send:disabled {color:var(--sub);opacity:.5}
++.yv-short .yv-choice,.yv-short .yv-record {flex-basis:100%}
 diff --git a/frontend/src/studio/quote.ts b/frontend/src/studio/quote.ts
 new file mode 100644
 index 0000000..f72826b
@@ -19549,11 +20737,11 @@ index 0000000..f72826b
 +}
 diff --git a/frontend/src/studio/reference-input.css b/frontend/src/studio/reference-input.css
 new file mode 100644
-index 0000000..fc3c0c1
+index 0000000..2004b81
 --- /dev/null
 +++ b/frontend/src/studio/reference-input.css
 @@ -0,0 +1,18 @@
-+.mp-reference input[type=file] { display: none; }
++.mp-reference { border-radius: 13px; }
 +.mp-ref-row { display: flex; align-items: center; gap: 5px; min-height: 44px; }
 +.mp-ref-row button {
 +  min-height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: center;
@@ -20321,22 +21509,23 @@ index 97ef32a..e6b49db 100644
 +  return result.adjustments ?? null;
  }
 diff --git a/frontend/src/studio/source-controls.tsx b/frontend/src/studio/source-controls.tsx
-index 2e8c3c1..96c654f 100644
+index 2e8c3c1..91499ba 100644
 --- a/frontend/src/studio/source-controls.tsx
 +++ b/frontend/src/studio/source-controls.tsx
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
 -import { useState } from "react";
 -import { LoaderCircle, Plus, Upload } from "lucide-react";
 -import { Dropzone } from "../components/kibo-ui/dropzone";
 +import { useEffect, useState } from "react";
-+import { LoaderCircle, Plus } from "lucide-react";
-+import { useDropzone } from "react-dropzone";
++import { Plus } from "lucide-react";
++import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
++import { CircularLoader } from "@/components/prompt-kit/loader";
 +import { listMaterials, type VisualMaterial } from "./studio-materials";
 +import { UploadArt } from "./upload-art";
  import { hosted } from "./service";
  import hero from "./assets/hero.webp";
  
-@@ -24,47 +26,69 @@ export function Hero({ start }: { start: () => void }) {
+@@ -24,47 +27,66 @@ export function Hero({ start }: { start: () => void }) {
    );
  }
  export function UploadCard({
@@ -20361,23 +21550,18 @@ index 2e8c3c1..96c654f 100644
 +    }).catch(() => { /* Device import is independent of the optional local library. */ });
 +    return () => { active = false; };
 +  }, []);
++  const formats = hosted ? "MP4 или MOV · SDR · до 100 МиБ" : "MP4, MOV или WebM";
++  const accept = "video/mp4,.mp4,video/quicktime,.mov" + (hosted ? "" : ",video/webm,.webm");
++  const reject = () => setMsg(hosted ? "Выбери один MP4 или MOV до 100 МиБ" : "Выбери один файл MP4, MOV или WebM");
 +  const choose = (file: File) => {
 +    if (busy) return;
++    // The native accept filter is only a picker hint. Check drops and library files too.
++    const supported = accept.split(",").some(type => type.startsWith(".")
++      ? file.name.toLowerCase().endsWith(type) : file.type.toLowerCase() === type);
++    if (!supported || (hosted && file.size > 100 * 1024 * 1024)) return reject();
 +    setMsg("");
 +    fileSelect(file);
 +  };
-+  const formats = hosted ? "MP4 или MOV · SDR · до 100 МиБ" : "MP4, MOV или WebM";
-+  const { getInputProps, getRootProps, open, isDragActive } = useDropzone({
-+    accept: {
-+      "video/mp4": [".mp4"], "video/quicktime": [".mov"],
-+      ...(!hosted ? { "video/webm": [".webm"] } : {}),
-+    },
-+    disabled: busy, noClick: true, noKeyboard: true, multiple: false,
-+    maxSize: hosted ? 100 * 1024 * 1024 : undefined,
-+    onDropAccepted: ([file]) => { if (file) choose(file); },
-+    onDropRejected: () => setMsg(hosted ? "Выбери один MP4 или MOV до 100 МиБ" : "Выбери один файл MP4, MOV или WebM"),
-+    onError: () => setMsg("Не удалось открыть файл. Выбери видео ещё раз"),
-+  });
    return (
 -    <div className="st-drop-wrap">
 -      <Dropzone
@@ -20412,8 +21596,11 @@ index 2e8c3c1..96c654f 100644
 -        </small>
 -      </Dropzone>
 -      {msg && <p role="alert">{msg}</p>}
-+    <div {...getRootProps({ className: "mp-import", role: "presentation" })} data-dragging={isDragActive}>
-+      <input {...getInputProps({ "aria-label": "Видеофайл" })} />
+-    </div>
++    <FileUpload className="mp-import" inputLabel="Видеофайл" accept={accept}
++      multiple={false} disabled={busy} onFilesAdded={([file]) => { if (file) choose(file); }}
++      onMultipleRejected={reject}>
++      <FileUploadContent>Отпусти, чтобы добавить видео</FileUploadContent>
 +      <div className="mp-import-body">
 +        {!busy && recent.length ? <>
 +          <h2>Из библиотеки</h2>
@@ -20425,10 +21612,10 @@ index 2e8c3c1..96c654f 100644
 +            </button>)}
 +          </div>
 +        </> : <div className="mp-import-empty">
-+          <div aria-hidden="true" onClick={busy ? undefined : open}><UploadArt grade={grade}/></div>
-+          {busy ? <p role="status"><LoaderCircle className="spin" size={18}/>{step}</p> :
-+            <p>{isDragActive ? "Отпусти, чтобы добавить видео" :
-+              grade ? "Сравни цвет до и после, затем настрой силу коррекции" :
++          {busy ? <UploadArt grade={grade}/> :
++            <FileUploadTrigger aria-label="Открыть видео с устройства"><UploadArt grade={grade}/></FileUploadTrigger>}
++          {busy ? <p role="status"><CircularLoader as="span" className="ypk-spinner"/>{step}</p> :
++            <p>{grade ? "Сравни цвет до и после, затем настрой силу коррекции" :
 +                "Выбери запись, а затем задай стиль монтажа"}</p>}
 +        </div>}
 +      </div>
@@ -20436,9 +21623,9 @@ index 2e8c3c1..96c654f 100644
 +        {!busy && (msg || message) && <p className="st-error" role="alert">{msg || message}</p>}
 +        {!busy && <p className="mp-formats">{formats} · до 10 минут</p>}
 +        {busy ? <button className="mp-edit" onClick={cancel}>Отменить загрузку</button>
-+              : <button className="mp-primary" onClick={open}>Выбрать видео</button>}
++              : <FileUploadTrigger className="mp-primary">Выбрать видео</FileUploadTrigger>}
 +      </div>
-     </div>
++    </FileUpload>
    );
  }
 diff --git a/frontend/src/studio/speech-analysis.ts b/frontend/src/studio/speech-analysis.ts
@@ -21212,10 +22399,10 @@ index 6d1edcc..aa94633 100644
      URL.revokeObjectURL(url);
 diff --git a/frontend/src/studio/storyboard.css b/frontend/src/studio/storyboard.css
 new file mode 100644
-index 0000000..035e306
+index 0000000..a3b91a4
 --- /dev/null
 +++ b/frontend/src/studio/storyboard.css
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,21 @@
 +.yb-heading {min-height:54px;display:flex;align-items:baseline;gap:8px;justify-content:space-between}
 +.yb-heading button {color:var(--ms-action-text);min-height:44px;font-size:13px;font-weight:500}
 +.yb-board > p,.yb-revise p {font-size:13px;line-height:1.45;color:var(--sub);margin:7px 0}
@@ -21226,8 +22413,8 @@ index 0000000..035e306
 +.yb-thumbnail {position:relative;flex:none;width:clamp(72px,21vw,100px);aspect-ratio:9/16;border-radius:var(--ms-tile-radius);overflow:hidden;background:#191919}
 +.yb-thumbnail img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 +.yb-thumbnail svg,.yb-spinner {position:absolute;left:8px;bottom:8px;filter:drop-shadow(0 1px 5px #000)}
-+.yb-spinner {border:2px solid #fff4;border-top-color:white;width:16px;height:16px;border-radius:50%;animation:ybSpin 1s linear infinite}
-+@keyframes ybSpin {to {transform:rotate(360deg)}}
++.yb-spinner {border:2px solid #fff4;border-top-color:white;width:16px;height:16px;border-radius:50%;}
++
 +.yb-label {display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:8px;text-align:left;min-width:0;flex:1}
 +.yb-label small,.yb-label span {font:400 13px/1.35 var(--ms-font);color:var(--sub)}
 +.yb-label small {display:flex;align-items:center;justify-content:space-between;font-variant-numeric:tabular-nums;color:var(--ms-action-text)}
@@ -21235,12 +22422,7 @@ index 0000000..035e306
 +.yb-label[aria-expanded=true] svg {transform:rotate(180deg)}
 +.yb-label b {font-weight:550;font-size:16px;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 +.yb-prompts {display:flex;gap:14px;overflow-x:auto;scrollbar-width:none}
-+.yb-prompts button {flex:none;font-size:13px;min-height:46px;color:var(--ms-action-text)}
-+.yb-revise form {display:flex;align-items:center;background:var(--ms-action);border-radius:16px;padding:2px 2px 2px 14px}
-+.yb-revise form button {color:var(--ms-action-text);width:44px;height:44px;display:grid;place-items:center}
-+.yb-revise form button:disabled {color:var(--sub);opacity:.5}
-+.yb-revise form input {border:none;background:none;min-width:0;flex:1;font:400 16px/1.4 var(--ms-font);color:white;scroll-margin-block:80px 160px}
-+
++.yb-prompts button {flex:none;font-size:13px;min-height:46px;color:var(--ms-action-text);border:0;box-shadow:none;padding:0;background:none}
 +.yb-label em {font-style:normal;color:#b5b5bc;font-weight:450}
 diff --git a/frontend/src/studio/storyboard.ts b/frontend/src/studio/storyboard.ts
 new file mode 100644
@@ -22766,6 +23948,142 @@ index 0000000..ca2fcd8
 +  }
 +  return { down, move, up, crop: preview ?? {zoom, pan} };
 +}
+diff --git a/frontend/src/studio/useDictation.ts b/frontend/src/studio/useDictation.ts
+new file mode 100644
+index 0000000..3d4aa0b
+--- /dev/null
++++ b/frontend/src/studio/useDictation.ts
+@@ -0,0 +1,130 @@
++import { useCallback, useLayoutEffect, useRef, useState } from "react";
++import { captureMicrophone } from "./dictation-capture";
++import { dictate, maxDictationSeconds, microphoneError } from "./dictation";
++
++type Options = { onResult: (text: string) => void; cloud: boolean; disabled: boolean };
++type Phase = "idle" | "requesting" | "recording" | "transcribing";
++type State = { phase: Phase; level: number; seconds: number; error: string; progress: string };
++type Session = {
++  controller: AbortController;
++  cloud: boolean;
++  allowedCloud: boolean;
++  timeout?: ReturnType<typeof setTimeout>;
++  timer?: ReturnType<typeof setInterval>;
++  finish?: Awaited<ReturnType<typeof captureMicrophone>>;
++  started?: number;
++};
++
++const idle: State = { phase: "idle", level: 0, seconds: 0, error: "", progress: "" };
++
++function end(session: Session) {
++  clearTimeout(session.timeout);
++  clearInterval(session.timer);
++  session.controller.abort();
++}
++
++export function useDictation({ onResult, cloud, disabled }: Options) {
++  const [state, setState] = useState<State>(idle);
++  const current = useRef<Session | null>(null);
++  const result = useRef(onResult);
++  useLayoutEffect(() => { result.current = onResult; }, [onResult]);
++
++  const reset = useCallback((error = "") => {
++    const session = current.current;
++    current.current = null;
++    if (session) end(session);
++    setState({ ...idle, error });
++  }, []);
++  const cancel = useCallback(() => reset(), [reset]);
++
++  useLayoutEffect(() => {
++    // Changing consent must never redirect an in-progress local recording.
++    const session = current.current;
++    if (session && (disabled || session.allowedCloud !== cloud)) cancel();
++  }, [cloud, disabled, cancel]);
++
++  useLayoutEffect(() => {
++    const leave = () => { if (current.current) cancel(); };
++    const visibility = () => { if (document.hidden) leave(); };
++    document.addEventListener("visibilitychange", visibility);
++    window.addEventListener("pagehide", leave);
++    return () => {
++      document.removeEventListener("visibilitychange", visibility);
++      window.removeEventListener("pagehide", leave);
++      if (current.current) end(current.current);
++      current.current = null;
++    };
++  }, [cancel]);
++
++  const stop = useCallback(async () => {
++    const session = current.current;
++    if (!session) return;
++    if (!session.finish) {
++      if (session.started === undefined) cancel();
++      return;
++    }
++    const finish = session.finish;
++    session.finish = undefined;
++    clearTimeout(session.timeout);
++    clearInterval(session.timer);
++    session.timeout = setTimeout(() => {
++      if (current.current === session) reset("Распознавание заняло слишком много времени. Используй диктовку на клавиатуре");
++    }, 300000);
++    setState(prev => ({ ...prev, phase: "transcribing", level: 0, progress: "Подготавливаем звук…" }));
++    let text: string;
++    try {
++      // finish releases the hardware before resampling or running a model.
++      const pcm = await finish();
++      text = await dictate(pcm, session.cloud, session.controller.signal, progress => {
++        if (current.current === session) setState(prev => prev.progress === progress ? prev : { ...prev, progress });
++      });
++    } catch {
++      if (current.current === session)
++        reset("Не удалось распознать речь. Попробуй ещё раз или используй диктовку на клавиатуре");
++      return;
++    }
++    if (current.current !== session) return;
++    if (!text) {
++      reset("Не слышно речи. Повтори ближе к микрофону");
++      return;
++    }
++    reset();
++    result.current(text);
++  }, [cancel, reset]);
++
++  const start = useCallback(async (useCloud: boolean = cloud) => {
++    if (disabled || current.current || document.hidden) return;
++    const session: Session = {
++      controller: new AbortController(), allowedCloud: cloud, cloud: cloud && useCloud === true,
++    };
++    current.current = session;
++    setState({ ...idle, phase: "requesting" });
++    session.timeout = setTimeout(() => {
++      if (current.current === session) reset("Проверь доступ к микрофону или используй диктовку на клавиатуре");
++    }, 30000);
++    try {
++      const finish = await captureMicrophone(session.controller.signal, level => {
++        if (current.current === session && session.finish) setState(prev => ({ ...prev, level }));
++      }, () => {
++        if (current.current === session) reset("Запись прервалась. Попробуй ещё раз");
++      });
++      if (current.current !== session) return;
++      clearTimeout(session.timeout);
++      session.finish = finish;
++      const started = session.started = performance.now();
++      setState({ ...idle, phase: "recording" });
++      session.timer = setInterval(() => {
++        if (current.current !== session || !session.finish) return;
++        const seconds = Math.min(maxDictationSeconds, Math.floor((performance.now() - started) / 1000));
++        setState(prev => prev.seconds === seconds ? prev : { ...prev, seconds });
++      }, 250);
++      session.timeout = setTimeout(() => {
++        if (current.current === session) void stop();
++      }, maxDictationSeconds * 1000);
++    } catch (error) {
++      if (current.current === session) reset(microphoneError(error));
++    }
++  }, [cloud, disabled, reset, stop]);
++
++  return { ...state, start, stop, cancel };
++}
 diff --git a/frontend/src/studio/useFilmstrip.ts b/frontend/src/studio/useFilmstrip.ts
 new file mode 100644
 index 0000000..037ad1a
@@ -22872,6 +24190,84 @@ index 0000000..037ad1a
 +    return () => { clearTimeout(timer); cancelAnimationFrame(frame); ctrl.abort(); };
 +  }, [source, file, duration, tiles, converting, joining, urls]);
 +  return { tiles, urls, scale };
++}
+diff --git a/frontend/src/studio/useFlowKeyboard.ts b/frontend/src/studio/useFlowKeyboard.ts
+new file mode 100644
+index 0000000..b82d0bb
+--- /dev/null
++++ b/frontend/src/studio/useFlowKeyboard.ts
+@@ -0,0 +1,72 @@
++import { useEffect } from "react";
++import "./flow-keyboard.css";
++
++// iOS can pan the visual viewport without resizing the Telegram WebView.
++// Other clients only update --tg-viewport-height on the document element.
++export function useFlowKeyboard() {
++  useEffect(() => {
++    let release: (() => void) | undefined;
++    let exitFrame = 0;
++    function focus(event: FocusEvent) {
++      const field = event.target;
++      if (!(field instanceof HTMLTextAreaElement ||
++        (field instanceof HTMLInputElement && /^(text|url|search|email|tel|number)$/.test(field.type)))) return;
++      const flow = field.closest<HTMLElement>(".ms-studio.mp-flow");
++      if (!flow) return;
++      cancelAnimationFrame(exitFrame);
++      release?.();
++
++      const viewport = window.visualViewport;
++      const size = () => {
++        const height = viewport?.height || window.innerHeight;
++        const top = Math.max(0, Math.min(viewport?.offsetTop ?? 0, window.innerHeight - height));
++        flow.style.setProperty("--flow-height", Math.floor(height) + "px");
++        flow.style.setProperty("--flow-pan", Math.floor(top) + "px");
++      };
++
++      // Only reveal on entry and resize. Scrolling down to the action while
++      // the keyboard is up must not pull the user back to the text field.
++      const bounds = new ResizeObserver(() => {
++        if (!flow.isConnected || !field.isConnected) return release?.();
++        const box = flow.getBoundingClientRect();
++        const top = box.top + parseFloat(getComputedStyle(flow).paddingTop);
++        const input = field.getBoundingClientRect();
++        const ideas = field instanceof HTMLTextAreaElement
++          ? field.closest(".yc-compose")?.querySelector(".yc-examples") : null;
++        const end = ideas?.getBoundingClientRect().bottom ?? input.bottom;
++        flow.scrollTop += Math.min(input.top - top, Math.max(0, end + 12 - box.bottom));
++      });
++
++      flow.dataset.flowWriting = "";
++      size();
++      bounds.observe(flow);
++      viewport?.addEventListener("resize", size);
++      viewport?.addEventListener("scroll", size);
++      window.addEventListener("resize", size);
++      release = () => {
++        bounds.disconnect();
++        viewport?.removeEventListener("resize", size);
++        viewport?.removeEventListener("scroll", size);
++        window.removeEventListener("resize", size);
++        delete flow.dataset.flowWriting;
++        flow.style.removeProperty("--flow-height");
++        flow.style.removeProperty("--flow-pan");
++        release = undefined;
++      };
++    }
++
++    // A mobile tap blurs the field before click. Resizing here synchronously
++    // moves the button out from under the finger between mousedown and mouseup.
++    const blur = () => {
++      if (release) exitFrame = requestAnimationFrame(() => release?.());
++    };
++    document.addEventListener("focusin", focus);
++    document.addEventListener("focusout", blur);
++    return () => {
++      cancelAnimationFrame(exitFrame);
++      release?.();
++      document.removeEventListener("focusin", focus);
++      document.removeEventListener("focusout", blur);
++    };
++  }, []);
 +}
 diff --git a/frontend/src/studio/useSequencePreview.ts b/frontend/src/studio/useSequencePreview.ts
 new file mode 100644
@@ -23448,10 +24844,10 @@ index 0000000..c325bf2
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/chat-launch.test.mjs b/frontend/tests/chat-launch.test.mjs
 new file mode 100644
-index 0000000..b97c97e
+index 0000000..aa1fcd1
 --- /dev/null
 +++ b/frontend/tests/chat-launch.test.mjs
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,89 @@
 +import test, { after } from 'node:test';
 +import assert from 'node:assert/strict';
 +import { createServer } from 'vite';
@@ -23532,6 +24928,14 @@ index 0000000..b97c97e
 +  assert.equal(calls,1);
 +  ctrl.abort();
 +  await assert.rejects(encode(),{name:'AbortError'});
++});
++
++test('dictating a new instruction keeps the caption style from the previous line',()=>{
++  const brief = makeChat([], 'Белые субтитры\nУбери паузы', '');
++  const rules = chatRules({...defaults, pauses:false, captions:true}, brief);
++  assert.equal(rules.pauses,true);
++  assert.equal(rules.captions,true);
++  assert.equal(instructions(brief).textColor,'#ffffff');
 +});
 diff --git a/frontend/tests/cloud-ai.py b/frontend/tests/cloud-ai.py
 new file mode 100644
@@ -23769,6 +25173,100 @@ index 0000000..04b1ea5
 +    opts = {"executable_path": os.environ.get("CHROMIUM_PATH")} if engine == "chromium" else {}
 +    with sync_playwright() as pw, getattr(pw, engine).launch(**opts) as browser:
 +        check(browser, sys.argv[1])
+diff --git a/frontend/tests/dictation.test.mjs b/frontend/tests/dictation.test.mjs
+new file mode 100644
+index 0000000..7bc46f7
+--- /dev/null
++++ b/frontend/tests/dictation.test.mjs
+@@ -0,0 +1,88 @@
++import assert from "node:assert/strict";
++import { after, test } from "node:test";
++import { createServer } from "vite";
++
++const server = await createServer({
++  configFile: false, optimizeDeps: { noDiscovery: true, entries: [] },
++  server: { middlewareMode: true, hmr: false },
++});
++after(() => server.close());
++const { audible, dictate, dictatedText, microphoneError } = await server.ssrLoadModule("/src/studio/dictation.ts");
++const { captureMicrophone } = await server.ssrLoadModule("/src/studio/dictation-capture.ts");
++
++test("silent requests never start local or cloud recognition", async () => {
++  const silence = new Float32Array(16000);
++  const click = silence.slice();
++  click[1000] = 1;
++  const noise = Float32Array.from(silence, (_, i) => .0006 * Math.sin(i * 42));
++  const steady = Float32Array.from(silence, (_, i) => .06 * Math.sin(2 * Math.PI * 100 * i / 16000));
++  for (const pcm of [silence, click, noise, steady, silence.slice().fill(.25)]) {
++    for (const cloud of [false, true]) {
++      assert.equal(await dictate(pcm, cloud, new AbortController().signal, assert.fail), "");
++    }
++  }
++  assert.ok(audible(Float32Array.from(silence, (_, i) =>
++    i > 1400 && i < 14500 ? .03 * Math.sin(i * .15) : 0)));
++});
++
++test("voice boundaries exclude silent tails, non-speech labels and empty punctuation", () => {
++  const words = ["[шум]", "Убери", "паузы", "!", "Спасибо за просмотр"].map(
++    (text, i) => ({ text, start: i, end: i + .5 }));
++  assert.equal(dictatedText(words, []), "");
++  assert.equal(dictatedText(words, [[0, 3.5]]), "Убери паузы!");
++  assert.equal(dictatedText(words, [[3, 3.4]]), "");
++});
++
++test("denied or busy microphones include a keyboard fallback", () => {
++  for (const name of ["NotAllowedError", "NotReadableError", "SecurityError", "NotFoundError"])
++    assert.match(microphoneError(new DOMException("error", name)), /диктовку на клавиатуре/);
++});
++
++function mic(request) {
++  const track = Object.assign(new EventTarget(), { stops: 0, stop() { this.stops++; } });
++  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
++  const tap = { connect() {}, disconnect() {} };
++  let closed = 0;
++  class Context {
++    sampleRate = 16000;
++    async resume() {}
++    async close() { closed++; }
++    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
++    createScriptProcessor() { return tap; }
++  }
++  globalThis.window = { AudioContext: Context };
++  Object.defineProperty(navigator, "mediaDevices", {
++    configurable: true, value: { getUserMedia: async () => { await request; return stream; } },
++  });
++  return { track, tap, closed: () => closed };
++}
++
++test("late microphone permission after cancellation releases all tracks", async () => {
++  let allow;
++  const capture = mic(new Promise(resolve => { allow = resolve; }));
++  const ctrl = new AbortController();
++  const request = captureMicrophone(ctrl.signal, assert.fail, assert.fail);
++  ctrl.abort();
++  allow();
++  await assert.rejects(request, {name:"AbortError"});
++  assert.equal(capture.track.stops, 1);
++  assert.equal(capture.closed(), 1);
++});
++
++test("legacy WebView capture copies each frame, bounds its meter and releases hardware before recognition", async () => {
++  const capture = mic();
++  const ctrl = new AbortController();
++  const levels = [];
++  const stop = await captureMicrophone(ctrl.signal, x => levels.push(x), assert.fail);
++  const samples = new Float32Array(2048).fill(.8);
++  capture.tap.onaudioprocess({ inputBuffer: { getChannelData: () => samples } });
++  samples.fill(0);
++  const pcm = await stop();
++  ctrl.abort();
++  assert.ok(pcm[0] > .7);
++  assert.equal(pcm.length, 2048);
++  assert.equal(capture.closed(), 1);
++  assert.equal(capture.track.stops, 1);
++  assert.equal(capture.tap.onaudioprocess, null);
++  assert.deepEqual(levels, [1]);
++});
 diff --git a/frontend/tests/editor-playback.py b/frontend/tests/editor-playback.py
 new file mode 100644
 index 0000000..a815e37
@@ -23984,6 +25482,118 @@ index 0000000..fff53de
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
+diff --git a/frontend/tests/flow-keyboard.py b/frontend/tests/flow-keyboard.py
+new file mode 100644
+index 0000000..19f81a5
+--- /dev/null
++++ b/frontend/tests/flow-keyboard.py
+@@ -0,0 +1,106 @@
++"""CHROMIUM_PATH=/usr/bin/chromium python tests/flow-keyboard.py <studio URL> [chromium|webkit]"""
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(page, url, clip):
++    errors = []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    # Playwright has no software keyboard. Exercise the two independent signals
++    # used by iOS WKWebView and the Telegram SDK, leaving layout height intact.
++    page.add_init_script("""{
++      sessionStorage.setItem("studioTelegram","1");
++      window.Telegram = {WebApp:{platform:"ios",contentSafeAreaInset:{top:48},safeAreaInset:{bottom:20}}};
++      window.keyboard = (height, pan = 0) => {
++        Object.defineProperties(visualViewport, {
++          height: {configurable:true, value:height}, offsetTop:{configurable:true, value:pan}
++        });
++        visualViewport.dispatchEvent(new Event('resize'));
++        visualViewport.dispatchEvent(new Event('scroll'));
++      };
++      window.telegramHeight = n => document.documentElement.style.setProperty('--tg-viewport-height', n+'px');
++    }""")
++    page.goto(url)
++    button = lambda name: page.get_by_role("button", name=name, exact=True)
++    button("Загрузить ролик").tap()
++    page.locator("input[type=file]").set_input_files(clip)
++    field = page.locator(".yc-compose textarea")
++    flow = page.locator(".ms-studio.mp-flow")
++    footer = flow.locator(":scope > .mp-actions")
++    call = button("Собрать черновик")
++    field.wait_for()
++    expect(footer).to_have_css("position", "sticky")
++
++    def cover():
++        page.evaluate("telegramHeight(460)")
++        assert flow.evaluate("""el => {
++          const actions = el.querySelector('.mp-actions'), gallery = el.querySelector('.mp-options');
++          const y = actions.getBoundingClientRect().top + 35;
++          el.scrollTop += gallery.getBoundingClientRect().top + 70 - y;
++          const box = el.getBoundingClientRect(), cta = actions.querySelector('.mp-primary').getBoundingClientRect();
++          const row = gallery.getBoundingClientRect();
++          return row.top < y && row.bottom > y && el.scrollWidth <= el.clientWidth + 1 &&
++            cta.left - box.left >= 15 && box.right - cta.right >= 15 &&
++            [box.left+2, box.right-2].every(x => actions.contains(document.elementFromPoint(x,y)));
++        }""")
++        flow.evaluate("e => e.scrollTop = 0")
++        page.evaluate("telegramHeight(innerHeight)")
++
++    def visible(height, pan):
++        page.wait_for_function("""([height, pan]) => {
++          const flow = document.querySelector('.mp-flow');
++          const input = flow.querySelector('.yc-compose textarea').getBoundingClientRect();
++          const ideas = flow.querySelector('.yc-examples').getBoundingClientRect();
++          const area = flow.getBoundingClientRect();
++          return Math.abs(area.height-height)<1 && Math.abs(area.top-pan)<1 &&
++            input.top >= area.top+48 && ideas.bottom <= area.bottom &&
++            flow.querySelector('.mp-actions').getBoundingClientRect().top >= area.bottom;
++        }""", arg=[height, pan])
++        expect(footer).to_have_css("position", "static")
++
++    cover()
++    field.tap()
++    page.evaluate("keyboard(320, 36)")
++    visible(320, 36)
++    page.evaluate("telegramHeight(285)")
++    visible(285, 36)
++    field.evaluate("e => e.blur()")
++    page.evaluate("keyboard(innerHeight); telegramHeight(innerHeight)")
++    expect(footer).to_have_css("position", "sticky")
++    cover()
++
++    field.tap()
++    page.evaluate("innerWidth > 320 ? telegramHeight(302) : keyboard(302)")
++    visible(302, 0)
++    field.fill("Добавь крупные субтитры")
++    flow.evaluate("e => e.scrollTop = e.scrollHeight")
++    assert call.evaluate("""b => {
++      const box = b.getBoundingClientRect();
++      return box.bottom <= 302 && box.top > 48 &&
++        b.contains(document.elementFromPoint(box.left+15,box.top+15));
++    }""")
++    call.tap()
++    page.evaluate("keyboard(innerHeight); telegramHeight(innerHeight)")
++    button("Собрать ролик").wait_for(timeout=60000)
++    expect(footer).to_have_css("position", "sticky")
++    assert not errors, errors
++
++
++if __name__ == "__main__":
++    engine = sys.argv[2] if len(sys.argv) > 2 else "chromium"
++    options = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp, getattr(pw, engine).launch(**options) as browser:
++        clip = Path(tmp, "keyboard.mp4")
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=144x256:r=24:d=2",
++                        "-threads", "1", str(clip)], check=True)
++        for width, height in [(390, 844), (320, 568)]:
++            page = browser.new_page(viewport={"width": width, "height": height}, has_touch=True, is_mobile=True)
++            page.set_default_timeout(12000)
++            verify(page, sys.argv[1], clip)
++            page.close()
++            print(engine, width, "keyboard resize, pan, suggestions, footer and draft passed", flush=True)
 diff --git a/frontend/tests/gif-overlay.py b/frontend/tests/gif-overlay.py
 new file mode 100644
 index 0000000..630e3b7
@@ -25923,10 +27533,10 @@ index 0000000..6a97377
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/project-materials.py b/frontend/tests/project-materials.py
 new file mode 100644
-index 0000000..f7cd2c4
+index 0000000..63c2664
 --- /dev/null
 +++ b/frontend/tests/project-materials.py
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,113 @@
 +"""Check montage attachments, with direct media requests served entirely by the test.
 +CHROMIUM_PATH=/usr/bin/chromium python tests/project-materials.py <studio URL> [chromium|webkit]
 +"""
@@ -25962,7 +27572,10 @@ index 0000000..f7cd2c4
 +    page.goto(url)
 +
 +    page.get_by_role("button", name="Загрузить ролик", exact=True).tap()
-+    page.locator("input[type=file]").set_input_files(folder / "Ролик.mp4")
++    source = page.locator(".mp-import")
++    source.drop({"files": [folder / "Ролик.mp4", folder / "ScreenRecording_2.mp4"]})
++    expect(source.get_by_role("alert")).to_contain_text("Выбери один")
++    page.get_by_label("Видеофайл", exact=True).set_input_files(folder / "Ролик.mp4")
 +    panel = page.locator(".ym-assets")
 +
 +    def button(name):
@@ -25972,6 +27585,18 @@ index 0000000..f7cd2c4
 +    heading.wait_for()
 +    if heading.get_attribute("aria-expanded") == "false":
 +        heading.tap()
++    # Both drop zones are mounted. A reference must never become an insert or vice versa.
++    ref = page.locator(".mp-reference")
++    ref.drop({"files": [folder / "Ролик.mp4", folder / "ScreenRecording_2.mp4"]})
++    expect(ref.get_by_role("alert")).to_have_text("Выбери одно видео для референса")
++    ref.drop({"files": folder / "Ролик.mp4"})
++    remove_ref = ref.get_by_role("button", name="Убрать референс", exact=True)
++    remove_ref.wait_for()
++    expect(panel.locator(".ym-selected")).to_have_count(0)
++    panel.locator(".ym-body").drop({"files": folder / "Сборка.png"})
++    expect(panel.locator(".ym-selected")).to_have_count(1)
++    expect(ref.get_by_role("alert")).to_have_count(0)
++    remove_ref.tap()
 +    with page.expect_file_chooser() as picker:
 +        button("Загрузить").tap()
 +    picker.value.set_files([folder / name for name in ("Сборка.png", "Копия.png", "ScreenRecording_2.mp4", "Смайл.gif")])
@@ -26017,7 +27642,7 @@ index 0000000..f7cd2c4
 +        } finally { db.close() }
 +    }""")
 +    assert not errors, errors
-+    print("Upload, grouping, deduplication, labels, direct HTTPS and selection limit passed")
++    print("Upload, scoped drops, grouping, deduplication, labels, direct HTTPS and selection limit passed")
 +
 +
 +if __name__ == "__main__":
@@ -28193,6 +29818,153 @@ index 0000000..36afc18
 +
 +if __name__ == "__main__":
 +    check(sys.argv[1], sys.argv[2] if len(sys.argv)>2 else "webkit")
+diff --git a/frontend/tests/voice-flow.py b/frontend/tests/voice-flow.py
+new file mode 100644
+index 0000000..19588b7
+--- /dev/null
++++ b/frontend/tests/voice-flow.py
+@@ -0,0 +1,141 @@
++"""Local integration test for Prompt Kit, dictation and consent with a virtual microphone.
++Usage: python tests/voice-flow.py <local URL> <Russian speech file> [chromium|webkit] [--local]
++All cloud endpoints are intercepted. Pass --local to also run real on-device Whisper.
++"""
++import base64
++import os
++from pathlib import Path
++import subprocess
++import sys
++from urllib.parse import urlsplit
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(page, url, voice, local):
++    assert urlsplit(url).hostname in ("127.0.0.1", "localhost")
++    model = "openai/gpt-6.3-astra"
++    calls, errors = [], []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    page.add_init_script("window.Telegram = {WebApp:{initData:'test', ready(){}}}")
++    page.set_default_timeout(25000)
++
++    def intercept(route):
++        req = route.request
++        address = urlsplit(req.url)
++        if address.scheme not in ("https", "http"):
++            return route.continue_()
++        if address.netloc != urlsplit(url).netloc:
++            return route.abort()
++        if req.resource_type == "document":
++            response = route.fetch()
++            return route.fulfill(response=response, body=response.text().replace(
++                "<head>", '<head><meta name="yapme-cloud" content="https://test.invalid">'))
++        if address.path == "/api/ai":
++            data = req.post_data_json
++            if data["action"] == "status":
++                return route.fulfill(json={"asr":True, "plan":True, "planModels":[model]})
++            calls.append(data["action"])
++            assert data["action"] == "asr" and len(data["audio"]) > 300
++            assert not ({"brief","assets","text"} & set(data))
++            return route.fulfill(json={"model":"fake", "words":[
++                {"start":.2, "end":.5, "text":"Убери"}, {"start":.52, "end":.8, "text":"паузы"}]})
++        return route.continue_()
++
++    page.route("**/*", intercept)
++    page.goto(url)
++    button = lambda name: page.get_by_role("button", name=name, exact=True)
++    button("Загрузить ролик").tap()
++    page.get_by_label("Видеофайл", exact=True).set_input_files(Path("src/studio/assets/demo.mp4"))
++    page.get_by_label("Модель монтажа").select_option(model)
++    text = page.locator("#yc-request")
++    assert text.evaluate("el=>!!el.closest('[data-slot=prompt-input]')")
++    wav = subprocess.check_output(["ffmpeg","-v","error","-i",voice,"-t","6","-ac","1","-ar","48000","-f","wav","-"])
++    page.evaluate("""raw=>{
++      const bytes = Uint8Array.from(atob(raw), c=>c.charCodeAt(0))
++      window.streams = []
++      const mock = async () => {
++        if (window.deny) throw new DOMException('Denied','NotAllowedError')
++        const ctx = new AudioContext()
++        await ctx.resume()
++        const dest = ctx.createMediaStreamDestination()
++        const source = ctx.createBufferSource()
++        source.buffer = await ctx.decodeAudioData(bytes.buffer.slice(0))
++        source.connect(dest)
++        source.start(ctx.currentTime+.25)
++        source.onended = () => ctx.close()
++        streams.push(dest.stream)
++        return dest.stream
++      }
++      Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:mock}})
++    }""", base64.b64encode(wav).decode())
++
++    def picture(name):
++        if os.getenv("VOICE_SHOTS"):
++            page.screenshot(path=os.path.join(os.environ["VOICE_SHOTS"],name+".png"))
++
++    def released():
++        assert page.evaluate("streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))")
++
++    mic = button("Голосовой ввод")
++    start = button("Собрать черновик")
++    stop = button("Завершить диктовку")
++    expect(mic).to_be_visible()
++    page.wait_for_timeout(500)
++    picture("request")
++    text.tap()
++    text.fill("Белые субтитры")
++    mic.tap()
++    expect(start).to_be_disabled()
++    assert page.evaluate("streams.length") == 0
++    picture("choice")
++    button("На устройстве").tap()
++    stop.wait_for()
++    button("Отменить диктовку").tap()
++    released()
++    expect(text).to_have_value("Белые субтитры")
++    assert not calls
++    mic.tap()
++    button("В Polza.ai").tap()
++    stop.wait_for()
++    expect(start).to_be_disabled()
++    expect(text).to_have_attribute("readonly","")
++    page.wait_for_timeout(2600)
++    picture("dictation")
++    stop.tap()
++    released()
++    expect(text).to_have_value("Белые субтитры\nУбери паузы", timeout=55000)
++    expect(start).to_be_enabled()
++    assert calls == ["asr"]
++    expect(page.locator(".yc-compose")).not_to_contain_text("Без субтитров")
++    picture("transcribed")
++    text.fill("Без мемов")
++    page.get_by_label("Модель монтажа").select_option("")
++    page.evaluate("window.deny = true")
++    mic.tap()
++    expect(page.locator(".yv-notice")).to_contain_text("диктовку на клавиатуре")
++    expect(text).to_have_value("Без мемов")
++    page.evaluate("window.deny = false")
++    mic.tap()
++    stop.wait_for()
++    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
++    released()
++    expect(start).to_be_enabled()
++    if local:
++        mic.tap()
++        stop.wait_for()
++        page.wait_for_timeout(4400)
++        stop.tap()
++        released()
++        page.wait_for_function("document.querySelector('#yc-request').value.length>14", timeout=150000)
++        assert text.input_value().startswith("Без мемов\n")
++    assert calls == ["asr"]
++    assert not errors, errors
++    print("Prompt Kit, microphone, consent, cancel, recognition, permission fallback and editable text passed")
++
++
++if __name__ == "__main__":
++    engine = sys.argv[3] if len(sys.argv)>3 else "chromium"
++    options = {"executable_path":os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with sync_playwright() as pw, getattr(pw, engine).launch(**options) as browser:
++        p = browser.new_page(viewport={"width":390,"height":820},has_touch=True,is_mobile=True)
++        verify(p,sys.argv[1],sys.argv[2],"--local" in sys.argv)
 diff --git a/frontend/vite.config.ts b/frontend/vite.config.ts
 index 9230478..038eca5 100644
 --- a/frontend/vite.config.ts
