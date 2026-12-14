@@ -24,9 +24,28 @@ function valid(ok) {
 function between(n, min, max) {
   return Number.isFinite(n) && n >= min && n <= max;
 }
-function models() {
-  const { POLZA_ASR_MODEL:asr='elevenlabs/scribe-v2', POLZA_GRADE_MODEL:grade='google/gemini-3.8-flash',
-    POLZA_PLAN_MODEL:plan='google/gemini-3.8-flash' } = process.env;
+// Only verified Telegram IDs can receive a server-assigned plan.
+// Replace this lookup with validated subscription entitlements at launch.
+function tierFor(uid) {
+  const pilot = process.env.PILOT_TELEGRAM_IDS?.trim();
+  if (pilot === String(uid)) return 'max';
+  if (process.env.POLZA_MODE !== 'tiers') return 'free';
+  try {
+    const accounts = JSON.parse(process.env.POLZA_TIERS_JSON || '{}');
+    const tier = accounts && !Array.isArray(accounts) && accounts[String(uid)];
+    return ['plus','max'].includes(tier) ? tier : 'free';
+  } catch { return 'free'; }
+}
+
+function models(tier) {
+  if (tier === 'free') return {};
+  const fallback = tier === 'max' ? 'openai/gpt-6.3-astra' : 'google/gemini-3.8-flash';
+  const pick = (stage, defaultModel) =>
+    (process.env['POLZA_'+tier.toUpperCase()+'_'+stage+'_MODEL']
+      ?? process.env['POLZA_'+stage+'_MODEL'] ?? defaultModel).trim();
+  const asr = pick('ASR','elevenlabs/scribe-v2');
+  const grade = pick('GRADE',fallback);
+  const plan = pick('PLAN',fallback);
   const chat = m => /^[A-Za-z0-9_.-]{1,24}\/[A-Za-z0-9_.-]{1,65}$/.test(m) ? m : '';
   return { asr:['elevenlabs/scribe-v2','openai/whisper-1'].includes(asr) ? asr : '', grade:chat(grade), plan:chat(plan) };
 }
@@ -38,7 +57,7 @@ function chat(model, prompt, data, schema, max_tokens) {
   return {
     path:'chat/completions',
     body:{ model, messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify(data)}],
-      max_tokens, response_format:{type:'json_schema',json_schema:{name:'edit',strict:true,schema}},
+      max_tokens: model === 'openai/gpt-6.3-astra' ? Math.max(2048,max_tokens) : max_tokens, response_format:{type:'json_schema',json_schema:{name:'edit',strict:true,schema}},
       ...(model === 'openai/gpt-6.3-astra' ? {reasoning_effort:'low'} : {}) },
   };
 }
@@ -187,11 +206,11 @@ export default async function handler(req,res) {
   catch { return fail(401); }
   const { action } = input;
   const key = process.env.POLZA_API_KEY?.trim();
-  const pilots = (process.env.PILOT_TELEGRAM_IDS ?? '').split(',').map(s=>s.trim());
+  const tier = tierFor(uid);
   const limit = process.env.POLZA_DAILY_CALLS ?? '10';
-  const enabled = !!key && Number.isSafeInteger(uid) && uid>0 && pilots.includes(String(uid))
+  const enabled = !!key && Number.isSafeInteger(uid) && uid>0 && tier !== 'free'
     && /^[1-9]\d{0,2}$/.test(limit);
-  const supported = models();
+  const supported = models(tier);
   if (action==='status') return res.status(200).json(Object.fromEntries(stages.map(s => [s,enabled && !!supported[s]])));
   if (!enabled || !stages.includes(action) || !supported[action]) return fail(403);
   let request;
@@ -204,8 +223,10 @@ export default async function handler(req,res) {
   const hash = createHash('sha256').update(uid+'\0'+action+'\0'+body).digest('hex');
   const now = Date.now();
   for (const [k,at] of attempts) if (now-at>=86400000) attempts.delete(k);
-  if (attempts.has(hash) || attempts.size>=Number(limit)) return fail(429);
-  attempts.set(hash,now);
+  const requestId = uid + ":" + hash;
+  const used = [...attempts.keys()].filter(k => k.startsWith(uid + ":")).length;
+  if (attempts.has(requestId) || used>=Number(limit)) return fail(429);
+  attempts.set(requestId,now);
   try {
     const result = await invoke(request.path,body,key);
     return res.status(200).json(decode(action,supported[action],input,result));

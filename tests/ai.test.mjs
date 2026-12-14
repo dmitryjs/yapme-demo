@@ -99,3 +99,26 @@ test('Local-only video, bounded provider data, validated output, attempt quota',
   assert.equal((await call('plan',{style:'facts',cues:['Ещё один']})).code,429);
   assert.equal(calls.length,5);
 });
+
+test('Solo Max by default, explicit server-side tiers, no client upgrade', async t=>{
+  const orig=process.env;
+  t.after(()=>{process.env=orig;});
+  process.env={TELEGRAM_BOT_ID:bot,POLZA_API_KEY:'fixture',PILOT_TELEGRAM_IDS:'201',
+    POLZA_TIERS_JSON:'{"102":"plus","103":"max","104":"unknown"}'};
+  const seen=[];
+  t.mock.method(globalThis,'fetch',async (_url,opts)=>{
+    seen.push(JSON.parse(opts.body).model);
+    return Response.json({choices:[{message:{content:JSON.stringify(grade)}}]});
+  });
+  const run=id=>call('grade',{stats,tier:'max',model:'untrusted',uid:201},launch(id));
+  assert.equal((await run(102)).code,403);
+  assert.equal((await run(201)).code,200);
+  process.env.POLZA_MODE='tiers';
+  assert.equal((await run(102)).code,200);
+  process.env.POLZA_MAX_GRADE_MODEL='openai/custom-test';
+  assert.equal((await run(103)).code,200);
+  assert.equal((await run(104)).code,403);
+  process.env.POLZA_TIERS_JSON='{';
+  assert.equal((await run(102)).code,403);
+  assert.deepEqual(seen,['openai/gpt-6.3-astra','google/gemini-3.8-flash','openai/custom-test']);
+});
