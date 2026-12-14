@@ -3325,7 +3325,7 @@ index 25865b0..afb5f08 100644
    color: var(--ms-text);
    color-scheme: dark;
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..7a2ba4d 100644
+index e3563c9..44c9464 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,23 +1,20 @@
@@ -3367,7 +3367,7 @@ index e3563c9..7a2ba4d 100644
    duplicateClip,
    importCaptions,
    layerRange,
-@@ -33,24 +32,35 @@ import {
+@@ -33,24 +32,36 @@ import {
    removeClip,
    sequence,
    splitCaption,
@@ -3401,11 +3401,12 @@ index e3563c9..7a2ba4d 100644
  import { MontageTimeline } from "./MontageTimeline";
  import { download } from "./media";
 +import { ExportOptions } from "./ExportOptions";
++import { SavedMovie, useMovieBackup } from "./cloud-media";
 +import { defaultExport, exportSpec } from "./export-settings";
  import { renderFile } from "./render";
  import demoURL from "./assets/demo.mp4";
  import sampleURL from "./assets/studio-sample.mp4";
-@@ -61,41 +71,48 @@ import expandIcon from "./assets/editor/expand.svg";
+@@ -61,41 +72,48 @@ import expandIcon from "./assets/editor/expand.svg";
  import clipIcon from "./assets/editor/clip.svg";
  import captionsIcon from "./assets/editor/captions.svg";
  import "./montage.css";
@@ -3465,7 +3466,7 @@ index e3563c9..7a2ba4d 100644
    base: Edit;
    id: string | null;
    pointer: number;
-@@ -105,35 +122,48 @@ type Gesture = {
+@@ -105,35 +123,48 @@ type Gesture = {
  export function Editor({
    p,
    update,
@@ -3527,7 +3528,7 @@ index e3563c9..7a2ba4d 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,6 +173,14 @@ export function Editor({
+@@ -143,9 +174,18 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -3540,9 +3541,14 @@ index e3563c9..7a2ba4d 100644
 +  const retriedCopy = useRef<Blob | null>(null);
 +  const lastSeek = useRef<{ video: HTMLVideoElement; time: number } | null>(null);
    const [progress, setProgress] = useState<number | null>(null),
-     [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
+-    [output, setOutput] = useState<{ blob: Blob; ext: string } | null>(null),
++    [output, setOutput] = useState<{ blob: Blob; ext: string; restored?: boolean } | null>(null),
      [cache, setCache] = useState<GradeCache | null>(null);
-@@ -155,21 +193,46 @@ export function Editor({
++  const movieStatus = useMovieBackup(p, output);
+   const [serverJob, setServerJob] = useState<api.Job | null>(runningJob);
+   const [speechStart, setSpeechStart] = useState(
+     initial === "text" && !p.demo && !p.engine && p.rules.captions,
+@@ -155,21 +195,46 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -3592,7 +3598,7 @@ index e3563c9..7a2ba4d 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +246,142 @@ export function Editor({
+@@ -183,13 +248,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -3737,7 +3743,7 @@ index e3563c9..7a2ba4d 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -202,6 +394,7 @@ export function Editor({
+@@ -202,6 +396,7 @@ export function Editor({
      setPos((t) => Math.min(t, total(next.clips)));
    }
    function undo() {
@@ -3745,7 +3751,7 @@ index e3563c9..7a2ba4d 100644
      if (!past.length) return;
      setFuture((a) => [p.edit, ...a]);
      setPast(past.slice(0, -1));
-@@ -211,6 +404,7 @@ export function Editor({
+@@ -211,6 +406,7 @@ export function Editor({
      pause();
    }
    function redo() {
@@ -3753,7 +3759,7 @@ index e3563c9..7a2ba4d 100644
      if (!future.length) return;
      setPast((a) => [...a, p.edit]);
      setFuture(future.slice(1));
-@@ -219,18 +413,82 @@ export function Editor({
+@@ -219,18 +415,82 @@ export function Editor({
      setOutput(null);
      pause();
    }
@@ -3836,7 +3842,7 @@ index e3563c9..7a2ba4d 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,54 +497,43 @@ export function Editor({
+@@ -239,54 +499,43 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -3912,7 +3918,7 @@ index e3563c9..7a2ba4d 100644
        })
        .catch(() => {
          if (on) setError("Не удалось открыть один из слоёв.");
-@@ -336,29 +583,70 @@ export function Editor({
+@@ -336,29 +585,70 @@ export function Editor({
    useEffect(() => {
      setPos((v) => Math.min(v, limit));
    }, [limit]);
@@ -3997,7 +4003,7 @@ index e3563c9..7a2ba4d 100644
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +657,58 @@ export function Editor({
+@@ -369,81 +659,58 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -4120,7 +4126,7 @@ index e3563c9..7a2ba4d 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +716,7 @@ export function Editor({
+@@ -451,6 +718,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -4128,7 +4134,7 @@ index e3563c9..7a2ba4d 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +733,65 @@ export function Editor({
+@@ -467,6 +735,65 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
@@ -4194,7 +4200,7 @@ index e3563c9..7a2ba4d 100644
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -483,64 +808,60 @@ export function Editor({
+@@ -483,64 +810,60 @@ export function Editor({
    function removeLayer() {
      if (!layer) return;
      changeLayers(layers.filter((x) => x.id !== layer.id));
@@ -4305,7 +4311,7 @@ index e3563c9..7a2ba4d 100644
      if (file.size > 35e6) {
        setError("Аудиофайл должен быть меньше 35 МБ.");
        return;
-@@ -556,95 +877,123 @@ export function Editor({
+@@ -556,95 +879,123 @@ export function Editor({
          },
          new AbortController().signal,
        );
@@ -4498,7 +4504,7 @@ index e3563c9..7a2ba4d 100644
    }
    function recordCase(n: Correction, next?: Edit) {
      if (next) {
-@@ -675,7 +1024,7 @@ export function Editor({
+@@ -675,7 +1026,7 @@ export function Editor({
        )
        .then(async () => {
          if (!alive) return;
@@ -4507,7 +4513,7 @@ index e3563c9..7a2ba4d 100644
          if (alive) setOutput({ blob, ext: "mp4" });
        })
        .catch((e) => {
-@@ -689,7 +1038,7 @@ export function Editor({
+@@ -689,7 +1040,7 @@ export function Editor({
        ctrl.abort();
      };
    }, [serverJob?.id, panel]);
@@ -4516,7 +4522,7 @@ index e3563c9..7a2ba4d 100644
      if (!source || controller.current) return;
      const ctrl = new AbortController();
      controller.current = ctrl;
-@@ -697,7 +1046,8 @@ export function Editor({
+@@ -697,7 +1048,8 @@ export function Editor({
      setProgress(0);
      setError("");
      setOutput(null);
@@ -4526,7 +4532,7 @@ index e3563c9..7a2ba4d 100644
      try {
        if (p.remote) {
          const revised = { ...p, edit: next, updated: Date.now() };
-@@ -723,8 +1073,7 @@ export function Editor({
+@@ -723,8 +1075,7 @@ export function Editor({
          ctrl.signal,
        );
        if (!ctrl.signal.aborted && active.current) {
@@ -4536,7 +4542,7 @@ index e3563c9..7a2ba4d 100644
          setOutput(result);
        }
      } catch (e) {
-@@ -738,6 +1087,11 @@ export function Editor({
+@@ -738,6 +1089,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -4548,7 +4554,7 @@ index e3563c9..7a2ba4d 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,104 +1105,294 @@ export function Editor({
+@@ -751,104 +1107,294 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -4883,7 +4889,7 @@ index e3563c9..7a2ba4d 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1405,9 @@ export function Editor({
+@@ -861,7 +1407,9 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -4894,7 +4900,7 @@ index e3563c9..7a2ba4d 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,29 +1419,59 @@ export function Editor({
+@@ -873,29 +1421,59 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -4964,7 +4970,7 @@ index e3563c9..7a2ba4d 100644
          </div>
        )}
        {!panel && errors}
-@@ -904,11 +1480,11 @@ export function Editor({
+@@ -904,11 +1482,11 @@ export function Editor({
          ref={overlayInput}
          type="file"
          aria-label="Файл наложения"
@@ -4978,7 +4984,7 @@ index e3563c9..7a2ba4d 100644
          }}
        />
        <input
-@@ -920,11 +1496,19 @@ export function Editor({
+@@ -920,11 +1498,19 @@ export function Editor({
          onChange={(e) => {
            const f = e.target.files?.[0];
            e.target.value = "";
@@ -5001,7 +5007,7 @@ index e3563c9..7a2ba4d 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -937,137 +1521,8 @@ export function Editor({
+@@ -937,137 +1523,8 @@ export function Editor({
            }
            close={closePanel}
          >
@@ -5139,7 +5145,7 @@ index e3563c9..7a2ba4d 100644
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
                    className="me-secondary"
-@@ -1077,6 +1532,7 @@ export function Editor({
+@@ -1077,6 +1534,7 @@ export function Editor({
                  </button>
                ) : null}
                <CaptionsPanel
@@ -5147,7 +5153,7 @@ index e3563c9..7a2ba4d 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,98 +1553,68 @@ export function Editor({
+@@ -1097,98 +1555,68 @@ export function Editor({
                />
              </>
            )}
@@ -5279,7 +5285,7 @@ index e3563c9..7a2ba4d 100644
                    <Range
                      title="Начать с позиции файла, с"
                      min={0}
-@@ -1196,7 +1622,7 @@ export function Editor({
+@@ -1196,7 +1624,7 @@ export function Editor({
                      step={0.1}
                      value={edit.sound.offset ?? 0}
                      set={(offset) =>
@@ -5288,7 +5294,7 @@ index e3563c9..7a2ba4d 100644
                      }
                    />
                    <Range
-@@ -1206,7 +1632,7 @@ export function Editor({
+@@ -1206,7 +1634,7 @@ export function Editor({
                      step={0.1}
                      value={Math.min(limit, edit.sound.length ?? limit)}
                      set={(length) =>
@@ -5297,7 +5303,7 @@ index e3563c9..7a2ba4d 100644
                      }
                    />
                    <Range
-@@ -1215,7 +1641,7 @@ export function Editor({
+@@ -1215,7 +1643,7 @@ export function Editor({
                      max={100}
                      value={Math.round(edit.sound.volume * 100)}
                      set={(v) =>
@@ -5306,7 +5312,7 @@ index e3563c9..7a2ba4d 100644
                          ...edit,
                          sound: { ...edit.sound!, volume: v / 100 },
                        })
-@@ -1228,15 +1654,9 @@ export function Editor({
+@@ -1228,15 +1656,9 @@ export function Editor({
                      step={0.05}
                      value={edit.sound.start}
                      set={(start) =>
@@ -5323,7 +5329,7 @@ index e3563c9..7a2ba4d 100644
                  </>
                )}
              </>
-@@ -1302,20 +1722,26 @@ export function Editor({
+@@ -1302,20 +1724,31 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -5339,6 +5345,11 @@ index e3563c9..7a2ba4d 100644
 +            grade={p.edit.gradePlan} tune={() => editColor(true)}
 +            duration={p.mode === "trial" ? Math.min(limit, 30) : limit}
 +            render={() => void exportVideo()}/>}
++          {panel === "format" && <SavedMovie project={p} format={format} ready={movie => {
++            setServerJob(null);
++            setOutput(movie);
++            open("export");
++          }}/>}
 +          {panel === "look" && source && (
              <GradeSheet
                project={p}
@@ -5355,7 +5366,7 @@ index e3563c9..7a2ba4d 100644
              />
            )}
            {panel === "export" && (
-@@ -1323,7 +1749,7 @@ export function Editor({
+@@ -1323,7 +1756,7 @@ export function Editor({
                <p className="me-note">
                  {p.name} ·{" "}
                  {time(p.mode === "trial" ? Math.min(limit, 30) : limit, true)} ·
@@ -5364,7 +5375,7 @@ index e3563c9..7a2ba4d 100644
                  {p.remote && serverJob ? " · версия " + serverJob.revision : ""}
                </p>
                {progress !== null ? (
-@@ -1341,7 +1767,7 @@ export function Editor({
+@@ -1341,7 +1774,7 @@ export function Editor({
                        controller.current?.abort();
                        if (p.remote) {
                          exit();
@@ -5373,7 +5384,7 @@ index e3563c9..7a2ba4d 100644
                      }}
                    >
                      {p.remote ? "В студию" : "Отменить экспорт"}
-@@ -1358,22 +1784,23 @@ export function Editor({
+@@ -1358,22 +1791,24 @@ export function Editor({
                    Скачать {output.ext.toUpperCase()}
                  </button>
                ) : (
@@ -5382,6 +5393,7 @@ index e3563c9..7a2ba4d 100644
                    Вернуться к экспорту
                  </button>
                )}
++              {output && movieStatus && <p className="me-note" role="status">{movieStatus}</p>}
                {progress === null && (
                  <button
                    className="me-secondary"
@@ -5581,10 +5593,10 @@ index 0000000..b7f8ad3
 +  </>;
 +}
 diff --git a/frontend/src/studio/GradeSheet.tsx b/frontend/src/studio/GradeSheet.tsx
-index a2c3491..01cc573 100644
+index a2c3491..9b2127c 100644
 --- a/frontend/src/studio/GradeSheet.tsx
 +++ b/frontend/src/studio/GradeSheet.tsx
-@@ -1,397 +1,244 @@
+@@ -1,397 +1,256 @@
 -import policy from "./montage-policy.json";
 -import { useEffect, useRef, useState } from "react";
 -import { ArrowRight, Check, ImagePlus } from "lucide-react";
@@ -5604,6 +5616,7 @@ index a2c3491..01cc573 100644
 +import { Image as Photo, CloseSquare } from "react-iconly";
 +import { readReference } from "./color-analysis";
 +import { measureGrade, refineGrade } from "./grade-flow";
++import { aiGrade, aiStatus } from "./cloud-ai";
 +import { gradeForCut, gradeKey, gradeScene, naturalGrade, neutralAdjustments, toneAt, type GradeAdjustments, type GradeCache, type GradePlan } from "./grade-profile";
 +import { uid, type Project } from "./model";
 +import type { Correction } from "./quality";
@@ -5675,28 +5688,7 @@ index a2c3491..01cc573 100644
 -  const key = project.edit.clips
 -    .map((c) => [c.start, c.end].join(":"))
 -    .join("|");
-+  const number = Math.round(value);
-+  const label = (min < 0 && number > 0 ? "+" : "") + number + (min < 0 ? "" : "%");
-+  return <label className="me-range">
-+    {title}<output>{label}</output>
-+    <input type="range" min={min} max="100" step="1" value={number}
-+      aria-label={title} aria-valuetext={label}
-+      style={{ "--range-fill": (number-min)*100/(100-min) + "%" } as CSSProperties}
-+      onChange={event => onChange(+event.target.value)}/>
-+  </label>;
-+}
-+
-+const controls = [
-+  ["exposure", "Экспозиция", .50],
-+  ["warmth", "Температура", .08],
-+  ["contrast", "Контраст", .25],
-+  ["saturation", "Насыщенность", .35],
-+] as const;
-+
-+export function GradeSheet(props: Props) {
-+  const { project, src, sourceTime = 0, render, feedback, cloudAvailable } = props;
-+  const key = gradeKey(project);
-   const old = project.edit.gradePlan;
+-  const old = project.edit.gradePlan;
 -  const [analysis, setAnalysis] = useState<Analysis | null>(
 -    cache?.key === key ? cache.analysis : null,
 -  );
@@ -5717,7 +5709,28 @@ index a2c3491..01cc573 100644
 -  const [feedbackOpen, openFeedback] = useState(false),
 -    [note, setNote] = useState("");
 -  const mounted = useRef(true);
--  useEffect(() => {
++  const number = Math.round(value);
++  const label = (min < 0 && number > 0 ? "+" : "") + number + (min < 0 ? "" : "%");
++  return <label className="me-range">
++    {title}<output>{label}</output>
++    <input type="range" min={min} max="100" step="1" value={number}
++      aria-label={title} aria-valuetext={label}
++      style={{ "--range-fill": (number-min)*100/(100-min) + "%" } as CSSProperties}
++      onChange={event => onChange(+event.target.value)}/>
++  </label>;
++}
++
++const controls = [
++  ["exposure", "Экспозиция", .50],
++  ["warmth", "Температура", .08],
++  ["contrast", "Контраст", .25],
++  ["saturation", "Насыщенность", .35],
++] as const;
++
++export function GradeSheet(props: Props) {
++  const { project, src, sourceTime = 0, render, feedback, cloudAvailable } = props;
++  const [pilotGrade, setPilotGrade] = useState(false);
+   useEffect(() => {
 -    mounted.current = true;
 -    return () => {
 -      mounted.current = false;
@@ -5726,6 +5739,16 @@ index a2c3491..01cc573 100644
 -  }, []);
 -  async function analyze() {
 -    if (!src || control.current) return;
++    if (project.remote || project.demo) return;
++    const controller = new AbortController();
++    void aiStatus(controller.signal).then(status => {
++      if (!controller.signal.aborted) setPilotGrade(!!status?.grade);
++    });
++    return () => controller.abort();
++  }, [project.id, project.remote, project.demo]);
++  const canRefine = project.remote ? cloudAvailable : pilotGrade;
++  const key = gradeKey(project);
++  const old = project.edit.gradePlan;
 +  const [sample, setSample] = useState<GradeCache | undefined>(() => {
 +    if (props.cache?.key === key) return props.cache;
 +    if (old?.sourceKey === key) return { key, analysis: old.analysis, ai: old.ai };
@@ -6093,7 +6116,7 @@ index a2c3491..01cc573 100644
 +    }
 +  }
 +  async function toggleCloud() {
-+    if (!sample || !plan || !cloudAvailable || !project.remote || task.current) return;
++    if (!sample || !plan || !canRefine || task.current) return;
 +    if (plan.ai || sample.ai) {
 +      change({ ai: plan.ai ? undefined : sample.ai });
 +      return;
@@ -6103,8 +6126,9 @@ index a2c3491..01cc573 100644
 +    setWorking(true);
 +    setFailure("");
 +    try {
-+      const measured = sample.jobId ? sample : await measureGrade(project, src, () => {}, ctrl.signal);
-+      const ai = measured.jobId ? await refineGrade(project, measured.jobId, ctrl.signal) : undefined;
++      const measured = !project.remote || sample.jobId ? sample : await measureGrade(project, src, () => {}, ctrl.signal);
++      const ai = !project.remote ? (await aiGrade(plan, ctrl.signal)).ai
++        : measured.jobId ? await refineGrade(project, measured.jobId, ctrl.signal) : undefined;
 +      if (ctrl.signal.aborted) return;
 +      if (!ai) throw Error();
 +      const result = { ...measured, ai };
@@ -6133,7 +6157,7 @@ index a2c3491..01cc573 100644
 +    <div className="gc-controls" key={tab}>
 +      {tab === "auto" ? <>
 +        <Slider title="Сила коррекции" value={100 * plan.strength} min={0} onChange={n => change({ strength: n / 100 })}/>
-+        {cloudAvailable && project.remote && <button className="me-option-row gc-ai"
++        {canRefine && <button className="me-option-row gc-ai"
 +          disabled={working} role="switch" aria-checked={!!plan.ai} onClick={toggleCloud}>
 +          <span>Уточнить через Polza.ai<small>Передадим замеры света и цвета</small></span>
 +          <i className="me-audio-switch" aria-hidden="true"/>
@@ -7208,13 +7232,14 @@ index 0000000..883bde6
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
 new file mode 100644
-index 0000000..afa4bb5
+index 0000000..abe35d8
 --- /dev/null
 +++ b/frontend/src/studio/MontageResult.tsx
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,70 @@
 +import { useEffect, useState } from "react";
 +import { Download } from "react-iconly";
 +import { download } from "./media";
++import { useMovieBackup } from "./cloud-media";
 +import { total, time, type Project } from "./model";
 +import { useTelegram } from "./useTelegram";
 +
@@ -7231,6 +7256,7 @@ index 0000000..afa4bb5
 +}) {
 +  const [url,setUrl] = useState("");
 +  const { nativeBack } = useTelegram(home);
++  const movieStatus = useMovieBackup(project, movie);
 +  useEffect(() => {
 +    if (!movie) return;
 +    const source = URL.createObjectURL(movie.blob);
@@ -7266,6 +7292,7 @@ index 0000000..afa4bb5
 +    <div className="mp-actions">
 +      {!saved && <p role="alert">Проект доступен только в этом окне.</p>}
 +      {message && <p role="status">{message}</p>}
++      {movieStatus && <p role="status">{movieStatus}</p>}
 +      {hint && <p role="status">{hint}</p>}
 +      {movie && <button className="mp-primary" onClick={() => download(movie.blob, project.name + "." + movie.ext)}>
 +        <Download set="bold" label="" size={20}/>Скачать {movie.ext.toUpperCase()}
@@ -8083,12 +8110,12 @@ index 0000000..68a9fd7
 +  );
 +}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
-index 8829538..37eb5dc 100644
+index 8829538..417c302 100644
 --- a/frontend/src/studio/StudioHome.tsx
 +++ b/frontend/src/studio/StudioHome.tsx
 @@ -1,4 +1,4 @@
 -import { hosted } from "./service";
-+import { StudioProfile } from "./StudioProfile";
++import { StudioProfile, type ProfileSync } from "./StudioProfile";
  import { useEffect, useRef, useState } from "react";
  import { Button } from "../components/ui/button";
  import {
@@ -8224,21 +8251,24 @@ index 8829538..37eb5dc 100644
  }
  export function StudioHome({
 -  page,
-+  page, uid, cancel, origin,
++  page, uid, cancel, origin, sync, guest, materialRevision,
    navigate,
    projects,
    open,
-@@ -148,6 +45,9 @@ export function StudioHome({
+@@ -148,6 +45,12 @@ export function StudioHome({
    work,
  }: {
    page: StudioPage;
 +  origin: { current: StudioPage };
 +  uid?: number;
++  sync?: ProfileSync;
++  guest?: boolean;
++  materialRevision: number;
 +  cancel?: () => void;
    navigate: (p: StudioPage) => void;
    projects: Project[];
    open: (p: Project) => void;
-@@ -157,19 +57,26 @@ export function StudioHome({
+@@ -157,23 +60,41 @@ export function StudioHome({
  }) {
    const [materials, setMaterials] = useState<Material[]>([]),
      [detail, setDetail] = useState<Material | null>(null),
@@ -8246,6 +8276,7 @@ index 8829538..37eb5dc 100644
      [error, setError] = useState("");
    const file = useRef<HTMLInputElement>(null),
      alive = useRef(true),
++    viewed = useRef(new Set<string>()),
      cleanup = useRef<(() => void)[]>([]),
      scroll = useRef<HTMLDivElement>(null),
 -    offset = useRef(0);
@@ -8253,23 +8284,48 @@ index 8829538..37eb5dc 100644
 +    detailTrigger = useRef<string | null>(null);
    useEffect(() => {
      alive.current = true;
++    return () => {
++      alive.current = false;
++      cleanup.current.splice(0).forEach((f) => f());
++    };
++  }, []);
++  // Merge materials restored in the background without invalidating the
++  // object URL of an open photo, GIF, video or font.
++  useEffect(() => {
      let active = true;
      listMaterials()
        .then(async (rows) => {
          for (const row of rows) {
 -          const view = await materialView(row);
+-          if (!active) {
 +          if (!active) break;
++          if (viewed.current.has(row.id)) continue;
 +          const view = await materialView(row).catch(() => null);
 +          if (!view) {
 +            if (active) setError("Не удалось открыть материал «" + row.name + "»");
 +            continue;
 +          }
-           if (!active) {
++          if (!active || viewed.current.has(row.id)) {
              view.release();
-             break;
-@@ -190,26 +97,37 @@ export function StudioHome({
-     };
-   }, []);
+-            break;
++            continue;
+           }
++          viewed.current.add(row.id);
+           cleanup.current.push(view.release);
+           setMaterials((old) =>
+             old.some((x) => x.id === row.id) ? old : [...old, view.value],
+@@ -183,33 +104,40 @@ export function StudioHome({
+       .catch(() => {
+         if (active) setError("Не удалось открыть сохранённые материалы.");
+       });
+-    return () => {
+-      active = false;
+-      alive.current = false;
+-      cleanup.current.splice(0).forEach((f) => f());
+-    };
+-  }, []);
++    return () => { active = false; };
++  }, [materialRevision]);
    const back = () => {
 -    if (detail) {
 -      setDetail(null);
@@ -8315,8 +8371,16 @@ index 8829538..37eb5dc 100644
      try {
        setError("");
        const row = newMaterial(f),
-@@ -226,16 +144,20 @@ export function StudioHome({
+@@ -220,22 +148,27 @@ export function StudioHome({
+         view.release();
+         throw e;
        }
+-      if (!alive.current) {
++      if (!alive.current || viewed.current.has(row.id)) {
+         view.release();
+         return;
+       }
++      viewed.current.add(row.id);
        cleanup.current.push(view.release);
        setMaterials((x) => [view.value, ...x]);
 +      if (scroll.current) scroll.current.scrollTop = 0;
@@ -8339,7 +8403,7 @@ index 8829538..37eb5dc 100644
    const cards = (list: Project[]) => (
      <div className="ms-projects">
        {list.map((p) => {
-@@ -248,7 +170,7 @@ export function StudioHome({
+@@ -248,7 +181,7 @@ export function StudioHome({
              poster={p.poster}
              stamp={
                sample
@@ -8348,7 +8412,7 @@ index 8829538..37eb5dc 100644
                  : !p.updated
                    ? "В работе"
                    : stamp.toLocaleTimeString("ru-RU", {
-@@ -258,7 +180,7 @@ export function StudioHome({
+@@ -258,7 +191,7 @@ export function StudioHome({
              }
              date={
                sample
@@ -8357,7 +8421,7 @@ index 8829538..37eb5dc 100644
                  : p.updated
                    ? stamp.toLocaleDateString("ru-RU")
                    : ""
-@@ -275,17 +197,48 @@ export function StudioHome({
+@@ -275,17 +208,48 @@ export function StudioHome({
          <MaterialTile
            key={item.id}
            item={item}
@@ -8410,7 +8474,7 @@ index 8829538..37eb5dc 100644
              <main className="ms-inset">
                <div className="ms-actions">
                  <StudioAction kind="upload" onClick={() => start("upload")} />
-@@ -293,8 +246,8 @@ export function StudioHome({
+@@ -293,8 +257,8 @@ export function StudioHome({
                </div>
                {work}
                <StudioSection kind="projects" onOpen={() => go("Проекты")}>
@@ -8421,7 +8485,7 @@ index 8829538..37eb5dc 100644
                  ) : (
                    <p className="ms-empty">Здесь появятся твои ролики.</p>
                  )}
-@@ -304,7 +257,7 @@ export function StudioHome({
+@@ -304,7 +268,7 @@ export function StudioHome({
                    tiles(allMaterials.slice(0, 4))
                  ) : (
                    <p className="ms-empty">
@@ -8430,7 +8494,7 @@ index 8829538..37eb5dc 100644
                    </p>
                  )}
                </StudioSection>
-@@ -312,64 +265,41 @@ export function StudioHome({
+@@ -312,64 +276,41 @@ export function StudioHome({
            </>
          ) : (
            <>
@@ -8489,7 +8553,7 @@ index 8829538..37eb5dc 100644
 -              ) : (
 -                <p className="ms-desc">Проектов · {projects.length}</p>
 +              ) : page === "Библиотека" ? tiles(allMaterials) : (
-+                <StudioProfile uid={uid} user={user} projects={own.length} openProjects={() => go("Проекты")}/>
++                <StudioProfile uid={uid} sync={sync} user={guest ? undefined : user} projects={own.length} openProjects={() => go("Проекты")}/>
                )}
              </main>
            </>
@@ -8525,16 +8589,20 @@ index 8829538..37eb5dc 100644
  }
 diff --git a/frontend/src/studio/StudioProfile.tsx b/frontend/src/studio/StudioProfile.tsx
 new file mode 100644
-index 0000000..6098bfe
+index 0000000..2509f51
 --- /dev/null
 +++ b/frontend/src/studio/StudioProfile.tsx
-@@ -0,0 +1,157 @@
-+import { useRef, useState, type FormEvent } from "react";
-+import { Bag, Edit, Message, TicketStar, User, Video } from "react-iconly";
+@@ -0,0 +1,227 @@
++import { useEffect, useRef, useState, type FormEvent } from "react";
++import { Bag, Edit, Message, TicketStar, Upload, User, Video } from "react-iconly";
 +import right from "../editor-kit/studio/assets/right.svg";
 +import "./studio-profile.css";
 +
++import { cloudEnabled, cloudProfile, cloudSaveProfile } from "./cloud";
++
++export type ProfileSync = { enabled: boolean; toggle: () => void };
 +type ProfileProps = {
++  sync?: ProfileSync;
 +  uid?: number;
 +  user?: {
 +    id?: number;
@@ -8547,13 +8615,32 @@ index 0000000..6098bfe
 +  openProjects: () => void;
 +};
 +
-+type Details = { name: string; email: string };
++type Details = { name: string; email: string; pending?: boolean };
++
++function storeDetails(key: string, value: Details) {
++  if (value.email || value.name || value.pending) localStorage.setItem(key, JSON.stringify(value));
++  else localStorage.removeItem(key);
++}
++
++let profileWrite = Promise.resolve();
++async function pushDetails(key: string, details: Details) {
++  const { name, email } = details;
++  const save = profileWrite.then(async () => {
++    if (!cloudEnabled()) return;
++    await cloudSaveProfile({ name, email });
++    const cached = readDetails(key);
++    if (cached.pending && cached.name === name && cached.email === email)
++      storeDetails(key, { name, email });
++  });
++  profileWrite = save.catch(() => {});
++  return save;
++}
 +
 +function readDetails(key: string): Details {
 +  try {
 +    const saved = JSON.parse(localStorage.getItem(key) || "null");
 +    if (typeof saved?.name === "string" && typeof saved.email === "string")
-+      return { name: saved.name.slice(0, 64), email: saved.email.slice(0, 254) };
++      return { name: saved.name.slice(0, 64), email: saved.email.slice(0, 254), pending: !!saved.pending };
 +  } catch {
 +    // Telegram details remain available even if storage is blocked.
 +  }
@@ -8573,13 +8660,42 @@ index 0000000..6098bfe
 +
 +export function StudioProfile({ uid, user, ...props }: ProfileProps) {
 +  // A late Telegram SDK load or account switch must also clear the old draft.
-+  const key = "yapme.profile.v1." + (uid ?? user?.id ?? "local");
++  const key = props.sync ? "yapme.profile.cloud.v1." + uid : "yapme.profile.v1." + (uid ?? user?.id ?? "local");
 +  return <Profile key={key} storageKey={key}
 +    user={uid && user?.id && user.id !== uid ? undefined : user} {...props} />;
 +}
 +
-+function Profile({ user, storageKey, projects, openProjects }: ProfileProps & { storageKey: string }) {
++function Profile({ user, sync, storageKey, projects, openProjects }: ProfileProps & { storageKey: string }) {
 +  const [saved, setSaved] = useState(() => readDetails(storageKey));
++  const [syncIssue, setSyncIssue] = useState("");
++  const [restoring, setRestoring] = useState(false);
++  useEffect(() => {
++    setSyncIssue("");
++    if (!sync?.enabled) return;
++    let live = true;
++    setRestoring(true);
++    async function restore() {
++      await profileWrite;
++      if (!live) return;
++      const local = readDetails(storageKey);
++      if (local.pending) {
++        setSyncIssue("Изменения есть только на устройстве. Сохрани профиль ещё раз.");
++        return;
++      }
++      const details = await cloudProfile();
++      if (!live || !cloudEnabled()) return;
++      if (details) {
++        storeDetails(storageKey, details);
++        setSaved(details);
++      } else if (local.name || local.email) {
++        await pushDetails(storageKey, local);
++      }
++    }
++    void restore().catch(() => {
++      if (live) setSyncIssue("Не удалось синхронизировать профиль. Проверь подключение.");
++    }).finally(() => { if (live) setRestoring(false); });
++    return () => { live = false; setRestoring(false); };
++  }, [sync?.enabled, storageKey]);
 +  const [editing, setEditing] = useState<"name" | "email" | null>(null);
 +  const [error, setError] = useState("");
 +  const [failed, setFailed] = useState<keyof Details>();
@@ -8616,13 +8732,18 @@ index 0000000..6098bfe
 +    }
 +    const next = { name: name.value.trim() === telegramName ? "" : name.value.trim(), email: address };
 +    try {
-+      if (next.email || next.name) localStorage.setItem(storageKey, JSON.stringify(next));
-+      else localStorage.removeItem(storageKey);
++      storeDetails(storageKey, sync?.enabled ? { ...next, pending: true } : next);
 +    } catch {
 +      setFailed(undefined);
 +      setError("Не удалось сохранить профиль. Проверь доступ к хранилищу браузера");
 +      return;
 +    }
++    setSyncIssue("");
++    if (sync?.enabled) void pushDetails(storageKey, next).catch(() => {
++      const current = readDetails(storageKey);
++      if (cloudEnabled() && current.pending && current.email === next.email && current.name === next.name)
++        setSyncIssue("Изменения есть только на устройстве. Сохрани профиль ещё раз.");
++    });
 +    setSaved(next);
 +    close();
 +  }
@@ -8634,7 +8755,7 @@ index 0000000..6098bfe
 +        <h2 title={displayName}>{displayName || "Гость"}</h2>
 +        {nickname && nickname !== displayName && <p>{nickname}</p>}
 +      </div>
-+      {!editing && <button type="button" className="ms-profile-edit" ref={edit}
++      {!editing && <button type="button" className="ms-profile-edit" ref={edit} disabled={restoring}
 +        onClick={() => setEditing("name")} aria-label="Изменить профиль">
 +        <Edit set="bold" size={20} label="" />
 +      </button>}
@@ -8653,13 +8774,13 @@ index 0000000..6098bfe
 +          aria-invalid={failed === "email"} aria-describedby={failed === "email" ? "ms-profile-error" : undefined} />
 +      </label>
 +      {error && <p id="ms-profile-error" role="alert">{error}</p>}
-+      <p>Имя и почта сохраняются только на этом устройстве</p>
++      <p>{sync?.enabled ? "Имя и почта сохраняются на устройстве и в облаке" : "Имя и почта сохраняются только на этом устройстве"}</p>
 +      <div>
 +        <button type="button" onClick={close}>Отмена</button>
 +        <button type="submit">Сохранить</button>
 +      </div>
 +    </form> : <>
-+      <button type="button" className="ms-profile-row" ref={contact} onClick={() => setEditing("email")}>
++      <button type="button" className="ms-profile-row" ref={contact} disabled={restoring} onClick={() => setEditing("email")}>
 +        <Message set="bold" label="" size={21} />
 +        Почта
 +        <span className={saved.email ? "ms-profile-email" : "ms-profile-add"}>
@@ -8667,6 +8788,19 @@ index 0000000..6098bfe
 +        </span>
 +        <img src={right} width="16" height="16" alt="" />
 +      </button>
++      {sync && <>
++        <button type="button" className="ms-profile-row ms-sync" role="switch"
++          aria-checked={sync.enabled} aria-label="Синхронизация" aria-describedby="ms-sync-info"
++          onClick={sync.toggle}>
++          <Upload set="bold" label="" size={21} />
++          Синхронизация
++          <i className="st-switch" aria-hidden="true"><i /></i>
++        </button>
++        <p id="ms-sync-info">Новые проекты, готовые ролики, материалы и профиль сохраняются в облаке</p>
++        {(restoring || syncIssue) && <p className="ms-profile-state" role="status">
++          {restoring ? "Обновляем профиль…" : syncIssue}
++        </p>}
++      </>}
 +      <button type="button" className="ms-profile-row" onClick={openProjects}>
 +        <Video set="bold" label="" size={21} />
 +        Проекты
@@ -11275,6 +11409,476 @@ index 0000000..1dba731
 +}
 +
 +export const inkLength = glyphs;
+diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
+new file mode 100644
+index 0000000..0dde7c7
+--- /dev/null
++++ b/frontend/src/studio/cloud-ai.ts
+@@ -0,0 +1,140 @@
++import type { Account, planMontage } from "./service";
++import type { Recognition, Word } from "./auto-edit";
++import type { GradeAdjustments, GradePlan, Stats } from "./grade-profile";
++import { gapsBetween, protectWords } from "./speech-analysis";
++import { speechRate, type speechWindow } from "./speech-timings";
++import core from "@ffmpeg/core?raw";
++import wasmUrl from "@ffmpeg/core/wasm?url&no-inline";
++
++function launchData() {
++  const app = (window as Window & { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp;
++  return app?.initData || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
++}
++
++async function request<T>(action: string, data: object, signal: AbortSignal): Promise<T> {
++  const initData = launchData();
++  signal.throwIfAborted();
++  if (!initData || !document.querySelector('meta[name="yapme-cloud"]')) throw Error("Нет доступа к Polza.ai");
++  const ctrl = new AbortController();
++  const cancel = () => ctrl.abort();
++  const timer = setTimeout(cancel, action === "status" ? 6000 : 55000);
++  signal.addEventListener("abort", cancel, { once: true });
++  try {
++    const reply = await fetch("/api/ai", {
++      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal,
++      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ initData, action, ...data }),
++    });
++    if (!reply.ok) throw Error("Облачный анализ недоступен");
++    const result = await reply.json();
++    signal.throwIfAborted();
++    return result;
++  } finally {
++    clearTimeout(timer);
++    signal.removeEventListener("abort", cancel);
++  }
++}
++
++export function aiStatus(signal: AbortSignal) {
++  return request<Account["polza"]>("status", {}, signal).catch(() => undefined);
++}
++
++// Use the bundled decoder in a short-lived worker. A ten-minute recording
++// at 32 kb/s takes ~3.2 MB including base64, below the Vercel body limit.
++// Input is freshly extracted audio only; the worker never sees the source video.
++const encoder = `
++self.onmessage = async ({ data }) => {
++  const script = URL.createObjectURL(new Blob([data.core], { type: "text/javascript" }));
++  try {
++    const { default: createCore } = await import(script);
++    const response = await fetch(data.wasm);
++    if (!response.ok) throw Error();
++    const codec = await createCore({ wasmBinary: await response.arrayBuffer() });
++    codec.FS.writeFile("/samples", new Uint8Array(data.pcm));
++    if (codec.exec("-v", "error", "-f", "f32le", "-ar", "16000", "-ac", "1",
++      "-i", "/samples", "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", "32k",
++      "-ar", "16000", "-ac", "1", "-id3v2_version", "0", "-write_id3v1", "0", "/voice.mp3") !== 0)
++      throw Error();
++    const bytes = codec.FS.readFile("/voice.mp3");
++    const result = new FileReaderSync().readAsDataURL(new Blob([bytes]));
++    self.postMessage(result.slice(result.indexOf(",")+1));
++  } catch {
++    self.postMessage(null);
++  } finally {
++    URL.revokeObjectURL(script);
++  }
++};`;
++
++async function encode(pcm: Float32Array<ArrayBuffer>, signal: AbortSignal) {
++  signal.throwIfAborted();
++  const url = URL.createObjectURL(new Blob([encoder],{type:"text/javascript"}));
++  let worker: Worker | undefined;
++  let cancel: (() => void) | undefined;
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  try {
++    const job = worker = new Worker(url, {type:"module"});
++    return await new Promise<string>((resolve,reject) => {
++      cancel = () => reject(Error("Обработка аудио прервалась"));
++      signal.addEventListener("abort", cancel, {once:true});
++      timer = setTimeout(cancel, 90000);
++      job.onerror = cancel;
++      job.onmessage = e => typeof e.data === "string" && e.data ? resolve(e.data) : cancel?.();
++      const samples = pcm.slice().buffer;
++      job.postMessage({core, wasm:new URL(wasmUrl, document.baseURI).href, pcm:samples}, [samples]);
++    });
++  } finally {
++    clearTimeout(timer);
++    if (cancel) signal.removeEventListener("abort",cancel);
++    worker?.terminate();
++    URL.revokeObjectURL(url);
++  }
++}
++
++type Report = (s:string) => void;
++
++export async function aiSpeech(pcm: Float32Array<ArrayBuffer>, window: NonNullable<ReturnType<typeof speechWindow>>,
++  duration: number, fillers: boolean, report: Report, signal: AbortSignal): Promise<Recognition | undefined> {
++  try {
++    // Preserve local Silero pause and filler analysis without downloading Whisper.
++    const { transcribePcm } = await import("./speech");
++    const local = await transcribePcm(window, "ru", null, report, signal, { fillers, recognize:false });
++    if (!local.voice.length) return;
++    report("Готовим звук для Polza.ai…");
++    const samples = pcm.subarray(0, Math.floor(duration*speechRate));
++    const audio = await encode(samples, signal);
++    report("Распознаём речь в Polza.ai…");
++    const { words, model } = await request<{words:Word[];model:string}>("asr",
++      {audio, duration:samples.length/speechRate}, signal);
++    if (!words?.length || !words.every(w => w.text && w.start>=0 && w.start<w.end && w.end<=duration)) return;
++    const voice = protectWords(local.voice, words);
++    return {window:duration,words,voice,hesitations:local.hesitations,quiet:gapsBetween(voice,duration),engine:"polza",model};
++  } catch {
++    signal.throwIfAborted();
++  }
++}
++
++export function aiPlan(style:string, cues:{text?:string}[], brief:string, signal:AbortSignal) {
++  return request<Awaited<ReturnType<typeof planMontage>>>("plan", {
++    style, brief, cues:cues.map(c => (c.text || "").trim()),
++  },signal);
++}
++
++export async function aiGrade(plan: GradePlan, signal:AbortSignal): Promise<GradePlan> {
++  const points = plan.analysis.points;
++  if (!points.length || plan.ai) return plan;
++  const mean = (get:(s:Stats)=>number) =>
++    +(points.reduce((sum,p)=>sum+get(p.stats),0)/points.length).toFixed(3);
++  const stats = {
++    low:mean(s=>s.low), mid:mean(s=>s.mid), high:mean(s=>s.high), saturation:mean(s=>s.sat),
++    neutrals:mean(s=>s.neutrals), redGreen:mean(s=>s.rg), blueGreen:mean(s=>s.bg),
++    deepShadows:mean(s=>+(s.low<=.02)), brightHighlights:mean(s=>+(s.high>=.96)),
++  };
++  try {
++    const {adjustments:ai} = await request<{adjustments:GradeAdjustments}>("grade", { stats }, signal);
++    if (Math.abs(ai.exposure)<=.15 && Math.abs(ai.warmth)<=.025 && Math.abs(ai.contrast)<=.08
++      && Math.abs(ai.saturation)<=.08 && [ai.exposure,ai.warmth,ai.contrast,ai.saturation].every(Number.isFinite))
++      return {...plan, ai};
++  } catch {
++    signal.throwIfAborted();
++  }
++  return plan;
++}
+diff --git a/frontend/src/studio/cloud-media.tsx b/frontend/src/studio/cloud-media.tsx
+new file mode 100644
+index 0000000..9dbcba3
+--- /dev/null
++++ b/frontend/src/studio/cloud-media.tsx
+@@ -0,0 +1,98 @@
++import { useEffect, useRef, useState } from "react";
++import { cloudEnabled, cloudGet, cloudIndex, cloudPut } from "./cloud";
++import { defaultExport, type ExportSettings } from "./export-settings";
++import type { Project } from "./model";
++
++type Movie = { blob: Blob; ext: string; restored?: boolean };
++type ExportMeta = { projectUpdated: number; format: ExportSettings };
++
++function canSync(project: Project) {
++  return !project.demo && !project.remote && cloudEnabled();
++}
++
++// The UI may unmount while a large MP4 is still uploading. Queue one copy per
++// rendered result, and keep the original download available even if sync fails.
++const backups = new WeakMap<Movie, Promise<void>>();
++export function useMovieBackup(project: Project, movie: Movie | null) {
++  const [status, setStatus] = useState("");
++  useEffect(() => {
++    setStatus("");
++    if (!movie || movie.ext !== "mp4" || movie.restored || !canSync(project)) return;
++    let active = true;
++    const { blob } = movie;
++    let request = backups.get(movie);
++    if (!request) {
++      const meta: ExportMeta = {
++        projectUpdated: project.updated,
++        format: project.edit.exportSettings ?? defaultExport,
++      };
++      request = cloudPut("export", project.id, Date.now(), { meta, blob });
++      backups.set(movie, request);
++    }
++    setStatus("Сохраняем MP4 в облаке…");
++    void request.then(
++      () => { if (active) setStatus("MP4 сохранён в облаке"); },
++      () => { if (active) setStatus("Не удалось сохранить MP4 в облаке. Скачай файл на устройство"); },
++    );
++    return () => { active = false; };
++  }, [project.id, project.updated, project.edit.exportSettings, movie]);
++  return status;
++}
++
++// Opening export preferences must not trigger the download of a whole movie.
++// Resolve the small metadata entry first, then recheck the actual response in
++// case a different device replaced that export while the sheet was open.
++export function SavedMovie({ project, format, ready }: {
++  project: Project; format: ExportSettings; ready: (movie: Movie) => void;
++}) {
++  const [meta, setMeta] = useState<ExportMeta>();
++  const [loading, setLoading] = useState(false);
++  const [error, setError] = useState("");
++  const request = useRef(0);
++  useEffect(() => {
++    if (!canSync(project)) return;
++    let active = true;
++    void cloudIndex("export").then(rows => {
++      if (active) setMeta(rows.find(row => row.id === project.id)?.meta);
++    }).catch(() => {
++      // The local export controls are always available offline.
++    });
++    return () => { active = false; };
++  }, [project.id]);
++  useEffect(() => {
++    setLoading(false);
++    setError("");
++    return () => { request.current++; };
++  }, [project.updated, format]);
++
++  function matches(record?: ExportMeta) {
++    return record?.projectUpdated === project.updated &&
++      record.format?.resolution === format.resolution &&
++      record.format?.fps === format.fps &&
++      record.format?.quality === format.quality;
++  }
++  async function restore() {
++    const current = ++request.current;
++    setLoading(true);
++    setError("");
++    try {
++      const data = await cloudGet("export", project.id);
++      if (current !== request.current || !canSync(project)) return;
++      if (!matches(data?.meta) || !(data.blob instanceof Blob) || !data.blob.size)
++        throw Error();
++      ready({ blob: data.blob, ext: "mp4", restored: true });
++    } catch {
++      if (current === request.current)
++        setError("Не удалось получить MP4. Попробуй ещё раз или собери ролик заново");
++    } finally {
++      if (current === request.current) setLoading(false);
++    }
++  }
++  if (!matches(meta) || !canSync(project)) return null;
++  return <>
++    <button className="me-secondary" disabled={loading} onClick={restore}>
++      {loading ? "Загружаем MP4…" : "Открыть MP4 из облака"}
++    </button>
++    {error && <p className="me-note" role="alert">{error}</p>}
++  </>;
++}
+diff --git a/frontend/src/studio/cloud.ts b/frontend/src/studio/cloud.ts
+new file mode 100644
+index 0000000..5b31b6e
+--- /dev/null
++++ b/frontend/src/studio/cloud.ts
+@@ -0,0 +1,214 @@
++import { defaults, makeEdit, type Project } from "./model";
++
++type Kind = "project" | "export" | "material" | "profile";
++type Info = { id: string; updated: number; meta: any };
++type Session = { uid: number; token: string };
++type Piece = { $yapmeFile: string[]; size: number; type: string; name?: string; lastModified?: number };
++const size = 5 * 1024 * 1024;
++const flag = document.querySelector<HTMLMetaElement>('meta[name="yapme-cloud"]');
++const base = flag?.content ?? "";
++const endpoint = base + "/functions/v1/yapme-sync";
++let session: Session | null = null;
++let enabled = false;
++let lifecycle = new AbortController();
++const delivered = new Set<string>();
++const saving = new Map<string, Promise<void>>();
++const fileCache = new WeakMap<Blob, Promise<Piece>>();
++
++async function digest(input: BufferSource) {
++  const sha = await crypto.subtle.digest("SHA-256", input);
++  return Array.from(new Uint8Array(sha), n => n.toString(16).padStart(2, "0")).join("");
++}
++async function request(url: string, opts: RequestInit, signal: AbortSignal, timeout = 25000) {
++  const controller = new AbortController();
++  const cancel = () => controller.abort();
++  signal.throwIfAborted();
++  const timer = setTimeout(cancel, timeout);
++  signal.addEventListener("abort", cancel, {once:true});
++  try {
++    const res = await fetch(url, { ...opts, cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal });
++    if (!res.ok) throw Error(res.status === 401 ? "Открой YAPme заново из Telegram." : "Облако недоступно.");
++    const result = opts.method === "GET" ? await res.arrayBuffer() : await res.json();
++    signal.throwIfAborted();
++    return result;
++  } finally {
++    clearTimeout(timer);
++    signal.removeEventListener("abort", cancel);
++  }
++}
++function api(body: object, signal = lifecycle.signal, token = session?.token, login = false) {
++  if (!login && (!cloudEnabled() || !token || signal !== lifecycle.signal)) throw Error("Синхронизация отключена");
++  return request(endpoint, {
++    method:"POST", headers: { "content-type":"application/json", ...(token ? {"x-yapme-session":token} : {}) },
++    body: JSON.stringify(body),
++  }, signal, login ? 12000 : 25000);
++}
++
++export async function connectCloud(): Promise<number | null> {
++  if (!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(base)) return null;
++  const tg = (window as Window & { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp;
++  const initData = tg?.initData || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
++  if (!initData) return null;
++  const marker = "yapme.session." + await digest(new TextEncoder().encode(initData));
++  let token = "";
++  try { token = sessionStorage.getItem(marker) || ""; } catch { /* memory-only session */ }
++  const login = token
++    ? {uid:(await api({action:"session"}, lifecycle.signal, token, true)).uid,token}
++    : await api({action:"login",initData}, lifecycle.signal, undefined, true);
++  if (!Number.isSafeInteger(login.uid) || login.uid <= 0 || !/^[0-9a-f]{64}$/.test(login.token)) throw Error("Нет доступа");
++  session = login;
++  try { sessionStorage.setItem(marker, login.token); } catch { /* storage disabled */ }
++  try { enabled = localStorage.getItem("yapme.sync.v1."+login.uid)==="1"; } catch { enabled = false; }
++  return login.uid;
++}
++
++export const cloudEnabled = () => enabled && session !== null;
++export function setCloudEnabled(value: boolean) {
++  if (!session) throw Error("Нет доступа");
++  localStorage.setItem("yapme.sync.v1."+session.uid, value ? "1" : "0");
++  if (!value) {
++    lifecycle.abort();
++    lifecycle = new AbortController();
++    delivered.clear();
++    saving.clear();
++  }
++  enabled = value;
++}
++
++// Hash bounded slices instead of converting an entire movie to base64.
++async function describe(blob: Blob): Promise<Piece> {
++  const hashes: string[] = [];
++  for (let offset=0; offset<blob.size; offset+=size) {
++    hashes.push(await digest(await blob.slice(offset,offset+size).arrayBuffer()));
++  }
++  return { $yapmeFile:hashes, type:blob.type, size:blob.size,
++    ...(blob instanceof File ? {name:blob.name, lastModified:blob.lastModified} : {}) };
++}
++function signed(url: string) {
++  if (typeof url !== "string" || !url.startsWith(base+"/storage/v1/object/")) throw Error("Ссылка недоступна");
++  return url;
++}
++const pendingChunks = new Map<string,Promise<void>>();
++async function send(hash: string, chunk: Blob, signal: AbortSignal) {
++  if (delivered.has(hash)) return;
++  const current = pendingChunks.get(hash);
++  if (current) return current;
++  const upload = (async () => {
++    const {urls} = await api({action:"upload",hashes:[hash]},signal);
++    if (urls[0] !== null) {
++      await request(signed(urls[0]),{method:"PUT",body:chunk,headers:{"content-type":"application/octet-stream"}},signal,120000);
++    }
++    signal.throwIfAborted();
++    delivered.add(hash);
++  })();
++  pendingChunks.set(hash,upload);
++  try { await upload; } finally { pendingChunks.delete(hash); }
++}
++
++async function transfer(blob:Blob, signal:AbortSignal) {
++  if (!fileCache.has(blob)) {
++    const info = describe(blob);
++    fileCache.set(blob,info);
++    void info.catch(()=>fileCache.delete(blob));
++  }
++  const part = await fileCache.get(blob)!;
++  const hashes = part.$yapmeFile;
++  for (let i=0;i<hashes.length;i+=3) {
++    signal.throwIfAborted();
++    await Promise.all(hashes.slice(i,i+3).map((hash,j)=>send(hash,blob.slice((i+j)*size,(i+j+1)*size),signal)));
++  }
++  return part;
++}
++async function receive(part:Piece, signal:AbortSignal) {
++  const hashes = part.$yapmeFile;
++  if (!Array.isArray(hashes) || hashes.length !== Math.ceil(part.size/size) || hashes.length>256) throw Error("Файл повреждён");
++  const chunks: Blob[] = [];
++  for (let i=0;i<hashes.length;i+=3) {
++    const batch = hashes.slice(i,i+3);
++    const {urls} = await api({action:"download",hashes:batch},signal);
++    chunks.push(...await Promise.all(batch.map(async (h,j) => {
++      const buf = await request(signed(urls[j]),{method:"GET"},signal,120000);
++      if (await digest(buf)!==h) throw Error("Файл повреждён");
++      delivered.add(h);
++      return new Blob([buf]);
++    })));
++  }
++  const blob = typeof part.name==="string" ? new File(chunks,part.name,{type:part.type,lastModified:part.lastModified})
++    : new Blob(chunks,{type:part.type});
++  if (blob.size!==part.size) throw Error("Файл повреждён");
++  fileCache.set(blob,Promise.resolve(part));
++  return blob;
++}
++async function convert(value:any, signal:AbortSignal, decode:boolean): Promise<any> {
++  if (value==null || typeof value!=="object") return value;
++  if (!decode && value instanceof Blob) return transfer(value,signal);
++  if (decode && Object.hasOwn(value,"$yapmeFile")) return receive(value,signal);
++  if (Array.isArray(value)) {
++    const out = [];
++    for (const item of value) out.push(await convert(item,signal,decode));
++    return out;
++  }
++  const out = Object.create(null);
++  for (const [k,v] of Object.entries(value)) out[k]=await convert(v,signal,decode);
++  return out;
++}
++
++export async function cloudIndex(kind:Kind) {
++  const rows:Info[] = [];
++  const signal = lifecycle.signal;
++  for (;;) {
++    const batch:Info[] = await api({action:"index",kind,start:rows.length},signal);
++    rows.push(...batch);
++    if (batch.length < 20) return rows;
++  }
++}
++export async function cloudGet(kind:Kind,id:string) {
++  const signal = lifecycle.signal;
++  const item = await api({action:"read",kind,id}, signal);
++  return item ? convert(item.payload, signal, true) : null;
++}
++export async function cloudPut(kind:Kind,id:string,updated:number,data:object) {
++  const signal = lifecycle.signal;
++  const key = kind + "/" + id;
++  const prev = saving.get(key);
++  const write = async () => {
++    signal.throwIfAborted();
++    if (!cloudEnabled()) throw Error("Синхронизация отключена");
++    const payload = await convert(data,signal,false);
++    const meta = kind==="project" ? {
++      name:payload.name, duration:payload.duration, poster:payload.poster?.length < 90000 ? payload.poster : ""
++    } : payload.meta ?? {};
++    await api({action:"write",kind,id,updated,payload,meta},signal);
++  };
++  const task = prev ? prev.then(write,write) : write();
++  saving.set(key,task);
++  try { await task; } finally { if (saving.get(key)===task) saving.delete(key); }
++}
++
++export function cloudSave(p:Project) {
++  if (!p.file || p.demo || p.remote) return Promise.resolve();
++  return cloudPut("project",p.id,p.updated,p);
++}
++export async function cloudOpen(id:string):Promise<Project> {
++  const project = await cloudGet("project",id);
++  if (!project || project.id!==id || !(project.file instanceof Blob) || !project.edit?.clips?.length ||
++      !Number.isFinite(project.duration) || project.remote || project.demo) throw Error("Проект недоступен");
++  return project;
++}
++export async function cloudList():Promise<Project[]> {
++  const items = await cloudIndex("project");
++  return items.filter(x=>typeof x.meta?.name==="string" && Number.isFinite(x.meta.duration)).map(({id,updated,meta}) => ({
++    id, updated, demo:false, name:meta.name, duration:meta.duration, light:.5, rules:defaults,
++    poster:typeof meta.poster==="string" && meta.poster.startsWith("data:image/") ? meta.poster : "",
++    edit:makeEdit(false,meta.duration,defaults,.5)
++  }));
++}
++type Details = {name:string;email:string};
++export async function cloudProfile():Promise<Details|null> {
++  const p = await cloudGet("profile","me");
++  if (p && (typeof p.email!=="string" || typeof p.name!=="string")) throw Error("Ошибка профиля");
++  return p;
++}
++export function cloudSaveProfile(p:Details) {
++  return cloudPut("profile","me",Date.now(),{name:p.name,email:p.email});
++}
 diff --git a/frontend/src/studio/color-analysis.ts b/frontend/src/studio/color-analysis.ts
 index ee025f4..177993e 100644
 --- a/frontend/src/studio/color-analysis.ts
@@ -13092,10 +13696,10 @@ index 897144b..7b248ee 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..57b2c85 100644
+index 7d7b963..a5019f7 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,23 @@
+@@ -1,13 +1,24 @@
 -import { useEffect, useRef, useState } from "react";
 +import { readPreferences, storePreferences, tunedBook } from "./template-tuning";
 +import { loadBook, type Rulebook } from "./reference-rules";
@@ -13115,6 +13719,7 @@ index 7d7b963..57b2c85 100644
 +import { defaultExport } from "./export-settings";
 +import { ExportRow } from "./ExportOptions";
 +import { autoGrade } from "./grade-flow";
++import { aiStatus, aiSpeech, aiPlan, aiGrade } from "./cloud-ai";
 +import { gradeKey } from "./grade-profile";
 +import { MontagePicker } from "./MontagePicker";
 +import { MontageResult, type Movie } from "./MontageResult";
@@ -13123,7 +13728,7 @@ index 7d7b963..57b2c85 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +25,16 @@ import {
+@@ -15,13 +26,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -13140,7 +13745,7 @@ index 7d7b963..57b2c85 100644
  import {
    defaults,
    length,
-@@ -33,16 +46,19 @@ import {
+@@ -33,18 +47,25 @@ import {
    type Rules,
    type Look,
  } from "./model";
@@ -13158,12 +13763,19 @@ index 7d7b963..57b2c85 100644
  import * as api from "./service";
 -import { assemble, localRecognition, cutVersion } from "./auto-edit";
 -import { applyStyle, builtins } from "./styles";
++import {
++  connectCloud, cloudEnabled, setCloudEnabled,
++  cloudList, cloudOpen, cloudSave,
++} from "./cloud";
 +import { assemble, cutVersion, type Recognition } from "./auto-edit";
 +import { applyStyle } from "./styles";
  import { setPartition } from "./media";
- import { setMaterialsPartition } from "./studio-materials";
+-import { setMaterialsPartition } from "./studio-materials";
++import { setMaterialsPartition, restoreCloudMaterials } from "./studio-materials";
  function demo(): Project {
-@@ -149,7 +165,7 @@ function Kit({
+   return {
+     id: "demo",
+@@ -149,7 +170,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -13172,7 +13784,7 @@ index 7d7b963..57b2c85 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +277,22 @@ function Kit({
+@@ -261,8 +282,22 @@ function Kit({
      </div>
    );
  }
@@ -13196,7 +13808,7 @@ index 7d7b963..57b2c85 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +301,7 @@ function App() {
+@@ -271,7 +306,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -13205,7 +13817,7 @@ index 7d7b963..57b2c85 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -284,26 +314,57 @@ function App() {
+@@ -284,27 +319,142 @@ function App() {
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -13215,20 +13827,39 @@ index 7d7b963..57b2c85 100644
 +  const [loginAttempt, setLoginAttempt] = useState(0);
    const [account, setAccount] = useState<api.Account | null>(null),
      [authError, setAuthError] = useState("");
++  // Wait for a verified identity before opening any account-specific stores.
++  // Local and legacy server builds do not need a Supabase session.
++  const [cloudUid, setCloudUid] = useState<number | null | undefined>(api.hosted ? null : undefined);
++  const [guest, setGuest] = useState(false);
++  const owner = account?.uid ?? cloudUid ?? undefined;
++  const [sync, setSync] = useState(false);
++  const [cloudProjects, setCloudProjects] = useState<Project[]>([]);
++  const [materialRevision, setMaterialRevision] = useState(0);
++  const [cloudWarning, setCloudWarning] = useState("");
    const [entries, setEntries] = useState<api.Entry[]>([]),
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
 +  const [montageStyle, setMontageStyle] = useState<MontageStyle>("clean");
 +  const [usePolza, setUsePolza] = useState(false);
++  const [vercelModels, setVercelModels] = useState<api.Account["polza"]>();
++  useEffect(() => {
++    if (api.hosted || stage !== "settings") return;
++    const controller = new AbortController();
++    void aiStatus(controller.signal).then(status => {
++      if (!controller.signal.aborted) setVercelModels(status);
++    });
++    return () => controller.abort();
++  }, [stage]);
++  const availableModels = api.hosted ? account?.polza : vercelModels;
 +  const [brief, setBrief] = useState<Brief>(emptyBrief);
 +  const [refining, setRefining] = useState(false);
 +  const [format, setFormat] = useState(defaultExport);
 +  const hasBrief = !!brief.text.trim();
 +  const needsText = rules.captions || rules.takes || rules.fillers || montageStyle !== "clean" || hasBrief;
-+  const allowPlan = !!account?.polza?.plan && (hasBrief ||
++  const allowPlan = !!availableModels?.plan && (hasBrief ||
 +    (montageStyle !== "clean" && (montageStyle !== "pulse" || rules.captions)));
-+  const allowAsr = !!account?.polza?.asr && needsText;
-+  const allowGrade = !!account?.polza?.grade && rules.grade;
++  const allowAsr = !!availableModels?.asr && needsText;
++  const allowGrade = !!availableModels?.grade && rules.grade;
 +  const sharedData = [
 +    allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && hasBrief && "пожелания",
 +    allowGrade && "замеры цвета",
@@ -13263,12 +13894,78 @@ index 7d7b963..57b2c85 100644
 +        else say("Не удалось сохранить проект на устройстве.");
 +      });
        if (value.remote) void api.saveRemote(value).catch((e) => say(e.message));
-     }
++      else if (value.file && !value.demo && cloudEnabled()) {
++        // Do not block playback, local persistence or export on a network call.
++        void cloudSave(value).catch(() => {
++          if (cloudEnabled()) setCloudWarning("Не удалось обновить проект в облаке. Проверь связь и повтори правку.");
++        });
++      }
++    }
 +    return localWrite.current;
++  }
++  useEffect(() => {
++    if (api.hosted || guest) return;
++    let live = true;
++    connectCloud().then(id => {
++      if (!live) return;
++      if (id) {
++        setSync(cloudEnabled());
++        setTuning(readPreferences(id));
++        setPartition(id);
++        setMaterialsPartition(id);
++      }
++      setCloudUid(id);
++    }).catch(() => {
++      if (live) setAuthError("Не удалось подтвердить вход. Проверь соединение или открой YAPme заново из Telegram.");
++    });
++    return () => { live = false; };
++  }, [loginAttempt, guest]);
++
++  function toggleCloud() {
++    try {
++      setCloudEnabled(!sync);
++      setSync(cloudEnabled());
++      setCloudWarning("");
++      if (sync) setCloudProjects([]);
++    } catch {
++      setCloudWarning("Не удалось сохранить настройку. Проверь доступ к хранилищу устройства.");
+     }
    }
++
++  useEffect(() => {
++    if (!sync) return;
++    let live = true;
++    const warning = (event: Event) => setCloudWarning((event as CustomEvent<string>).detail);
++    window.addEventListener("yapme:sync-warning", warning);
++    void restoreCloudMaterials().catch(() => {
++      if (live) setCloudWarning("Не удалось загрузить часть библиотеки из облака.");
++    }).finally(() => {
++      if (live) setMaterialRevision(n => n + 1);
++    });
++    return () => { live = false; window.removeEventListener("yapme:sync-warning", warning); };
++  }, [sync]);
++
++  useEffect(() => {
++    if (stage !== "home" || !cloudWarning || message) return;
++    const timeout = setTimeout(() => setCloudWarning(""), 9000);
++    return () => clearTimeout(timeout);
++  }, [stage, cloudWarning, message]);
++
++  useEffect(() => {
++    if (!sync || stage !== "home") return;
++    let live = true;
++    void cloudList().then(rows => {
++      if (live) setCloudProjects(rows);
++    }).catch(() => {
++      if (live) setCloudWarning("Облачные проекты недоступны. На устройстве можно продолжить монтаж.");
++    });
++    return () => { live = false; };
++  }, [stage, sync]);
++
    useEffect(() => {
      if (api.hosted)
-@@ -312,16 +373,18 @@ function App() {
+       api
+@@ -312,16 +462,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -13289,7 +13986,7 @@ index 7d7b963..57b2c85 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,6 +394,7 @@ function App() {
+@@ -331,11 +483,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -13297,19 +13994,27 @@ index 7d7b963..57b2c85 100644
        clearInterval(timer);
      };
    }, [account, stage]);
-@@ -350,8 +414,9 @@ function App() {
+   useEffect(() => {
+-    if (api.hosted && !account) return;
++    if ((api.hosted && !account) || cloudUid === undefined) return;
+     savedProjects()
+       .then((rows) => {
+         setProjects((current) => {
+@@ -350,9 +503,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
 -    window.addEventListener("pagehide", flush);
 -    return () => window.removeEventListener("pagehide", flush);
+-  }, [account]);
 +    const onHide = () => { void flush(); };
 +    window.addEventListener("pagehide", onHide);
 +    return () => window.removeEventListener("pagehide", onHide);
-   }, [account]);
++  }, [account, cloudUid]);
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
-@@ -369,8 +434,22 @@ function App() {
+     if (toSave.current && toSave.current.id !== p.id) flush();
+@@ -369,8 +523,22 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -13332,7 +14037,7 @@ index 7d7b963..57b2c85 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +471,30 @@ function App() {
+@@ -392,35 +560,30 @@ function App() {
      );
      setStage("editor");
    }
@@ -13384,7 +14089,7 @@ index 7d7b963..57b2c85 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,99 +510,168 @@ function App() {
+@@ -436,102 +599,188 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -13447,7 +14152,7 @@ index 7d7b963..57b2c85 100644
 -          rules.captions || rules.takes || rules.fillers || rules.pauses;
 +        let textUnavailable = false;
 +        const speech = needsText || rules.pauses;
-+        const settings = JSON.stringify([rules.takes, rules.fillers, rules.pauses, needsText]);
++        const settings = JSON.stringify([rules.takes, rules.fillers, rules.pauses, needsText, usePolza && allowAsr]);
 +        const cached = refining && lastSpeech.current?.id === p.id && lastSpeech.current.settings === settings
 +          ? lastSpeech.current.data : undefined;
          if (p.remote && speech) {
@@ -13475,14 +14180,6 @@ index 7d7b963..57b2c85 100644
 -              data = localRecognition(cues, kept, p.duration);
 -            } finally {
 -              URL.revokeObjectURL(url);
--            }
--          } else if (kept?.length) {
--            p.edit.clips = kept.map(([start, end]) => ({
--              id: uid(),
--              start,
--              end: Math.min(end, p.duration),
--              text: "",
--            }));
 +          const { readSpeechAudio } = await import("./speech-audio");
 +          const pcm = await readSpeechAudio(p.file, p.duration, setStep, controller.signal);
 +          const window = pcm && speechWindow(pcm);
@@ -13491,13 +14188,26 @@ index 7d7b963..57b2c85 100644
 +          } else if (!window) {
 +            say("Аудиодорожка содержит тишину. Сохранили исходную длину.");
 +          } else {
-+            const { transcribePcm } = await import("./speech");
-+            const result = await transcribePcm(window, "ru", null, setStep, controller.signal, {
-+              takes: rules.takes, fillers: rules.fillers, allowPauseFallback: rules.pauses, recognize: needsText,
-+            });
-+            textUnavailable = !!result.textUnavailable;
-+            data = { window: p.duration, words: result.words, voice: result.voice, hesitations: result.hesitations,
-+              quiet: gapsBetween(result.voice, p.duration), engine: result.detector + "+whisper.cpp", model: result.model };
++            if (usePolza && allowAsr) {
++              data = await aiSpeech(pcm, window, p.duration, rules.fillers, setStep, controller.signal);
++              asrFallback = !data;
++            }
++            if (!data) {
++              const { transcribePcm } = await import("./speech");
++              const result = await transcribePcm(window, "ru", null, setStep, controller.signal, {
++                takes: rules.takes, fillers: rules.fillers, allowPauseFallback: rules.pauses, recognize: needsText,
++              });
++              textUnavailable = !!result.textUnavailable;
++              data = { window: p.duration, words: result.words, voice: result.voice, hesitations: result.hesitations,
++                quiet: gapsBetween(result.voice, p.duration), engine: result.detector + "+whisper.cpp", model: result.model };
+             }
+-          } else if (kept?.length) {
+-            p.edit.clips = kept.map(([start, end]) => ({
+-              id: uid(),
+-              start,
+-              end: Math.min(end, p.duration),
+-              text: "",
+-            }));
            }
          }
 +        controller.signal.throwIfAborted();
@@ -13521,8 +14231,10 @@ index 7d7b963..57b2c85 100644
 -      p.edit = applyStyle(p.edit, builtins[0]);
 -      if (p.remote) await api.saveRemote(p);
 +      const { edit, analysis } = await finishMontage(p, montageStyle, controller.signal, setStep, base,
-+        p.remote && usePolza && allowPlan
-+          ? cues => api.planMontage(p.id, montageStyle, cues, controller.signal, brief.text) : undefined, brief);
++        usePolza && allowPlan
++          ? cues => p.remote ? api.planMontage(p.id, montageStyle, cues, controller.signal, brief.text)
++            : aiPlan(montageStyle, cues, brief.text, controller.signal)
++          : undefined, brief);
 +      controller.signal.throwIfAborted();
 +      p.edit = { ...edit, exportSettings: format };
 +      if (p.engine && current.version) p.engine += "/ref-" + current.version;
@@ -13533,14 +14245,17 @@ index 7d7b963..57b2c85 100644
 +        say("Polza.ai не вернула результат. Для " + part + " использовали встроенный анализ");
 +      } else if (analysis === "fallback") say("Не удалось загрузить модель для анализа смысла. Акценты выбраны по тексту и длительности фраз.");
 +      const previousColor = refining && !p.remote ? pending.edit.gradePlan : undefined;
-+      if (rules.grade && previousColor?.sourceKey === gradeKey(p)) {
-+        p.edit = { ...p.edit, gradePlan: previousColor };
-+      } else if (rules.grade && (p.remote || p.file)) {
++      if (rules.grade && (p.remote || p.file)) {
 +        const src = p.remote ? "" : URL.createObjectURL(p.file!);
 +        try {
 +          setStep("Измеряем свет и цвет…");
-+          const grade = await autoGrade(p, src, n => setStep("Цветокор · " + Math.round(n) + "%"),
-+            controller.signal, usePolza && allowGrade);
++          let grade = previousColor?.sourceKey === gradeKey(p) ? previousColor :
++            await autoGrade(p, src, n => setStep("Цветокор · " + Math.round(n) + "%"),
++              controller.signal, usePolza && allowGrade);
++          if (!p.remote && usePolza && allowGrade && !grade.ai) {
++            setStep("Уточняем цвет в Polza.ai…");
++            grade = await aiGrade(grade, controller.signal);
++          }
 +          p.edit = { ...p.edit, gradePlan: grade };
 +          if (usePolza && allowGrade && !grade.ai)
 +            say(prev => [prev, "Для цветокора использовали встроенный анализ"].filter(Boolean).join(" · "));
@@ -13604,7 +14319,22 @@ index 7d7b963..57b2c85 100644
      }
    }
    const byId = new Map(projects.map((p) => [p.id, p]));
-@@ -551,10 +694,14 @@ function App() {
++  if (sync) {
++    for (const row of cloudProjects) {
++      const local = byId.get(row.id);
++      if (!local?.file || local.updated < row.updated) byId.set(row.id, row);
++    }
++  }
+   if (api.hosted)
+     for (const entry of entries)
+       if (!byId.has(entry.id))
+@@ -547,14 +796,30 @@ function App() {
+         });
+   const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
+   async function reopen(p: Project, showExport = false) {
+-    if (!p.remote) {
++    const fromCloud = sync && cloudProjects.includes(p);
++    if (!p.remote && !fromCloud) {
        open(p);
        return;
      }
@@ -13615,12 +14345,23 @@ index 7d7b963..57b2c85 100644
      say("Открываем проект…");
      try {
 -      const data = await api.restore(p.id, p);
++      if (fromCloud) {
++        const restored = await cloudOpen(p.id);
++        signal.throwIfAborted();
++        if (!cloudEnabled() || restored.id !== p.id || !restored.file || restored.remote)
++          throw Error("Не удалось открыть облачный проект. Попробуй ещё раз.");
++        setProjects(ps => [restored, ...ps.filter(x => x.id !== restored.id)]);
++        void save(restored).catch(() => say("Не удалось сохранить проект на устройстве."));
++        say("");
++        open(restored);
++        return;
++      }
 +      const data = await api.restore(p.id, p, signal);
 +      signal.throwIfAborted();
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +709,11 @@ function App() {
+@@ -562,10 +827,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -13633,7 +14374,7 @@ index 7d7b963..57b2c85 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +723,29 @@ function App() {
+@@ -575,21 +841,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -13666,7 +14407,7 @@ index 7d7b963..57b2c85 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,15 +754,15 @@ function App() {
+@@ -598,29 +872,64 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -13685,18 +14426,34 @@ index 7d7b963..57b2c85 100644
 +      if (localRun.current === controller) { localRun.current = null; setBusy(false); }
      }
    }
-   if (api.hosted && !account)
-@@ -616,11 +772,41 @@ function App() {
-           <section className="st-flow">
-             <h1>Yapme</h1>
-             <p role="status">{authError || "Входим через Telegram…"}</p>
-+            {authError && <button className="st-primary" onClick={() => {
-+              setAuthError("");
-+              setLoginAttempt(n => n + 1);
-+            }}>Повторить вход</button>}
-           </section>
-         </main>
-       </div>
+-  if (api.hosted && !account)
++  if ((api.hosted && !account) || cloudUid === undefined)
+     return (
+-      <div className="st-root ms-next">
+-        <main className="st-shell">
+-          <section className="st-flow">
+-            <h1>Yapme</h1>
+-            <p role="status">{authError || "Входим через Telegram…"}</p>
+-          </section>
+-        </main>
+-      </div>
++      <main className="ms-studio ms-login">
++        <h1>YAPme</h1>
++        <p role="status">{authError || "Входим через Telegram…"}</p>
++        {authError && <>
++          <button className="ms-add" onClick={() => {
++            setAuthError("");
++            setLoginAttempt(n => n + 1);
++          }}>Повторить вход</button>
++          {!api.hosted && <button className="ms-add ms-guest" onClick={() => {
++            // Guest data remains in the default device store. A failed
++            // login must never select a partition from initDataUnsafe.
++            setAuthError("");
++            setGuest(true);
++            setCloudUid(null);
++          }}>Продолжить без облака</button>}
++        </>}
++      </main>
      );
  
 +  if (stage === "result") {
@@ -13728,7 +14485,7 @@ index 7d7b963..57b2c85 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +826,15 @@ function App() {
+@@ -640,13 +949,15 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -13745,7 +14502,7 @@ index 7d7b963..57b2c85 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +845,19 @@ function App() {
+@@ -657,13 +968,22 @@ function App() {
              {message} ×
            </button>
          )}
@@ -13756,7 +14513,10 @@ index 7d7b963..57b2c85 100644
      return (
        <StudioHome
 +        origin={projectOrigin}
-+        uid={account?.uid}
++        uid={owner}
++        guest={guest}
++        sync={cloudUid ? { enabled: sync, toggle: toggleCloud } : undefined}
++        materialRevision={materialRevision}
          page={page}
 -        navigate={setPage}
 +        navigate={next => {
@@ -13767,7 +14527,12 @@ index 7d7b963..57b2c85 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -701,90 +895,46 @@ function App() {
+@@ -697,94 +1017,50 @@ function App() {
+             </button>
+           ))}
+         start={start}
+-        message={message}
++        message={message || cloudWarning}
        />
      );
    return (
@@ -13872,13 +14637,13 @@ index 7d7b963..57b2c85 100644
 +            if (patch) next[id] = {...next[id], ...patch};
 +            else delete next[id];
 +            setTuning(next);
-+            if (!storePreferences(account?.uid,next)) say("Настройки доступны только до закрытия приложения.");
++            if (!storePreferences(owner,next)) say("Настройки доступны только до закрытия приложения.");
 +          }}
 +          project={pending} value={montageStyle} choose={setMontageStyle} busy={busy}/>
 +        <MontageBrief value={brief} change={setBrief} mode={montageStyle} choose={setMontageStyle}
-+          uid={account?.uid} busy={busy} remote={pending.remote} expandedOnMount={refining}/>
++          uid={owner} busy={busy} remote={pending.remote} expandedOnMount={refining}/>
 +        <RulePanel rules={rules} set={setRules} disabled={busy}/>
-+        {pending.remote && sharedData && <ToggleRow
++        {sharedData && <ToggleRow
 +          label="Обработка через Polza.ai" hint={"Отправим в Polza.ai " + sharedData}
 +          disabled={busy} on={usePolza} change={() => setUsePolza(v => !v)}/>}
 +        <ExportRow value={format} change={setFormat} duration={pending.duration} disabled={busy}/>
@@ -17649,7 +18414,7 @@ index 6d1edcc..6d3f7ce 100644
      worker.terminate();
      URL.revokeObjectURL(url);
 diff --git a/frontend/src/studio/studio-home.css b/frontend/src/studio/studio-home.css
-index c08674f..8d458a5 100644
+index c08674f..1c2567e 100644
 --- a/frontend/src/studio/studio-home.css
 +++ b/frontend/src/studio/studio-home.css
 @@ -13,10 +13,10 @@ body:has(.ms-studio) {
@@ -17694,7 +18459,7 @@ index c08674f..8d458a5 100644
  }
  .ms-inset,
  .ms-subpage {
-@@ -47,58 +61,129 @@ body:has(.ms-studio) {
+@@ -47,93 +61,158 @@ body:has(.ms-studio) {
    gap: 8px;
    margin-top: 32px;
  }
@@ -17853,7 +18618,54 @@ index c08674f..8d458a5 100644
  .ms-studio button:focus-visible {
    outline: 2px solid #fff;
    outline-offset: 2px;
-@@ -137,3 +222,9 @@ body:has(.ms-studio) {
+ }
+-.ms-next {
+-  --paper: #000;
+-  --ink: #fff;
+-  --sub: #aaa;
+-  --border: #333;
+-  color: #fff;
+-  background: #000;
+-  padding-top: var(--ms-host-top, env(safe-area-inset-top, 0px));
+-  min-height: 100dvh;
+-}
+-.ms-next .st-shell {
+-  max-width: 476px;
+-}
+-.ms-next .st-flow,
+-.ms-next .st-file,
+-.ms-next .st-rule-panel {
+-  background: #141414;
+-}
+-.ms-next .st-toggle-row.sub,
+-.ms-next .st-muted,
+-.ms-next .st-drop.st-drop {
+-  color: #eee;
+-  background: #202020;
+-}
+-.ms-next .st-toggle-row + .st-toggle-row {
+-  border-color: #303030;
++.ms-login {
++  display: flex;
++  flex-direction: column;
++  justify-content: safe center;
++  text-align: center;
++  gap: 10px;
++  overflow: auto;
++  padding: calc(var(--ms-host-top, env(safe-area-inset-top, 0px)) + 22px)
++    var(--ms-gutter) calc(var(--ms-bottom) + 22px);
+ }
+-.ms-next .st-drop.st-drop {
+-  border-color: #555;
++.ms-login > * { flex: none; }
++.ms-login p {
++  margin-bottom: 14px;
++  color: #c4c4ca;
++  font: 400 15px/1.45 var(--ms-font);
++  text-wrap: balance;
+ }
++.ms-login .ms-guest { background: var(--ms-action); }
+ 
  .ms-project .ms-poster-empty{display:block;background:var(--ms-surface,#222226)}
  
  .ms-empty{margin:8px 0 16px;color:#a6a6ab;font:400 13px/1.45 Inter,sans-serif}
@@ -17864,14 +18676,15 @@ index c08674f..8d458a5 100644
 +  cursor: pointer;
 +}
 diff --git a/frontend/src/studio/studio-materials.ts b/frontend/src/studio/studio-materials.ts
-index 9134a1f..6bbb99f 100644
+index 9134a1f..047baa0 100644
 --- a/frontend/src/studio/studio-materials.ts
 +++ b/frontend/src/studio/studio-materials.ts
-@@ -1,15 +1,40 @@
+@@ -1,15 +1,41 @@
 -import type { Material } from "../editor-kit/studio/components";
 +import { sampleMaterials, type Material } from "../editor-kit/studio/components";
 +import { frameSource } from "./media-frames";
 +import { seekExportFrame } from "./export-frame";
++import { cloudEnabled, cloudGet, cloudIndex, cloudPut } from "./cloud";
 +
 +export const visualAccept = "image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm";
  type Stored = {
@@ -17910,7 +18723,7 @@ index 9134a1f..6bbb99f 100644
  async function database() {
    return new Promise<IDBDatabase>((ok, fail) => {
      const r = indexedDB.open("montazhnaya-materials" + partition, 1);
-@@ -25,22 +50,50 @@ export async function listMaterials() {
+@@ -25,22 +51,50 @@ export async function listMaterials() {
      return await new Promise<Stored[]>((ok, fail) => {
        const r = db.transaction("materials").objectStore("materials").getAll();
        r.onsuccess = () =>
@@ -17966,36 +18779,88 @@ index 9134a1f..6bbb99f 100644
    return {
      id: crypto.randomUUID(),
      created: Date.now(),
-@@ -49,19 +102,47 @@ export function newMaterial(file: File): Stored {
+@@ -49,19 +103,100 @@ export function newMaterial(file: File): Stored {
      kind,
    };
  }
 +
- export async function storeMaterial(item: Stored) {
-   const db = await database();
++async function saveLocal(item: Stored) {
++  const db = await database();
 +  const put = (record: Stored | StoredBytes) => new Promise<void>((ok, fail) => {
 +    const tx = db.transaction("materials", "readwrite");
 +    const request = tx.objectStore("materials").put(record);
 +    tx.oncomplete = () => ok();
 +    tx.onabort = () => fail(request.error ?? tx.error);
 +  });
-   try {
--    await new Promise<void>((ok, fail) => {
--      const tx = db.transaction("materials", "readwrite");
--      tx.objectStore("materials").put(item);
--      tx.oncomplete = () => ok();
--      tx.onabort = () => fail(tx.error);
--    });
++  try {
 +    await put(item);
 +  } catch (e) {
 +    // Match project storage on WebKit builds that cannot clone a File.
 +    if (!(e instanceof DOMException) || !["DataCloneError", "UnknownError"].includes(e.name)) throw e;
 +    const { type, name, lastModified } = item.file;
 +    await put({ ...item, file: { bytes: await item.file.arrayBuffer(), type, name, lastModified } });
-   } finally {
-     db.close();
-   }
- }
++  } finally {
++    db.close();
++  }
++}
++
++// Keep saving usable when offline or out of cloud space. A failed backup
++// must not discard the tile or let the file picker report a broken local file.
+ export async function storeMaterial(item: Stored) {
++  const part = partition;
++  const sync = cloudEnabled();
++  await saveLocal(item);
++  if (!sync || part !== partition || !cloudEnabled()) return;
++  void cloudPut("material", item.id, item.created, item).catch(() => {
++    if (part === partition && cloudEnabled()) window.dispatchEvent(new CustomEvent("yapme:sync-warning", {
++      detail: "Материал сохранён только на устройстве. Не удалось загрузить копию в облако",
++    }));
++  });
++}
++
++// Library items are immutable. Compare keys without reading potentially large
++// videos into memory. Restore new files serially, never mirroring them back.
++export async function restoreCloudMaterials() {
++  if (!cloudEnabled()) return;
++  const part = partition;
++  const entries = await cloudIndex("material");
++  if (part !== partition || !cloudEnabled() || !entries.length) return;
+   const db = await database();
++  let local: Set<IDBValidKey>;
+   try {
+-    await new Promise<void>((ok, fail) => {
+-      const tx = db.transaction("materials", "readwrite");
+-      tx.objectStore("materials").put(item);
+-      tx.oncomplete = () => ok();
+-      tx.onabort = () => fail(tx.error);
++    local = await new Promise<Set<IDBValidKey>>((ok, fail) => {
++      const r = db.transaction("materials").objectStore("materials").getAllKeys();
++      r.onsuccess = () => ok(new Set(r.result));
++      r.onerror = () => fail(r.error);
+     });
++  } finally { db.close(); }
++  let incomplete = false;
++  for (const { id } of entries) {
++    if (part !== partition || !cloudEnabled()) return;
++    if (local.has(id)) continue;
++    try {
++      const item = await cloudGet("material", id);
++      if (part !== partition || !cloudEnabled()) return;
++      if (item?.id !== id || !(item.file instanceof File) || typeof item.name !== "string" ||
++          !Number.isFinite(item.created) || newMaterial(item.file).kind !== item.kind) throw Error();
++      const { name, kind, file, created, duration, poster } = item;
++      await saveLocal({ id, name, kind, file, created,
++        duration: Number.isFinite(duration) ? duration : undefined,
++        poster: typeof poster === "string" && poster.startsWith("data:image/jpeg;base64,") ? poster : undefined,
++      });
++      local.add(id);
++    } catch (e) {
++      incomplete = true;
++      if (e instanceof DOMException && e.name === "QuotaExceededError") break;
++    }
++  }
++  if (incomplete) throw Error("Часть материалов не загрузилась. Проверь интернет и свободное место");
++}
 +
 +export async function videoPreview(src: string) {
 +  const video = frameSource();
@@ -18010,17 +18875,18 @@ index 9134a1f..6bbb99f 100644
 +    return { duration: video.duration, poster: canvas.toDataURL("image/jpeg", .82) };
 +  } catch {
 +    throw Error("Не удалось открыть видео. Попробуй файл MP4 с кодеком H.264");
-+  } finally {
+   } finally {
+-    db.close();
 +    video.remove();
 +    video.removeAttribute("src");
 +    video.load();
-+  }
-+}
+   }
+ }
 +
  export async function materialView(item: Stored) {
    const src = URL.createObjectURL(item.file);
    let font: FontFace | undefined;
-@@ -74,6 +155,8 @@ export async function materialView(item: Stored) {
+@@ -74,6 +209,8 @@ export async function materialView(item: Stored) {
      if (item.kind === "font") {
        font = await new FontFace(fontFamily, 'url("' + src + '")').load();
        document.fonts.add(font);
@@ -18029,7 +18895,7 @@ index 9134a1f..6bbb99f 100644
      } else {
        const image = new Image();
        image.src = src;
-@@ -84,7 +167,10 @@ export async function materialView(item: Stored) {
+@@ -84,7 +221,10 @@ export async function materialView(item: Stored) {
        name: item.name,
        kind: item.kind,
        src,
@@ -18043,10 +18909,10 @@ index 9134a1f..6bbb99f 100644
    } catch (e) {
 diff --git a/frontend/src/studio/studio-profile.css b/frontend/src/studio/studio-profile.css
 new file mode 100644
-index 0000000..774a929
+index 0000000..f102568
 --- /dev/null
 +++ b/frontend/src/studio/studio-profile.css
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,135 @@
 +.ms-profile {
 +  --profile-secondary: rgb(255 255 255 / 68%);
 +  font: 500 15px/1.35 var(--ms-font);
@@ -18159,6 +19025,28 @@ index 0000000..774a929
 +.ms-profile form button[type="submit"] {
 +  flex: 1.6;
 +  background: var(--ms-primary);
++}
++.ms-profile .ms-sync { padding-bottom: 5px; min-height: 48px; }
++.ms-sync .st-switch { margin-left: auto; width: 42px; height: 25px; background: #404044; }
++.ms-sync .st-switch i { width: 19px; height: 19px; }
++.ms-sync[aria-checked=true] .st-switch { background: var(--ms-primary); }
++.ms-sync[aria-checked=true] .st-switch i { transform: translateX(17px); }
++.ms-profile #ms-sync-info,
++.ms-profile-state {
++  margin: 0 0 15px 31px;
++  color: var(--profile-secondary);
++  font-size: 13px;
++  font-weight: 400;
++  line-height: 1.4;
++}
++.ms-profile-state { color: var(--ms-action-text); }
++.ms-profile button:disabled { opacity: .6; }
++@media (max-height: 600px) {
++  .ms-dashboard[data-page="Профиль"] .ms-subpage h1 { margin-block: 14px; }
++  .ms-profile-head { padding-block: 4px 16px; }
++  .ms-profile-row:not(.ms-sync) { min-height: 49px; padding-block: 10px; }
++  .ms-profile .ms-sync { min-height: 44px; padding-top: 10px; }
++  .ms-profile #ms-sync-info { margin-bottom: 10px; }
 +}
 diff --git a/frontend/src/studio/studio.css b/frontend/src/studio/studio.css
 index 5caa42e..f22d1fc 100644
@@ -19424,6 +20312,229 @@ index 0000000..902d516
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
+diff --git a/frontend/tests/cloud-ai.py b/frontend/tests/cloud-ai.py
+new file mode 100644
+index 0000000..7570904
+--- /dev/null
++++ b/frontend/tests/cloud-ai.py
+@@ -0,0 +1,85 @@
++"""Vite-only test, using synthetic speech samples and a mocked provider.
++CHROMIUM_PATH=/usr/bin/chromium python tests/cloud-ai.py http://localhost:5173/ [chromium|webkit]
++"""
++import base64
++import os
++import subprocess
++import sys
++from urllib.parse import urlsplit
++
++from playwright.sync_api import sync_playwright
++
++
++def verify(page, origin):
++    errors, calls, audios = [], [], []
++    page.on("pageerror", lambda error: errors.append(str(error)))
++
++    def route(request):
++        url = urlsplit(request.request.url)
++        if url.scheme in ("blob", "data"):
++            return request.continue_()
++        if url.netloc != urlsplit(origin).netloc:
++            return request.abort()
++        if url.path == "/ai-test":
++            return request.fulfill(content_type="text/html", body='<meta name="yapme-cloud">')
++        if url.path.endswith(".bin"):
++            # Avoid any model downloads. Exercise the local energy VAD.
++            return request.fulfill(status=404)
++        if url.path != "/api/ai":
++            return request.continue_()
++        data = request.request.post_data_json
++        assert data.pop("initData") == "test-verification"
++        action = data.pop("action")
++        calls.append(action)
++        if action == "status":
++            assert not data
++            return request.fulfill(json={"asr": True, "plan": True, "grade": True})
++        if action == "asr":
++            assert set(data) == {"duration", "audio"}
++            raw = base64.b64decode(data["audio"])
++            assert raw[:2] == bytes([255, 243]) and len(raw) < 16000, (raw[:24],len(raw))
++            audios.append(raw)
++            return request.fulfill(json={"words": [{"text": "YAPme", "start": .5, "end": 1.5, "confidence": .99}],
++                                         "model": "elevenlabs/scribe-v2"})
++        if action == "plan":
++            assert data == dict(cues=["Привет"], style="meme", brief="Без мемов")
++            return request.fulfill(json={"scores": [{"reaction": 1}]})
++        assert action == "grade"
++        assert set(data) == {"stats"}
++        assert set(data["stats"]) == {"low", "mid", "high", "saturation", "neutrals", "redGreen", "blueGreen",
++                                      "brightHighlights", "deepShadows"}
++        assert all(type(v) in (float, int) for v in data["stats"].values())
++        return request.fulfill(json={"adjustments": {"warmth": .01, "exposure": .1, "contrast": .01, "saturation": .03}})
++
++    page.route("**/*", route)
++    page.goto(origin.rstrip("/") + "/ai-test")
++    result = page.evaluate("""async () => {
++        const ai = await import('/src/studio/cloud-ai.ts');
++        const {signal} = new AbortController();
++        if (await ai.aiStatus(signal)) throw Error('unauthenticated');
++        window.Telegram = {WebApp:{initData:'test-verification'}};
++        if (!(await ai.aiStatus(signal))?.asr) throw Error('missing capability');
++        const pcm = new Float32Array(32000);
++        for (let i=5000; i<27000; i++) pcm[i]=.4*Math.sin(i/11);
++        const speech = await ai.aiSpeech(pcm,{pcm,offset:0},2,false,()=>{},signal);
++        const plan = await ai.aiPlan('meme',[{text:'Привет',file:'do-not-send'}],'Без мемов',signal);
++        const grade = await ai.aiGrade({analysis:{
++            points:[{stats:{low:.15,mid:.4,high:.73,sat:.3,face:.4,neutrals:.2,rg:1,bg:1}}],
++            frames:[{url:'do-not-send'}]}},signal);
++        return [speech?.words[0]?.text,plan?.scores[0]?.reaction,grade?.ai?.warmth];
++    }""")
++    assert result == ["YAPme",1,.01], (result,calls,errors)
++    assert calls == ["status","asr","plan","grade"] and not errors
++    fmt = subprocess.check_output(["ffprobe", "-v", "error", "-f", "mp3", "-i", "-",
++                                   "-show_entries", "stream=codec_name,sample_rate,channels",
++                                   "-of", "csv=p=0"], input=audios[0]).decode().strip()
++    assert fmt == "mp3,16000,1", fmt
++    print("Cloud opt-in, mono MP3, word times, text-only plan and aggregate grade passed")
++
++
++if __name__ == "__main__":
++    with sync_playwright() as pw:
++        engine = sys.argv[2] if len(sys.argv)>2 else "chromium"
++        args = {"executable_path":os.environ.get("CHROMIUM_PATH")} if engine=="chromium" else {}
++        with getattr(pw,engine).launch(**args) as browser:
++            verify(browser.new_page(), sys.argv[1])
+diff --git a/frontend/tests/cloud-media.py b/frontend/tests/cloud-media.py
+new file mode 100644
+index 0000000..491ecb8
+--- /dev/null
++++ b/frontend/tests/cloud-media.py
+@@ -0,0 +1,126 @@
++"""Verify opt-in media backups in Vite, without contacting Supabase.
++CHROMIUM_PATH=/usr/bin/chromium python tests/cloud-media.py http://localhost:5173/ [chromium|webkit]
++"""
++import os
++import sys
++from pathlib import Path
++
++from playwright.sync_api import expect, sync_playwright
++
++
++CLOUD = """
++export async function connectCloud() { return 123 }
++export function cloudEnabled() { return !window.optedOut }
++export function setCloudEnabled(enabled) { window.optedOut = !enabled }
++export async function cloudProfile() { return null }
++export async function cloudSaveProfile() {}
++export async function cloudList() { return [] }
++export async function cloudSave() {}
++export async function cloudOpen() { throw Error('local project') }
++export async function cloudRestoreMaterials() {
++    return (await import('/src/studio/studio-materials.ts')).restoreCloudMaterials()
++}
++window.documents = new Map()
++window.writes = []
++window.reads = []
++export async function cloudPut(kind, id, updated, data) {
++    window.writes.push({kind, id})
++    if (window.deny) throw Error('offline')
++    window.documents.set(kind + id, {kind, id, updated, data})
++}
++export async function cloudIndex(kind) {
++    return [...window.documents.values()].filter(x => x.kind === kind)
++        .map(x => ({id:x.id, meta:structuredClone(x.data.meta), updated:x.updated}))
++}
++export async function cloudGet(kind, id) {
++    window.reads.push({kind, id})
++    return window.documents.get(kind + id).data
++}
++"""
++
++LIBRARY = """async () => {
++    const m = await import('/src/studio/studio-materials.ts')
++    const entry = m.newMaterial(new File(['cloud'], 'cat.png', {type:'image/png'}))
++    await m.storeMaterial(entry)
++    if (window.writes.length !== 1) throw Error('missing upload')
++    await m.restoreCloudMaterials()
++    if (window.reads.length) throw Error('downloaded existing item')
++    const other = m.newMaterial(new File(['file2'], 'cloud.png', {type:'image/png'}))
++    window.documents.set('material' + other.id, {kind:'material', id:other.id, updated:other.created, data:other})
++    await m.restoreCloudMaterials()
++    const items = await m.listMaterials()
++    if (window.writes.length !== 1 || window.reads.length !== 1 || items.length !== 2 ||
++        await items.find(x => x.id === other.id).file.text() !== 'file2') throw Error('restore failure')
++    window.deny = true
++    let warning = ''
++    window.addEventListener('yapme:sync-warning', e => warning = e.detail)
++    await m.storeMaterial(m.newMaterial(new File(['local'], 'local.png', {type:'image/png'})))
++    if ((await m.listMaterials()).length !== 3 || !warning) throw Error('offline backup')
++    window.deny = false
++    window.optedOut = true
++    await m.storeMaterial(m.newMaterial(new File(['private'], 'private.png', {type:'image/png'})))
++    if ((await m.listMaterials()).length !== 4 || window.writes.length !== 2) throw Error('privacy')
++    window.optedOut = false
++}"""
++
++
++def check(browser, url):
++    src = Path(__file__).resolve().parents[1] / "src/studio/assets/studio-sample.mp4"
++    page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
++    page.set_default_timeout(12000)
++    errors = []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    page.route("**/src/studio/cloud.ts*", lambda r: r.fulfill(content_type="text/javascript", body=CLOUD))
++    page.route("**/src/studio/render.ts*", lambda r: r.fulfill(
++        content_type="text/javascript", body="export const renderFile = async p => ({blob:p.file, ext:'mp4'})"))
++    page.goto(url.rstrip("/") + "/studio.html", wait_until="networkidle")
++
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    button("Загрузить ролик").wait_for()
++    page.evaluate(LIBRARY)
++    print("Library restore, offline handling and opt-out passed", flush=True)
++    button("Загрузить ролик").tap()
++    page.locator("input[type=file]").set_input_files(src)
++    button("Смонтировать").wait_for()
++    for toggle in reversed(page.get_by_role("switch", checked=True).all()):
++        toggle.evaluate("el => el.click()")
++    button("Смонтировать").tap()
++    page.get_by_text("MP4 сохранён в облаке").wait_for()
++    button("Перейти к ролику").tap()
++    button("Экспорт").tap()
++    fetch = button("Открыть MP4 из облака")
++    fetch.wait_for()
++    button("540p").tap()
++    expect(fetch).to_have_count(0)
++    button("720p").tap()
++    fetch.tap()
++    with page.expect_download() as job:
++        button("Скачать MP4").tap()
++    assert job.value.path().read_bytes() == src.read_bytes()
++    assert page.evaluate("window.writes.filter(x => x.kind === 'export').length") == 1
++    print("Automatic MP4 backup, format match and retrieval passed", flush=True)
++    button("Закрыть панель").tap()
++    button("Экспорт").tap()
++    button("540p").tap()
++    button("Экспортировать").tap()
++    page.get_by_text("MP4 сохранён в облаке").wait_for()
++    button("Закрыть панель").tap()
++    button("В студию").tap()
++    button("Открыть проект «studio-sample»").tap()
++    button("Экспорт").tap()
++    fetch.wait_for()
++    page.evaluate("for (const x of window.documents.values()) if (x.kind==='export') x.data.meta.projectUpdated++")
++    fetch.tap()
++    page.get_by_text("Не удалось получить MP4", exact=False).wait_for()
++    assert page.evaluate("window.writes.filter(x => x.kind === 'export').length") == 2
++    assert not errors, errors
++    print("Manual MP4 backup and revision conflict passed", flush=True)
++
++
++if __name__ == "__main__":
++    engine = sys.argv[2] if len(sys.argv) > 2 else "chromium"
++    opts = {"executable_path": os.environ.get("CHROMIUM_PATH")} if engine == "chromium" else {}
++    with sync_playwright() as pw, getattr(pw, engine).launch(**opts) as browser:
++        check(browser, sys.argv[1])
 diff --git a/frontend/tests/editor-playback.py b/frontend/tests/editor-playback.py
 new file mode 100644
 index 0000000..a815e37
@@ -22151,6 +23262,159 @@ index 0000000..241e82e
 +  assert.equal((await reopen).project.name, "new");
 +  assert.deepEqual(phases, ["write", "saved", "read"]);
 +});
+diff --git a/frontend/tests/studio-sync.py b/frontend/tests/studio-sync.py
+new file mode 100644
+index 0000000..94df161
+--- /dev/null
++++ b/frontend/tests/studio-sync.py
+@@ -0,0 +1,147 @@
++"""Cloud opt-in, account boundaries and recovery with a mock storage adapter.
++Run against Vite: CHROMIUM_PATH=/usr/bin/chromium python tests/studio-sync.py <url> [chromium|webkit]
++"""
++import os
++import sys
++import tempfile
++from pathlib import Path
++import subprocess
++
++from playwright.sync_api import expect, sync_playwright
++
++
++ADAPTER = """
++import {defaults, makeEdit} from '/src/studio/model.ts';
++const id = window.Telegram.WebApp.initDataUnsafe.user.id;
++const key = 'fixture.' + id;
++const row = { id:'test', name:'Облако', poster:'', updated:1, duration:2, light:.4,
++  demo:false, rules:defaults, edit:makeEdit(false, 2, defaults, .4) };
++const calls = window.calls = [];
++export async function connectCloud() {
++  if (localStorage.getItem('failConnect')) throw Error('failed');
++  return id;
++}
++export function cloudEnabled() { return localStorage.getItem(key)==='yes' }
++export function setCloudEnabled(on) { localStorage.setItem(key, on?'yes':'no') }
++export async function cloudProfile(){
++  calls.push('profile');
++  return JSON.parse(localStorage.getItem(key+'.remote') || 'null') || {name:'Тест',email:'hello@example.org'};
++}
++export async function cloudSaveProfile(p) {
++  calls.push('profile.save');
++  if (window.fail) throw new Error('test failure');
++  localStorage.setItem(key+'.remote', JSON.stringify(p));
++}
++export async function cloudList() { calls.push('list'); return [row] }
++export async function cloudOpen(id) {
++  calls.push('open');
++  return {...row, file:await (await fetch('/fixture.mp4')).blob()};
++}
++export async function cloudSave(p){
++  if (p.id!=='test' || p.remote || !p.file) throw new Error('wrong project');
++  calls.push('save');
++}
++export async function cloudIndex(kind) {
++  calls.push(kind);
++  return kind==='material' ? [{id:'material'}] : [];
++}
++export async function cloudGet(){
++  calls.push('get');
++  const bytes = await (await fetch('/fixture.mp4')).blob();
++  return { id:'material', name:'Ролик', kind:'video', created:1,
++    file:new File([bytes], 'file.mp4',{type:'video/mp4'}) };
++}
++export async function cloudPut() { calls.push('put') }
++"""
++
++
++def check(browser, url, video):
++    page = browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
++    page.add_init_script("""window.Telegram={WebApp:{initData:'fixture',platform:'ios',
++        initDataUnsafe:{user:{id:Number(localStorage.getItem('account')||3),first_name:'Никита'}}}}""")
++    page.route("**/src/studio/cloud.ts*", lambda r: r.fulfill(body=ADAPTER, content_type="application/javascript"))
++    page.route("**/fixture.mp4", lambda r: r.fulfill(path=video, content_type="video/mp4"))
++    errors = []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    page.set_default_timeout(12000)
++
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    def edit(email):
++        button("Изменить профиль").tap()
++        page.get_by_role("textbox", name="Почта").fill(email)
++        button("Сохранить").tap()
++        expect(page.locator(".ms-profile-email")).to_have_text(email)
++
++    page.goto(url.rstrip("/") + "/studio.html")
++    button("Профиль").tap()
++    switch = page.get_by_role("switch", name="Синхронизация")
++    expect(switch).to_have_attribute("aria-checked", "false")
++    assert page.evaluate("window.calls") == []
++    switch.tap()
++    expect(switch).to_have_attribute("aria-checked", "true")
++    expect(page.locator(".ms-profile-email")).to_have_text("hello@example.org")
++    assert page.locator(".ms-scroll").evaluate("el => el.scrollWidth <= el.clientWidth")
++    page.evaluate("window.fail = true")
++    edit("offline@example.org")
++    expect(page.locator(".ms-profile-state")).to_contain_text("только на устройстве")
++    page.reload()
++    button("Профиль").tap()
++    expect(switch).to_have_attribute("aria-checked", "true")
++    expect(page.locator(".ms-profile-email")).to_have_text("offline@example.org")
++    edit("recovered@example.org")
++    page.wait_for_function("() => window.calls.includes('profile.save')")
++    button("Библиотека").tap()
++    button("Открыть материал «Ролик»").wait_for()
++    button("Студия").tap()
++    button("Открыть проект «Облако»").tap()
++    button("Воспроизвести").wait_for()
++    button("Медиа").tap()
++    button("Кот").tap()
++    button("Готово").tap()
++    button("В студию").tap()
++    page.wait_for_function("() => window.calls.includes('save')")
++    assert "put" not in page.evaluate("window.calls")
++    button("Профиль").tap()
++    expect(page.locator(".ms-profile-email")).to_have_text("recovered@example.org")
++    switch.tap()
++    expect(switch).to_have_attribute("aria-checked", "false")
++    page.reload()
++    button("Открыть проект «Облако»").wait_for()
++    assert page.evaluate("window.calls") == []
++    page.evaluate("localStorage.setItem('account', '4')")
++    page.reload()
++    button("Профиль").tap()
++    expect(switch).to_have_attribute("aria-checked", "false")
++    expect(page.locator(".ms-profile-email")).to_have_count(0)
++    button("Библиотека").tap()
++    expect(button("Открыть материал «Ролик»")).to_have_count(0)
++    button("Студия").tap()
++    expect(button("Открыть проект «Облако»")).to_have_count(0)
++    assert page.evaluate("window.calls") == []
++    # Failed verification with the same unsigned user ID must not unlock that account.
++    page.evaluate("localStorage.setItem('account', '3'); localStorage.setItem('failConnect','1')")
++    page.reload()
++    button("Повторить вход").wait_for()
++    button("Продолжить без облака").tap()
++    button("Профиль").tap()
++    expect(page.locator(".ms-profile-head h2")).to_have_text("Гость")
++    expect(switch).to_have_count(0)
++    expect(page.locator(".ms-profile-email")).to_have_count(0)
++    button("Студия").tap()
++    expect(button("Открыть проект «Облако»")).to_have_count(0)
++    assert page.evaluate("window.calls") == []
++    assert not errors, errors
++    print("Cloud opt-in, profile recovery, material restore, project editing and account isolation passed")
++
++
++if __name__ == "__main__":
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as tmp:
++        fixture = Path(tmp, "source.mp4")
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=navy:s=144x256:r=24:d=2",
++                        "-threads", "1", str(fixture)], check=True)
++        engine = sys.argv[2] if len(sys.argv)>2 else "chromium"
++        args = {"executable_path": os.environ.get("CHROMIUM_PATH")} if engine == "chromium" else {}
++        with getattr(pw, engine).launch(**args) as browser:
++            check(browser, sys.argv[1], fixture)
 diff --git a/frontend/tests/style-gallery.py b/frontend/tests/style-gallery.py
 new file mode 100644
 index 0000000..7d49a72

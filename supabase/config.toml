@@ -1,0 +1,3 @@
+[functions.yapme-sync]
+verify_jwt = false
+entrypoint = "./functions/yapme-sync/index.mjs"
