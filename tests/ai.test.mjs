@@ -479,3 +479,59 @@ test('Higher speech bitrate still rejects malformed frames, mixed rates and exce
   assert.equal((await asr(long,396)).code,400);
   assert.equal(state.calls.length,1);
 });
+
+test('Visual defaults are allowlisted in the existing plan and a direct brief takes precedence',async t=>{
+  const state=fixture(t,808);
+  const caption={x:49.9,y:77.2,width:84.4,animated:false,textColor:'#AAbbCC',accentColor:'#2299AA',
+    background:'transparent',font:'PRIVATE font',file:{url:'PRIVATE asset'},name:'PRIVATE name'};
+  const insert={x:0,y:100,width:40,src:'PRIVATE photo'};
+  const visualStyle={caption,insert,note:'PRIVATE instruction'};
+  const brief='Сделай белые субтитры';
+  const base={cues:['Привет'],brief,glossary:['YAPme'],assets:[{label:'Пример',image:asImage(jpg)}]};
+  state.response=()=>message({point:[0],question:[],reaction:[],fact:[],direction:{textColor:'#ffffff'}});
+  const first=await state.plan({...base,visualStyle});
+  assert.equal(first.code,200);
+  assert.deepEqual(first.data.direction,{textColor:'#ffffff'});
+  assert.equal(state.calls.length,1);
+  const {messages}=state.calls[0];
+  const payload=JSON.parse(messages[1].content[0].text);
+  assert.deepEqual(payload.visualStyle,{
+    caption:{x:50,y:77,width:84,animated:false,textColor:'#aabbcc',accentColor:'#2299aa',background:'transparent'},
+    insert:{x:0,y:100,width:40},
+  });
+  assert.equal(payload.brief,brief);
+  assert.deepEqual(payload.glossary,base.glossary);
+  assert.match(messages[0].content,/brief всегда важнее/);
+  assert.doesNotMatch(JSON.stringify(state.calls),/PRIVATE/);
+
+  // Local-only details and equivalent fractional positions must hit the same plan.
+  const same=await state.plan({...base,visualStyle:{insert,caption:{...caption,font:'other',y:77,textColor:'#aabbcc'}}});
+  assert.deepEqual(same.data,first.data);
+  assert.equal(state.calls.length,1);
+  await state.plan({...base,visualStyle:{caption:{...caption,animated:true},insert}});
+  await state.plan({...base,visualStyle:{caption,insert:{...insert,x:10}}});
+  assert.equal(state.calls.length,3);
+  assert.doesNotMatch(JSON.stringify(state.diagnostics),/PRIVATE/);
+});
+
+test('No visual profile leaves the previous request intact, invalid fields cannot become instructions',async t=>{
+  const state=fixture(t,809);
+  const base={cues:['Экран']};
+  state.response=()=>message({point:[0],question:[],reaction:[],fact:[]});
+  const plain=await state.plan(base);
+  assert.equal(plain.code,200);
+  assert.deepEqual(JSON.parse(state.calls[0].messages[1].content),{cues:{0:'Экран'},brief:''});
+  assert.doesNotMatch(state.calls[0].messages[0].content,/visualStyle/);
+  for (const visualStyle of [null,{},'PRIVATE', {caption:{x:101,y:2,width:55}}, {insert:{x:'0',y:1,width:55}},
+      {caption:{x:0,y:0,width:0}}, {insert:{x:30,y:-1,width:50}}, {name:'PRIVATE'}]) {
+    assert.deepEqual((await state.plan({...base,visualStyle})).data,plain.data);
+  }
+  assert.equal(state.calls.length,1);
+  await state.plan({...base,visualStyle:{caption:{x:50,y:80,width:90,animated:'PRIVATE',
+    textColor:'PRIVATE',accentColor:['#112233'],background:'url(PRIVATE)'}}});
+  assert.deepEqual(JSON.parse(state.calls[1].messages[1].content).visualStyle,{caption:{x:50,y:80,width:90}});
+  await state.plan({...base,visualStyle:{insert:{x:75,y:25,width:29.9,src:'PRIVATE'}}});
+  assert.deepEqual(JSON.parse(state.calls[2].messages[1].content).visualStyle,{insert:{x:75,y:25,width:30}});
+  assert.doesNotMatch(JSON.stringify(state.calls),/PRIVATE/);
+  assert.equal(state.calls.length,3);
+});

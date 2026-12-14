@@ -7342,13 +7342,14 @@ index 0000000..1a009eb
 +}
 diff --git a/frontend/src/studio/FontPicker.tsx b/frontend/src/studio/FontPicker.tsx
 new file mode 100644
-index 0000000..b7f8ad3
+index 0000000..411ff13
 --- /dev/null
 +++ b/frontend/src/studio/FontPicker.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,83 @@
 +import { useEffect, useRef, useState } from "react";
 +import { Plus } from "lucide-react";
-+import { materialView, newMaterial, savedFontFamilies, storeMaterial } from "./studio-materials";
++import { savedFontFamilies } from "./studio-materials";
++import { importLibraryFont } from "./library-fonts";
 +import type { Appearance, Layer } from "./layers";
 +import flores from "./assets/text-tools/sample-flores.svg";
 +import geist from "./assets/text-tools/sample-geist.svg";
@@ -7357,7 +7358,7 @@ index 0000000..b7f8ad3
 +import nauryz from "./assets/text-tools/sample-nauryz.svg";
 +
 +type Font = { name: string; family: string; specimen?: string; local?: boolean };
-+const catalog: Font[] = [
++export const catalog: Font[] = [
 +  { name: "Inter", family: "Inter" }, { name: "Geist", family: "Geist", specimen: geist },
 +  { name: "Flores", family: "Flores del Sol Demo", specimen: flores, local: true },
 +  { name: "Lepka", family: "Lepka", specimen: lepka, local: true },
@@ -7402,14 +7403,8 @@ index 0000000..b7f8ad3
 +  async function importFont(file: File) {
 +    const token = ++choice.current;
 +    try {
-+      const item = newMaterial(file);
-+      if (item.kind !== "font") throw Error();
-+      if (needed) item.name = needed.name;
-+      const resource = await materialView(item);
-+      try {
-+        await storeMaterial(item);
-+        if (token === choice.current) change({ style: { font: resource.value.fontFamily! } });
-+      } finally { resource.release(); }
++      const imported = await importLibraryFont(file, needed?.name);
++      if (token === choice.current) change({style:{font:imported.family}});
 +      setError(""); setNeeded(null); setFilter("Мои шрифты");
 +      refreshFonts();
 +    } catch { setError("Не удалось открыть шрифт. Подойдёт TTF, OTF, WOFF или WOFF2 до 12 МБ."); }
@@ -10021,6 +10016,160 @@ index 3c2a9ca..f5a3493 100644
                className="me-extra-tracks"
                aria-label="Дорожки наложений"
                style={{ height: visibleRows * 33 }}
+diff --git a/frontend/src/studio/PersonalStudio.tsx b/frontend/src/studio/PersonalStudio.tsx
+new file mode 100644
+index 0000000..23b8e98
+--- /dev/null
++++ b/frontend/src/studio/PersonalStudio.tsx
+@@ -0,0 +1,148 @@
++import { useEffect, useRef, useState, type ReactNode } from "react";
++import { ChevronLeft, ChevronRight, Document, Image as Picture, Play, Scan } from "react-iconly";
++import type { Material } from "../editor-kit/studio/components";
++import { type Memory, vocabulary, vocabularyError } from "./personal-style";
++import { StyleVocabulary } from "./StyleMemory";
++import { clamp } from "./model";
++import { type Appearance, type CaptionAppearance, withAppearance } from "./layers";
++import { builtins } from "./styles";
++import { MotionPicker } from "./TextLooks";
++import { TextIcon } from "./TextIcons";
++import { SpecimenPlayback } from "./TextSpecimen";
++import { listLibraryFonts, type LibraryFont } from "./library-fonts";
++import { fontName, ProfileColors, ProfileFonts, ProfilePosition, sampleInsert } from "./StyleOptions";
++import { StylePreview } from "./StylePreview";
++import "./personal-studio.css";
++
++const clean=builtins[0];
++const standard:CaptionAppearance={style:clean.style,width:clean.width,pos:clean.pos,angle:0,opacity:1,animation:clean.animation};
++const titles={fonts:"Шрифт",colors:"Цвета",position:"Положение текста",animation:"Анимация",insert:"Вставки",words:"Словарь"};
++export type StyleSection=keyof typeof titles;
++
++function Dots({caption}:{caption:CaptionAppearance}) {
++  const s=caption.style;
++  const colors=[s.color,s.highlight,s.background,s.outline?s.strokeColor??"#121212":undefined,s.shadowColor];
++  return <span className="yl-dots" aria-hidden="true">
++    {[...new Set(colors.filter(c=>c && c!=="transparent"))].slice(0,4).map(c=><i key={c} style={{background:c}}/>)}
++  </span>;
++}
++
++export function StyleEntry({memory,materials,open}:{memory:Memory;materials:Material[];open:()=>void}) {
++  const c=memory.look?.caption;
++  const s=c?.style;
++  const title=s && (materials.find(m=>m.fontFamily===s.font)?.name || fontName(s.font,[]));
++  const subtitle=!memory.look ? "Шрифт, цвета и анимация" : !memory.enabled ? "Выключен" :
++    c ? [title,c.animation].filter(Boolean).join(" · ") : "Положение вставок";
++  return <button className="yl-entry" onClick={open} aria-label="Мой стиль">
++    <span className="yl-swatch" aria-hidden="true" style={{
++      fontFamily:s?.font ? JSON.stringify(s.font)+", sans-serif" : undefined,
++      fontStyle:s?.italic?"italic":"normal",fontWeight:s?.bold===false?400:700,
++      color:s?.color,background:s?.background!=="transparent"?s?.background:undefined,
++    }}>A<span style={{color:s?.highlight ?? (s ? s.color : "var(--ms-action-text)")}}>a</span></span>
++    <span>Мой стиль<small>{subtitle}</small></span>
++    {c && memory.enabled && <Dots caption={c}/>}
++    <ChevronRight size={18} label=""/>
++  </button>;
++}
++
++type Props={
++  host:boolean;nativeBack:boolean;back:()=>void;section?:StyleSection;select:(section?:StyleSection)=>void;
++  memory:Memory;save:(m:Memory)=>boolean;fontAdded:()=>void;materialRevision:number;
++};
++export function PersonalStudio(props:Props) {
++  const [fonts,library]=useState<LibraryFont[]>([]);
++  useEffect(()=>{
++    let live=true;
++    listLibraryFonts().then(list=>{if(live)library(list);}).catch(()=>{});
++    return ()=>{live=false;};
++  },[props.materialRevision]);
++  return <SpecimenPlayback>
++    <StylePage key={props.section??"menu"} {...props} fonts={fonts} added={font=>{
++      library(list=>[font,...list.filter(f=>f.family!==font.family)]);
++      props.fontAdded();
++    }}/>
++  </SpecimenPlayback>;
++}
++
++function StylePage({memory,save,section,select,host,nativeBack,back,fonts,added}:Props & {
++  fonts:LibraryFont[];added:(f:LibraryFont)=>void
++}) {
++  // Keep the draft local to one section. Telegram Back discards this
++  // section's edits, never changes already saved in the other sections.
++  const [draft,setDraft]=useState(memory);
++  const originalWidth=useRef(memory.look?.caption?.width??standard.width);
++  const [uploading,lock]=useState(false);
++  const [invalid,invalidColor]=useState(false);
++  const [failed,fail]=useState(false);
++  const header=useRef<HTMLHeadingElement>(null);
++  useEffect(()=>{header.current?.focus({preventScroll:true});},[]);
++  const current=section?draft:memory;
++  const caption=current.look?.caption ?? standard;
++  const insert=current.look?.insert;
++  const active=!!memory.look && memory.enabled;
++  const disabled=uploading || invalid || (section==="words" && !!vocabularyError(vocabulary(draft.vocabulary)));
++  function update(patch:Appearance) {
++    setDraft(old=>({...old,look:{...old.look,caption:withAppearance(old.look?.caption??standard,patch)}}));
++  }
++  function dragText(pos:{x:number;y:number}) {
++    const x=clamp(pos.x,18,82);
++    update({pos:{...pos,x},width:Math.min(originalWidth.current,2*x,2*(100-x))});
++  }
++  function changeInsert(next?:typeof sampleInsert) {
++    setDraft(old=>({...old,look:next || old.look?.caption ? {...old.look,insert:next} : undefined}));
++  }
++  function commit(value:Memory) {
++    const ok=save(value);
++    fail(!ok);
++    if (ok && section) select();
++  }
++  function accept() {
++    if (disabled) return;
++    if (section==="words") return commit({...memory,vocabulary:draft.vocabulary.trim()});
++    const look=section==="insert"?draft.look:{...draft.look,caption};
++    commit({...draft,look,enabled:!!look && (!memory.look || memory.enabled)});
++  }
++  function row(id:StyleSection,icon:ReactNode,value:ReactNode) {
++    return <button className="yl-row" aria-label={titles[id]} onClick={()=>select(id)}>
++      {icon}<span>{titles[id]}</span><small>{value}</small><ChevronRight label="" size={16}/>
++    </button>;
++  }
++  const pos=(y:number)=>y<35?"Сверху":y>62?"Снизу":"По центру";
++  const media=section==="insert";
++  const known=caption.style.font.startsWith("StudioFont") && !fonts.some(f=>f.family===caption.style.font);
++  return <main className="ms-studio yl-page" data-telegram={host} data-section={section??"menu"}>
++    <header>
++      {!nativeBack && <button aria-label="Назад" onClick={back}><ChevronLeft size={24} label=""/></button>}
++      <h1 ref={header} tabIndex={-1}>{section?titles[section]:"Мой стиль"}</h1>
++      {section && <button className="yl-action" disabled={disabled} onClick={accept}>Сохранить</button>}
++    </header>
++    {section!=="words" && <StylePreview key={known?"awaiting-font":"ready"} caption={caption} insert={insert} showInsert={media || (!section && !!insert)}
++      move={section==="position"?dragText:media?pos=>changeInsert({...insert??sampleInsert,...pos}):undefined}/>}
++    {failed && <p role="alert">Не удалось сохранить настройки на этом устройстве</p>}
++    <div className="yl-content">
++      {!section && <>
++        <button role="switch" aria-checked={active} className="yl-auto"
++          onClick={()=>commit({...memory,enabled:!active,look:memory.look??{caption:standard}})}>
++          Применять к новым роликам<i/>
++        </button>
++        <div className="yl-list">
++          {row("fonts",<TextIcon name="font"/>,fontName(caption.style.font,fonts))}
++          {row("colors",<TextIcon name="palette"/>,<Dots caption={caption}/>)}
++          {row("position",<Scan label="" set="bold" size={20}/>,pos(caption.pos.y))}
++          {row("animation",<Play label="" set="bold" size={20}/>,caption.animation)}
++          {row("insert",<Picture label="" set="bold" size={20}/>,insert?pos(insert.y):"Авто")}
++          {row("words",<Document label="" set="bold" size={20}/>,vocabulary(memory.vocabulary).length||"Добавить")}
++        </div>
++        <p>Стиль хранится на этом устройстве</p>
++      </>}
++      {section==="fonts" && <ProfileFonts style={caption.style} change={update} library={fonts} added={added} loading={uploading} lock={lock}/>}
++      {section==="colors" && <ProfileColors style={caption.style} change={update} invalid={invalidColor} palette={draft.palette??[]}
++        savePalette={palette=>setDraft(old=>({...old,palette}))}/>}
++      {(section==="position" || media) && <ProfilePosition caption={caption} change={update} media={media} insert={insert} setInsert={changeInsert}/>}
++      {section==="animation" && <MotionPicker style={caption.style} animation={caption.animation??"Без анимации"} change={update}/>}
++      {section==="words" && <div className="ys-style"><StyleVocabulary value={draft.vocabulary}
++        change={vocabulary=>setDraft({...draft,vocabulary})}/></div>}
++      {known && <p role="status">Для точного просмотра нужен шрифт из библиотеки</p>}
++    </div>
++  </main>;
++}
 diff --git a/frontend/src/studio/ProjectMaterials.tsx b/frontend/src/studio/ProjectMaterials.tsx
 new file mode 100644
 index 0000000..8c5cc09
@@ -10569,11 +10718,13 @@ index 0000000..9cc713a
 +  </section>;
 +}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
-index 8829538..8cacad7 100644
+index 8829538..add478c 100644
 --- a/frontend/src/studio/StudioHome.tsx
 +++ b/frontend/src/studio/StudioHome.tsx
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,10 @@
 -import { hosted } from "./service";
++import { PersonalStudio, StyleEntry, type StyleSection } from "./PersonalStudio";
++import type { Memory } from "./personal-style";
 +import { StudioProfile, type ProfileSync } from "./StudioProfile";
  import { useEffect, useRef, useState } from "react";
  import { Button } from "../components/ui/button";
@@ -10582,7 +10733,7 @@ index 8829538..8cacad7 100644
  import {
    SystemZone,
    StudioHero,
-@@ -13,123 +15,20 @@ import {
+@@ -13,123 +17,20 @@ import {
    type StudioTab,
    type Material,
  } from "../editor-kit/studio/components";
@@ -10599,7 +10750,7 @@ index 8829538..8cacad7 100644
 +import { useTelegram } from "./useTelegram";
  import "./studio-home.css";
  
- export type StudioPage = StudioTab | "Проекты";
+-export type StudioPage = StudioTab | "Проекты";
 -type WebApp = {
 -  initData?: string;
 -  platform?: string;
@@ -10706,22 +10857,26 @@ index 8829538..8cacad7 100644
 -  }, [onBack, api, host]);
 -  return host;
 -}
++export type StudioPage = StudioTab | "Проекты" | "Мой стиль";
  function Back({ onClick }: { onClick: () => void }) {
    return (
      <Button className="ms-back" onClick={onClick}>
-@@ -139,7 +38,7 @@ function Back({ onClick }: { onClick: () => void }) {
+@@ -139,7 +40,7 @@ function Back({ onClick }: { onClick: () => void }) {
    );
  }
  export function StudioHome({
 -  page,
-+  page, uid, cancel, origin, sync, guest, materialRevision,
++  page, uid, cancel, origin, sync, guest, materialRevision, memory, saveStyle, fontAdded,
    navigate,
    projects,
    open,
-@@ -148,6 +47,12 @@ export function StudioHome({
+@@ -148,6 +49,15 @@ export function StudioHome({
    work,
  }: {
    page: StudioPage;
++  memory: Memory;
++  saveStyle: (next:Memory)=>boolean;
++  fontAdded: ()=>void;
 +  origin: { current: StudioPage };
 +  uid?: number;
 +  sync?: ProfileSync;
@@ -10731,8 +10886,11 @@ index 8829538..8cacad7 100644
    navigate: (p: StudioPage) => void;
    projects: Project[];
    open: (p: Project) => void;
-@@ -157,23 +62,40 @@ export function StudioHome({
+@@ -155,25 +65,43 @@ export function StudioHome({
+   message: string;
+   work?: import("react").ReactNode;
  }) {
++  const [section,setSection]=useState<StyleSection>();
    const [materials, setMaterials] = useState<Material[]>([]),
      [detail, setDetail] = useState<Material | null>(null),
 +    [adding, setAdding] = useState(false),
@@ -10778,7 +10936,7 @@ index 8829538..8cacad7 100644
            cleanup.current.push(view.release);
            setMaterials((old) =>
              old.some((x) => x.id === row.id) ? old : [...old, view.value],
-@@ -183,33 +105,40 @@ export function StudioHome({
+@@ -183,33 +111,41 @@ export function StudioHome({
        .catch(() => {
          if (active) setError("Не удалось открыть сохранённые материалы.");
        });
@@ -10796,18 +10954,19 @@ index 8829538..8cacad7 100644
 -      return;
 -    }
 -    navigate("Студия");
-+    if (detail) setDetail(null);
++    if (page==="Мой стиль" && section) setSection(undefined);
++    else if (detail) setDetail(null);
 +    else go(origin.current);
    };
 -  const inTelegram = useTelegram(
 -    detail || page !== "Студия" ? back : undefined,
 +  const { host: inTelegram, nativeBack, user } = useTelegram(
-+    cancel ?? (detail || page === "Проекты" ? back : undefined),
++    cancel ?? (detail || page === "Проекты" || page==="Мой стиль" ? back : undefined),
    );
    function go(p: StudioPage) {
 -    if (page === "Студия") offset.current = scroll.current?.scrollTop ?? 0;
 +    if (!detail) offsets.current[page] = scroll.current?.scrollTop ?? 0;
-+    if (p === "Проекты" && page !== p) origin.current = page;
++    if ((p === "Проекты" || p==="Мой стиль") && page !== p) origin.current = page;
      setDetail(null);
      setError("");
      navigate(p);
@@ -10822,20 +10981,20 @@ index 8829538..8cacad7 100644
 +      Array.from(buttons ?? []).find(el => el.getAttribute("aria-label") === match)?.focus({ preventScroll: true });
 +      detailTrigger.current = null;
 +    }
-+  }, [page, detail]);
+   }, [page, detail]);
 +  useEffect(() => {
-+    if (!detail && page !== "Проекты") return;
++    if (!detail && page !== "Проекты" && page!=="Мой стиль") return;
 +    const dismiss = (event: KeyboardEvent) => { if (event.key === "Escape") back(); };
 +    window.addEventListener("keydown", dismiss);
 +    return () => window.removeEventListener("keydown", dismiss);
-   }, [page, detail]);
++  }, [page, detail, section]);
    async function add(f: File) {
 +    if (adding) return;
 +    setAdding(true);
      try {
        setError("");
        const row = newMaterial(f),
-@@ -220,22 +149,27 @@ export function StudioHome({
+@@ -220,22 +156,27 @@ export function StudioHome({
          view.release();
          throw e;
        }
@@ -10867,7 +11026,7 @@ index 8829538..8cacad7 100644
    const cards = (list: Project[]) => (
      <div className="ms-projects">
        {list.map((p) => {
-@@ -248,7 +182,7 @@ export function StudioHome({
+@@ -248,7 +189,7 @@ export function StudioHome({
              poster={p.poster}
              stamp={
                sample
@@ -10876,7 +11035,7 @@ index 8829538..8cacad7 100644
                  : !p.updated
                    ? "В работе"
                    : stamp.toLocaleTimeString("ru-RU", {
-@@ -258,7 +192,7 @@ export function StudioHome({
+@@ -258,7 +199,7 @@ export function StudioHome({
              }
              date={
                sample
@@ -10885,7 +11044,7 @@ index 8829538..8cacad7 100644
                  : p.updated
                    ? stamp.toLocaleDateString("ru-RU")
                    : ""
-@@ -275,17 +209,48 @@ export function StudioHome({
+@@ -275,26 +216,61 @@ export function StudioHome({
          <MaterialTile
            key={item.id}
            item={item}
@@ -10901,6 +11060,9 @@ index 8829538..8cacad7 100644
        ))}
      </div>
    );
++  if (page==="Мой стиль") return <PersonalStudio key={uid ?? "local"} memory={memory} save={saveStyle}
++    host={inTelegram} nativeBack={nativeBack} back={back} section={section} select={setSection}
++    fontAdded={fontAdded} materialRevision={materialRevision}/>;
 +  if (detail) return (
 +    <main className="ms-studio ms-viewer" data-telegram={inTelegram} aria-label="Просмотр материала">
 +      {!nativeBack && <Back onClick={back}/>}
@@ -10938,8 +11100,9 @@ index 8829538..8cacad7 100644
              <main className="ms-inset">
                <div className="ms-actions">
                  <StudioAction kind="upload" onClick={() => start("upload")} />
-@@ -293,8 +258,8 @@ export function StudioHome({
+                 <StudioAction kind="grade" onClick={() => start("grade")} />
                </div>
++              <StyleEntry memory={memory} materials={materials} open={()=>go("Мой стиль")}/>
                {work}
                <StudioSection kind="projects" onOpen={() => go("Проекты")}>
 -                {projects.length ? (
@@ -10949,7 +11112,7 @@ index 8829538..8cacad7 100644
                  ) : (
                    <p className="ms-empty">Здесь появятся твои ролики.</p>
                  )}
-@@ -304,7 +269,7 @@ export function StudioHome({
+@@ -304,7 +280,7 @@ export function StudioHome({
                    tiles(allMaterials.slice(0, 4))
                  ) : (
                    <p className="ms-empty">
@@ -10958,7 +11121,7 @@ index 8829538..8cacad7 100644
                    </p>
                  )}
                </StudioSection>
-@@ -312,64 +277,38 @@ export function StudioHome({
+@@ -312,64 +288,38 @@ export function StudioHome({
            </>
          ) : (
            <>
@@ -11455,14 +11618,13 @@ index 3b313aa..34f13b0 100644
  }
 diff --git a/frontend/src/studio/StyleMemory.tsx b/frontend/src/studio/StyleMemory.tsx
 new file mode 100644
-index 0000000..9aeec35
+index 0000000..39154e9
 --- /dev/null
 +++ b/frontend/src/studio/StyleMemory.tsx
-@@ -0,0 +1,48 @@
-+import { readPair } from "./word-memory";
+@@ -0,0 +1,54 @@
 +import { useState } from "react";
 +import { ChevronDown, Bookmark, TickSquare } from "react-iconly";
-+import { captureLook, readMemory, vocabulary, writeMemory, type Memory } from "./personal-style";
++import { captureLook, readMemory, vocabulary, vocabularyError, writeMemory, type Memory } from "./personal-style";
 +import type { Edit } from "./model";
 +import "./style-memory.css";
 +
@@ -11485,27 +11647,272 @@ index 0000000..9aeec35
 +
 +export function StyleMemory({memory,change,disabled,cloud}:{memory:Memory;change:(m:Memory)=>void;disabled:boolean;cloud:boolean}) {
 +  const {look,enabled}=memory;
-+  const terms=vocabulary(memory.vocabulary);
 +  const caption=look?.caption;
 +  return <details className="yc-rules ys-style">
 +    <summary>Мой стиль<span>{look ? enabled?"Включён":"Выключен" : "Словарь"}</span><ChevronDown label="" size={16}/></summary>
 +    {look ? <>
 +      <button type="button" role="switch" aria-checked={enabled} disabled={disabled}
 +        onClick={()=>change({...memory,enabled:!enabled})}>Применять мой стиль<i/></button>
-+      {caption && <p><b style={{background:caption.style.color}}/>{caption.style.font} · {caption.animation} · Высота от верха {Math.round(caption.pos.y)}%</p>}
++      {caption && <p><b style={{background:caption.style.color}}/>{caption.style.font.startsWith("StudioFont")?"Мой шрифт":caption.style.font} · {caption.animation} · Высота от верха {Math.round(caption.pos.y)}%</p>}
 +      {look.insert && <p>Вставки · Ширина до {Math.round(look.insert.width)}% · Центр {Math.round(look.insert.x)}%, {Math.round(look.insert.y)}%</p>}
 +      <button className="ys-reset" type="button" disabled={disabled}
 +        onClick={()=>change({...memory,look:undefined,enabled:false})}>Сбросить стиль</button>
-+    </> : <p>Нажми «Запомнить стиль» под черновиком или перед экспортом в редакторе. Сохранятся общее оформление субтитров и положение первой вставки</p>}
++    </> : <p>Настрой стиль на главной или нажми «Запомнить стиль» под черновиком</p>}
++    <StyleVocabulary value={memory.vocabulary} change={vocabulary=>change({...memory,vocabulary})} disabled={disabled} cloud={cloud}/>
++  </details>;
++}
++
++export function StyleVocabulary({value,change,disabled=false,cloud}:{value:string;change:(v:string)=>void;disabled?:boolean;cloud?:boolean}) {
++  const terms=vocabulary(value);
++  const error=vocabularyError(terms);
++  return <>
 +    <label>Словарь для субтитров
-+      <textarea disabled={disabled} rows={2} maxLength={1200} placeholder="YAPme, Figma, менторство" value={memory.vocabulary}
-+        onChange={e=>change({...memory,vocabulary:e.target.value})}/>
++      <textarea aria-label="Словарь для субтитров" disabled={disabled} rows={2} maxLength={1200} placeholder="YAPme, Figma, менторство" value={value} aria-invalid={!!error}
++        onChange={e=>change(e.target.value)}/>
 +    </label>
-+    <p>{terms.length>24||terms.some(t=>!readPair(t) && t.length>48) ? "До 24 слов или названий, каждое до 48 знаков" :
++    <p role={error?"alert":undefined}>{error ||
 +      "Имена и замены через запятую · "+terms.length+" из 24"}</p>
 +    <p>В чате можно написать «Замени блок на блог» и сохранить правку. Здесь она появится как «блок → блог»</p>
-+    <p>Настройки сохраняются на этом устройстве. {cloud?"Имена и названия передаются вместе с заданием в облако":"На устройстве словарь уточняет написание уже распознанных слов"}</p>
-+  </details>;
++    <p>Настройки сохраняются на этом устройстве. {cloud!==false?"При облачном монтаже имена и названия передаются вместе с заданием":"На устройстве словарь уточняет написание уже распознанных слов"}</p>
++  </>;
++}
+diff --git a/frontend/src/studio/StyleOptions.tsx b/frontend/src/studio/StyleOptions.tsx
+new file mode 100644
+index 0000000..1df43cf
+--- /dev/null
++++ b/frontend/src/studio/StyleOptions.tsx
+@@ -0,0 +1,148 @@
++import { useEffect, useRef, useState } from "react";
++import { Plus, Delete } from "react-iconly";
++import { Range } from "./Range";
++import { catalog } from "./FontPicker";
++import { TextIcon } from "./TextIcons";
++import { paintColor } from "./TextPaint";
++import { fontAccept, importLibraryFont, type LibraryFont } from "./library-fonts";
++import { type Appearance, type CaptionAppearance, type TextStyle } from "./layers";
++import { type PersonalStyle } from "./personal-style";
++
++type TypeProps = {style: TextStyle; change:(patch:Appearance)=>void};
++const builtIn=catalog.filter(font=>!font.local);
++export function fontName(family:string, library:LibraryFont[]) {
++  return [...library,...builtIn].find(f=>f.family===family)?.name ?? (family.startsWith("StudioFont")?"Мой шрифт":family);
++}
++
++export function ProfileFonts({style,change,library,added,loading,lock}:TypeProps & {
++  library:LibraryFont[];added:(font:LibraryFont)=>void;loading:boolean;lock:(value:boolean)=>void
++}) {
++  const input=useRef<HTMLInputElement>(null);
++  const [notice,setNotice]=useState("");
++  const alive=useRef(true);
++  useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
++  async function upload(file:File) {
++    lock(true);
++    setNotice("");
++    try {
++      const font=await importLibraryFont(file);
++      added(font);
++      if (alive.current) change({style:{font:font.family}});
++    } catch (e) {
++      if (alive.current) setNotice(e instanceof Error?e.message:"Не удалось добавить шрифт");
++    } finally { if (alive.current) lock(false); }
++  }
++  const options=[...library,...builtIn];
++  return <>
++    <div className="yl-inline">
++      <div className="yl-tools">
++        <button aria-pressed={style.bold} aria-label="Жирный" onClick={()=>change({style:{bold:!style.bold}})}><TextIcon name="bold"/></button>
++        <button aria-pressed={style.italic} aria-label="Курсив" onClick={()=>change({style:{italic:!style.italic}})}><TextIcon name="italic"/></button>
++      </div>
++      <input type="file" ref={input} hidden accept={fontAccept} aria-label="Файл шрифта" onChange={e=>{
++        const file=e.target.files?.[0]; e.target.value=""; if (file) void upload(file);
++      }}/>
++      <button className="yl-action" disabled={loading} onClick={()=>input.current?.click()}>
++        <Plus size={19} set="bold" label=""/>{loading?"Добавляем…":"Добавить шрифт"}
++      </button>
++    </div>
++    {notice && <p role="alert">{notice}</p>}
++    <Range title="Размер текста" min={2} max={18} step={.1} value={style.size} set={size=>change({style:{size}})}/>
++    <div className="me-font-grid" role="group" aria-label="Гарнитура">
++      {options.map(f=><button key={f.family} aria-label={f.name} aria-pressed={style.font===f.family}
++        disabled={loading} style={{fontFamily:JSON.stringify(f.family)+", sans-serif"}} onClick={()=>change({style:{font:f.family}})}>
++        <span>{f.name}</span>
++      </button>)}
++    </div>
++    <p>Добавленные шрифты остаются в библиотеке</p>
++  </>;
++}
++
++const channels={color:"Текст",highlight:"Акцент",background:"Фон",strokeColor:"Обводка",shadowColor:"Тень"};
++type Channel=keyof typeof channels;
++const tones=["#ffffff","#121212","#ffe46b","#ff887b","#ff91cb","#bfa9ff","#87d5ff","#86e4aa"];
++export function ProfileColors({style,change,palette,savePalette,invalid}:TypeProps & {
++  palette:string[];savePalette:(colors:string[])=>void;invalid:(value:boolean)=>void;
++}) {
++  const [channel,select]=useState<Channel>("color");
++  const [typed,type]=useState<string>();
++  const current=channel==="strokeColor"?(style.outline?style.strokeColor??"#121212":"transparent"):
++    style[channel] ?? (channel==="highlight"?"#ffe46b":"transparent");
++  const color=current.toLowerCase();
++  const custom=palette.includes(color);
++  function paint(value:string) {
++    type(undefined); invalid(false);
++    change(channel==="highlight"?{style:{highlight:value==="transparent"?undefined:value}}:paintColor(channel,value));
++  }
++  return <>
++    <div className="yl-channels" role="group" aria-label="Элемент оформления">
++      {(Object.keys(channels) as Channel[]).map(id=><button key={id} aria-pressed={id===channel}
++        onClick={()=>{type(undefined); invalid(false);select(id);}}>{channels[id]}</button>)}
++    </div>
++    <div className="yl-swatches" role="group" aria-label="Палитра">
++      {channel!=="color" && channel!=="highlight" && <button aria-label="Без цвета" aria-pressed={color==="transparent"}
++        onClick={()=>paint("transparent")}><TextIcon name="none"/></button>}
++      {[...new Set([...palette,...tones])].map(hex=>
++        <button key={hex} aria-label={hex} aria-pressed={color===hex} onClick={()=>paint(hex)}>
++          <i style={{background:hex}}/>
++        </button>)}
++    </div>
++    <div className="yl-hex">
++      <label style={{background:color}}>
++        <input aria-label="Свой цвет" type="color" value={color==="transparent"?"#ffffff":color} onChange={e=>paint(e.target.value)}/>
++      </label>
++      <input aria-label="Код цвета HEX" spellCheck={false} autoComplete="off" autoCapitalize="characters"
++        maxLength={7} placeholder="Нет" value={typed ?? (color==="transparent"?"":color.toUpperCase())}
++        onFocus={e=>e.target.select()} onChange={e=>{
++          const v=e.target.value.replace(/^#/,"");
++          if (/^[0-9a-f]{6}$/i.test(v)) paint("#"+v.toLowerCase());
++          else {type(e.target.value);invalid(true);}
++        }}/>
++      <button className="yl-action" aria-label={custom?"Убрать из палитры":"Добавить в палитру"}
++        disabled={color==="transparent" || typed!==undefined || (!custom && palette.length>=12)}
++        onClick={()=>savePalette(custom?palette.filter(c=>c!==color):[...palette,color])}>
++        {custom?<Delete label="" set="bold" size={18}/>:<Plus label="" set="bold" size={18}/>}
++        {custom?"Убрать":"В палитру"}
++      </button>
++    </div>
++    {typed!==undefined ? <p role="alert">Укажи шесть знаков, например #FFA744</p>
++      : palette.length>=12 && !custom ? <p>В палитре уже 12 цветов. Выбери один из них, чтобы убрать</p>
++      : channel==="highlight" && <p>Акцент выделяет слова в «Караоке» и суммы в инфографике</p>}
++    {channel==="strokeColor" && <Range title="Толщина обводки" min={1} max={40} step={.5} value={style.strokeWidth??9.5}
++      set={strokeWidth=>change({style:{strokeWidth,outline:true}})}/>}
++  </>;
++}
++
++type Insert=NonNullable<PersonalStyle["insert"]>;
++export const sampleInsert:Insert={x:50,y:24,width:58};
++export function ProfilePosition({caption,change,media,insert,setInsert}:{
++  caption:CaptionAppearance;change:(patch:Appearance)=>void;media:boolean;insert?:Insert;setInsert:(next?:Insert)=>void;
++}) {
++  const {x,y,width}=media ? insert??sampleInsert : {...caption.pos,width:caption.width};
++  const patch=(delta:Partial<Insert>)=>{
++    const {width:next,...pos}={x,y,width,...delta};
++    if (media) setInsert({...pos,width:next});
++    else if (delta.width!==undefined) change({pos:{...pos,x:Math.max(next/2,Math.min(100-next/2,pos.x))},width:next});
++    else change({pos,width:Math.min(next,2*pos.x,2*(100-pos.x))});
++  };
++  return <>
++    <div className="yl-inline">
++      {media ? <button className="yl-auto" role="switch" aria-checked={!insert} onClick={()=>setInsert(insert?undefined:sampleInsert)}>
++        Подобрать автоматически<i/>
++      </button> : <>
++        <div className="yl-tools" role="group" aria-label="Выравнивание текста">
++          {([["left","align-left","По левому краю"],["center","align-center","По центру"],["right","align-right","По правому краю"]] as const)
++            .map(([align,icon,label])=><button key={align} aria-pressed={caption.style.align===align} aria-label={label}
++              onClick={()=>change({style:{align}})}><TextIcon name={icon}/></button>)}
++        </div>
++        <button className="yl-action" onClick={()=>patch({x:50,y:79,width:84})}>Сбросить</button>
++      </>}
++    </div>
++    {(!media || insert) && <>
++      <Range title="По горизонтали" min={media?5:18} max={media?95:82} value={x} set={x=>patch({x})}/>
++      <Range title="По вертикали" min={7} max={media?80:93} value={y} set={y=>patch({y})}/>
++      <Range title={media?"Ширина вставки":"Ширина текста"} min={media?8:28} max={media?90:100} value={width} set={width=>patch({width})}/>
++    </>}
++    <p>{media ? "Положение зависит от пропорций файла. Если вставка закроет субтитры, сдвинем её" : "Текст можно передвинуть пальцем на превью"}</p>
++  </>;
++}
+diff --git a/frontend/src/studio/StylePreview.tsx b/frontend/src/studio/StylePreview.tsx
+new file mode 100644
+index 0000000..d476338
+--- /dev/null
++++ b/frontend/src/studio/StylePreview.tsx
+@@ -0,0 +1,78 @@
++import { useEffect, useMemo, useRef } from "react";
++import { Play } from "react-iconly";
++import portrait from "../editor-kit/studio/assets/portrait.jpg";
++import example from "./assets/hero.webp";
++import { makeLayer, type CaptionAppearance } from "./layers";
++import { type PersonalStyle } from "./personal-style";
++import { previewInsert } from "./material-placement";
++import { drawText } from "./layer-render";
++import { textFrame } from "./caption-motion";
++import { subscribe, useSpecimenPlayback } from "./TextSpecimen";
++import { clamp, type Position } from "./model";
++
++export function StylePreview({caption,insert,showInsert,move}:{
++  caption:CaptionAppearance;insert?:PersonalStyle["insert"];showInsert:boolean;move?:(pos:Position)=>void;
++}) {
++  const ref=useRef<HTMLCanvasElement>(null);
++  const drag=useRef<{id:number;dx:number;dy:number} | undefined>(undefined);
++  const {playing,toggle}=useSpecimenPlayback();
++  const layer=useMemo(()=>({...makeLayer("caption",0,2.4),...caption,text:"Всё начинается\nс идеи"}),[caption]);
++  const animation=caption.animation ?? "Без анимации";
++  const moving=animation!=="Без анимации" && !move;
++  const placement=showInsert ? previewInsert(caption.pos.y,caption.style.size,insert) : undefined;
++  const origin=placement?.pos ?? caption.pos;
++  const clock=useRef(1.35);
++  useEffect(()=>{
++    const canvas=ref.current, ctx=canvas?.getContext("2d");
++    if (!canvas || !ctx) return;
++    let active=true;
++    function paint(t:number) {
++      if (!active || !ctx || !canvas) return;
++      clock.current=t;
++      const {width:w,height:h}=canvas;
++      ctx.clearRect(0,0,w,h);
++      ctx.save();
++      ctx.translate(caption.pos.x*w/100,caption.pos.y*h/100);
++      ctx.rotate(caption.angle*Math.PI/180);
++      ctx.globalAlpha=caption.opacity;
++      drawText(ctx,layer,w*caption.width/100,textFrame(layer,animation,t,undefined,!!move),t/layer.end);
++      ctx.restore();
++    }
++    const start=performance.now();
++    paint(moving && playing ? 0 : 1.35);
++    const font=caption.style;
++    void document.fonts.load((font.italic?"italic ":"")+(font.bold?"700 ":"400 ")+"24px "+JSON.stringify(font.font),layer.text)
++      .then(()=>paint(clock.current)).catch(()=>{});
++    document.fonts.addEventListener("loadingdone",refresh);
++    function refresh(){paint(clock.current);}
++    const stop=moving && playing ? subscribe(now=>paint(((now-start)/1000)%layer.end)) : undefined;
++    return ()=>{active=false;stop?.();document.fonts.removeEventListener("loadingdone",refresh);};
++  },[caption,layer,animation,moving,playing,move]);
++  return <div className="yl-screen">
++    <div className="yl-film" data-touch={!!move}
++      onPointerDown={e=>{
++        if (!move || !e.isPrimary || e.button!==0) return;
++        const r=e.currentTarget.getBoundingClientRect();
++        drag.current={id:e.pointerId,dx:origin.x-100*(e.clientX-r.left)/r.width,dy:origin.y-100*(e.clientY-r.top)/r.height};
++        e.currentTarget.setPointerCapture(e.pointerId);
++      }}
++      onPointerMove={e=>{
++        const d=drag.current;
++        if (!move || d?.id!==e.pointerId) return;
++        const r=e.currentTarget.getBoundingClientRect();
++        const x=100*(e.clientX-r.left)/r.width+d.dx;
++        const y=100*(e.clientY-r.top)/r.height+d.dy;
++        move({x:Math.abs(x-50)<2?50:clamp(Math.round(x),5,95),y:clamp(Math.round(y),7,showInsert?80:93)});
++      }}
++      onLostPointerCapture={()=>{drag.current=undefined;}}>
++      <img className="yl-portrait" src={portrait} draggable="false" alt=""/>
++      {placement && <img className="yl-example" src={example} alt="Пример вставки" draggable="false"
++        style={{left:placement.pos.x+"%",top:placement.pos.y+"%",width:placement.width+"%"}}/>}
++      <canvas ref={ref} width={540} height={960} aria-label="Пример субтитров «Всё начинается с идеи»"/>
++    </div>
++    {moving && <button className="yl-pause" type="button" onClick={toggle}
++      aria-label={playing?"Остановить анимацию":"Воспроизвести анимацию"}>
++      {playing?<i className="mp-pause"/>:<Play set="bold" label="" size={18}/>}
++    </button>}
++  </div>;
 +}
 diff --git a/frontend/src/studio/TextIcons.tsx b/frontend/src/studio/TextIcons.tsx
 new file mode 100644
@@ -11716,10 +12123,10 @@ index 0000000..dd078e3
 +}
 diff --git a/frontend/src/studio/TextSpecimen.tsx b/frontend/src/studio/TextSpecimen.tsx
 new file mode 100644
-index 0000000..3306d77
+index 0000000..0d298e4
 --- /dev/null
 +++ b/frontend/src/studio/TextSpecimen.tsx
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,93 @@
 +import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 +import { Play } from "react-iconly";
 +import { makeLayer, type TextStyle } from "./layers";
@@ -11738,6 +12145,8 @@ index 0000000..3306d77
 +  }, []);
 +  return <Playback.Provider value={{ playing, toggle: () => setPlaying(on => !on) }}>{children}</Playback.Provider>;
 +}
++
++export const useSpecimenPlayback = () => useContext(Playback);
 +
 +export function SpecimenToggle() {
 +  const { playing, toggle } = useContext(Playback);
@@ -11761,7 +12170,7 @@ index 0000000..3306d77
 +    timer = undefined;
 +  }
 +}
-+function subscribe(paint: (now: number) => void) {
++export function subscribe(paint: (now: number) => void) {
 +  if (!painters.size) document.addEventListener("visibilitychange", updateClock);
 +  painters.add(paint);
 +  updateClock();
@@ -14662,10 +15071,11 @@ index 0000000..1a42680
 +.yc-compose .yc-hint {overflow-wrap:anywhere}
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..304f407
+index 0000000..e94b932
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,238 @@
++import type { PersonalStyle } from "./personal-style";
 +import type { CaptionCorrection } from "./caption-corrections";
 +import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +import type { PlanAsset } from "./plan-assets";
@@ -14833,13 +15243,35 @@ index 0000000..304f407
 +
 +type CloudPlan = Awaited<ReturnType<typeof planMontage>> & { placements?: {asset:number; cue:number}[]; corrections?: CaptionCorrection[] };
 +
++// A saved style can contain custom font names and device-local metadata.
++// Build the wire representation from primitives, never from a layer spread.
++export function planStyle(look?:PersonalStyle) {
++  function box(pos:{x:number;y:number}|undefined, width:number|undefined) {
++    if (!pos || ![pos.x,pos.y].every(n=>Number.isFinite(n) && n>=0 && n<=100)
++        || width===undefined || !Number.isFinite(width) || width<8 || width>100) return;
++    return {x:Math.round(pos.x),y:Math.round(pos.y),width:Math.round(width)};
++  }
++  const color = (value?:string) => typeof value==="string" && /^#[0-9a-f]{6}$/i.test(value)
++    ? value.toLowerCase() : undefined;
++  const c=look?.caption, s=c?.style;
++  const position=box(c?.pos,c?.width);
++  const caption=c && s && position ? {
++    ...position, animated:!!c.animation && c.animation!=="Без анимации",
++    textColor:color(s.color), accentColor:color(s.highlight),
++    background:s.background==="transparent" ? "transparent" : color(s.background),
++  } : undefined;
++  const insert=box(look?.insert,look?.insert?.width);
++  return caption || insert ? {caption,insert} : undefined;
++}
++
 +export async function aiPlan(style:string, cues:{text?:string}[], brief:string, signal:AbortSignal,
-+  model?:string, assets?:PlanAsset[], retry = false, glossary:string[] = []):Promise<CloudPlan> {
++  model?:string, assets?:PlanAsset[], retry = false, glossary:string[] = [], look?:PersonalStyle):Promise<CloudPlan> {
 +  const terms = glossary.slice(0,24).map(v=>v.trim().slice(0,48)).filter(Boolean);
 +  const selected = assets?.slice(0,MAX_PROJECT_MATERIALS).map(({ label, image }) => ({ label, image }));
 +  const result = await request<CloudPlan>("plan", {
 +    style, brief, model, retry: retry || undefined, cues:cues.map(c => (c.text || "").trim()),
 +    assets:selected?.length ? selected : undefined, glossary:terms.length ? terms : undefined,
++    visualStyle:planStyle(look),
 +  },signal);
 +  if (!Array.isArray(result?.scores) || result.scores.length !== cues.length)
 +    throw new PlanError("План монтажа не соответствует расшифровке");
@@ -16826,7 +17258,7 @@ index baf2d16..e8ecc1b 100644
    }
  }
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..2f2bd66 100644
+index 9b0b1c5..486aa7e 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,9 @@
@@ -16980,7 +17412,7 @@ index 9b0b1c5..2f2bd66 100644
    const style = l.style,
      fs = (ctx.canvas.width * style.size) / 100;
    ctx.font =
-@@ -187,55 +202,89 @@ function drawText(
+@@ -187,55 +202,94 @@ function drawText(
      "px " +
      JSON.stringify(style.font) +
      ", sans-serif";
@@ -17092,6 +17524,11 @@ index 9b0b1c5..2f2bd66 100644
    return [boxW, boxH];
  }
 +export async function loadSceneFonts(p: Project, layers: Layer[]) {
++  const families=layers.filter(l=>!l.hidden && (l.kind==="caption" || l.kind==="text")).map(l=>l.style.font);
++  if (families.some(f=>f.startsWith("StudioFont"))) {
++    const {ensureLibraryFonts}=await import("./library-fonts");
++    await ensureLibraryFonts(families);
++  }
 +  if (p.edit.clips.some(c=>c.motion)) await titleFonts();
 +  const typefaces = new Map<string, string>();
 +  for (const layer of layers) {
@@ -17105,7 +17542,7 @@ index 9b0b1c5..2f2bd66 100644
  export function paintScene(
    ctx: CanvasRenderingContext2D,
    p: Project,
-@@ -246,12 +295,29 @@ export function paintScene(
+@@ -246,12 +300,29 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -17140,7 +17577,7 @@ index 9b0b1c5..2f2bd66 100644
      dw = video.videoWidth * factor,
      dh = video.videoHeight * factor;
    const frame = e.gradePlan
-@@ -260,67 +326,109 @@ export function paintScene(
+@@ -260,67 +331,109 @@ export function paintScene(
    ctx.save();
    ctx.fillStyle = "#101010";
    ctx.fillRect(0, 0, w, h);
@@ -17295,7 +17732,7 @@ index 9b0b1c5..2f2bd66 100644
    return bounds;
  }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..4d7826c 100644
+index 897144b..83ac9c7 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
 @@ -1,5 +1,6 @@
@@ -17377,7 +17814,7 @@ index 897144b..4d7826c 100644
 +  };
 +}
 +
-+function withAppearance<T extends CaptionAppearance>(base: T, changes: Appearance): T {
++export function withAppearance<T extends CaptionAppearance>(base: T, changes: Appearance): T {
 +  const { pos, style, ...properties } = changes;
 +  return {
 +    ...base, ...properties,
@@ -17570,15 +18007,145 @@ index 897144b..4d7826c 100644
    const next = [...layers];
    next.splice(
      index,
+diff --git a/frontend/src/studio/library-fonts.ts b/frontend/src/studio/library-fonts.ts
+new file mode 100644
+index 0000000..7174702
+--- /dev/null
++++ b/frontend/src/studio/library-fonts.ts
+@@ -0,0 +1,124 @@
++import { listMaterials, materialsPartition, newMaterial, storeMaterial } from "./studio-materials";
++
++export type LibraryFont = { name: string; family: string };
++export const fontAccept = ".ttf,.otf,.woff,.woff2";
++
++type Item = Awaited<ReturnType<typeof listMaterials>>[number];
++const familyOf = (item: Item) => "StudioFont" + item.id.replace(/-/g, "");
++const describe = (item: Item): LibraryFont => ({ name: item.name, family: familyOf(item) });
++const invalid = "Не удалось открыть шрифт. Выбери TTF, OTF, WOFF или WOFF2 до 12 МБ";
++const missing = "Шрифт не найден в библиотеке. Проверь синхронизацию или выбери другой шрифт";
++
++// A tile in the library owns its preview URL for just one mount. Canvas text
++// needs a separate, byte-backed face which survives navigation and export.
++// CSS FontFaceSet.check() returns true for unknown families via fallbacks.
++const faces = new Map<string, Promise<FontFace>>();
++let owner = "";
++function currentOwner() {
++  const part = materialsPartition();
++  if (owner !== part) {
++    for (const task of faces.values()) void task.then(face => document.fonts.delete(face), () => {});
++    faces.clear();
++    owner = part;
++  }
++  return part;
++}
++function assertOwner(part: string) {
++  if (part !== materialsPartition()) throw Error("Аккаунт изменился. Открой библиотеку заново");
++}
++
++async function register(item: Item, part: string) {
++  assertOwner(part);
++  const family = familyOf(item);
++  let task = faces.get(family);
++  if (!task) {
++    task = item.file.arrayBuffer().then(bytes => new FontFace(family, bytes).load());
++    faces.set(family, task);
++  }
++  try {
++    const face = await task;
++    assertOwner(part);
++    document.fonts.add(face);
++    return face;
++  } catch {
++    if (faces.get(family) === task) faces.delete(family);
++    throw Error(invalid);
++  }
++}
++
++async function items(part: string) {
++  const rows = await listMaterials(part);
++  assertOwner(part);
++  return rows.filter(item => item.kind === "font");
++}
++
++// A corrupt entry should not hide the rest of the user's collection.
++export async function listLibraryFonts(): Promise<LibraryFont[]> {
++  const part = currentOwner();
++  const result: LibraryFont[] = [];
++  for (const item of await items(part)) {
++    try {
++      await register(item, part);
++      result.push(describe(item));
++    } catch { assertOwner(part); }
++  }
++  return result;
++}
++
++export async function importLibraryFont(file: File, name?: string): Promise<LibraryFont> {
++  const part = currentOwner();
++  const item = newMaterial(file);
++  if (item.kind !== "font") throw Error(invalid);
++  item.name = name?.trim() || item.name.trim() || "Мой шрифт";
++  // A second selection of the same file should retain the family stored in
++  // existing projects. Names and lengths alone can't identify the actual face.
++  const possible = (await items(part)).filter(row => row.file.size === file.size);
++  if (possible.length) {
++    const bytes = new Uint8Array(await file.arrayBuffer());
++    for (const row of possible) {
++      const prior = new Uint8Array(await row.file.arrayBuffer());
++      if (bytes.every((byte, i) => byte === prior[i])) {
++        await register(row, part);
++        return describe(row);
++      }
++    }
++  }
++  const face = await register(item, part);
++  try {
++    assertOwner(part);
++    await storeMaterial(item);
++    assertOwner(part);
++    return describe(item);
++  } catch {
++    document.fonts.delete(face);
++    faces.delete(familyOf(item));
++    throw Error("Не удалось сохранить шрифт. Проверь свободное место");
++  }
++}
++
++// Load only uploaded fonts used by visible text. Standard device fonts do
++// not need an IndexedDB lookup. A remote draft may already own the face.
++export async function ensureLibraryFonts(families: Iterable<string>): Promise<void> {
++  const part = currentOwner();
++  const wanted = new Set([...families].filter(f => f.startsWith("StudioFont")));
++  if (!wanted.size) return;
++  for (const family of wanted) {
++    const task = faces.get(family);
++    if (!task) continue;
++    const face = await task;
++    assertOwner(part);
++    document.fonts.add(face);
++    wanted.delete(family);
++  }
++  if (!wanted.size) return;
++  for (const item of await items(part)) {
++    if (!wanted.delete(familyOf(item))) continue;
++    await register(item, part);
++  }
++  if (wanted.size) {
++    document.fonts.forEach(face => {
++      if (face.status === "loaded") wanted.delete(face.family.replace(/^["']|["']$/g, ""));
++    });
++    if (wanted.size) throw Error(missing);
++  }
++}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..6ef81e4 100644
+index 7d7b963..cbdc55c 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,45 @@
 -import { useEffect, useRef, useState } from "react";
 +import { readPair, wordRequest } from "./word-memory";
 +import { alternative,previewVersion,type Variant } from "./draft-version";
-+import { readMemory,writeMemory,vocabulary,savePair,substitutions,type Memory } from "./personal-style";
++import { readMemory,writeMemory,vocabulary,vocabularyError,savePair,substitutions,type Memory } from "./personal-style";
 +import { StyleMemory, RememberStyle } from "./StyleMemory";
 +import { MontageLoading } from "./MontageLoading";
 +import { DraftChat, frameRequest } from "./DraftChat";
@@ -17615,7 +18182,7 @@ index 7d7b963..6ef81e4 100644
 +import { defaultExport } from "./export-settings";
 +import { ExportRow } from "./ExportOptions";
 +import { autoGrade } from "./grade-flow";
-+import { aiStatus, aiSpeech, aiPlan, aiGrade, PlanError } from "./cloud-ai";
++import { aiStatus, aiSpeech, planStyle, aiPlan, aiGrade, PlanError } from "./cloud-ai";
 +import { gradeKey } from "./grade-profile";
 +import { MontagePicker } from "./MontagePicker";
 +import { MontageResult, type Movie } from "./MontageResult";
@@ -17734,7 +18301,7 @@ index 7d7b963..6ef81e4 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +354,239 @@ function App() {
+@@ -280,31 +354,242 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -17762,10 +18329,12 @@ index 7d7b963..6ef81e4 100644
 +  }, [signingIn, authError]);
 +  const owner = account?.uid ?? cloudUid ?? undefined;
 +  const [memory,setMemory]=useState<Memory>(()=>readMemory(owner));
++  // The editor and the draft can save a look independently of the setup form.
++  useEffect(()=>{ if (stage==="home") setMemory(readMemory(owner)); },[stage,owner]);
 +  const entriesInMemory=vocabulary(memory.vocabulary);
 +  const replacements=substitutions(entriesInMemory);
 +  const glossary=entriesInMemory.filter(term=>!readPair(term));
-+  const invalidTerms=entriesInMemory.length>24 || glossary.some(term=>term.length>48 || /→|->/.test(term));
++  const invalidTerms=!!vocabularyError(entriesInMemory);
 +  const look = memory.enabled ? memory.look : undefined;
 +  function changeMemory(next:Memory) {
 +    setMemory(next);
@@ -17857,6 +18426,7 @@ index 7d7b963..6ef81e4 100644
 +    const allowGrade = !!availableModels?.grade && rules.grade;
 +    const sharedData = [
 +      allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && !!brief.text.trim() && "пожелания", allowPlan && !!glossary.length && "словарь",
++      allowPlan && !!planStyle(look) && "параметры стиля",
 +      allowPlan && chat && !!brief.materialIds.length && "миниатюры и подписи выбранных вставок",
 +      allowGrade && "замеры цвета",
 +    ].filter(Boolean).join(", ");
@@ -17980,7 +18550,7 @@ index 7d7b963..6ef81e4 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +594,18 @@ function App() {
+@@ -312,16 +597,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -18001,7 +18571,7 @@ index 7d7b963..6ef81e4 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +615,12 @@ function App() {
+@@ -331,11 +618,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -18015,7 +18585,7 @@ index 7d7b963..6ef81e4 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +635,10 @@ function App() {
+@@ -350,9 +638,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -18029,7 +18599,7 @@ index 7d7b963..6ef81e4 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +655,28 @@ function App() {
+@@ -369,8 +658,28 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -18058,7 +18628,7 @@ index 7d7b963..6ef81e4 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +698,31 @@ function App() {
+@@ -392,35 +701,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -18111,7 +18681,7 @@ index 7d7b963..6ef81e4 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +738,406 @@ function App() {
+@@ -436,102 +741,406 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -18146,16 +18716,18 @@ index 7d7b963..6ef81e4 100644
      } finally {
 -      setBusy(false);
 +      if (localRun.current === controller) { localRun.current = null; setBusy(false); }
-+    }
-+  }
+     }
+   }
+-  async function apply() {
+-    if (!pending || busy) return;
 +  async function approve(p:Project) {
 +    if (busy || localRun.current) return;
 +    const controller = new AbortController();
 +    localRun.current = controller;
-+    setBusy(true);
+     setBusy(true);
 +    if (stage==="board") track("draft_confirm",mode);
 +    // The diagnostic on the board relates to planning, not the MP4 export.
-+    say("");
+     say("");
 +    try { await deliver(p,controller); }
 +    finally {
 +      if (localRun.current === controller) {
@@ -18265,13 +18837,11 @@ index 7d7b963..6ef81e4 100644
 +      reviseFrame(edit,shot,single[2]);
 +      setCorrection("");
 +      return;
-     }
++    }
 +    if (!model && !supportedLocally(command))
 +      return say("На устройстве можно изменить паузы, зум, вставки и субтитры. Попробуй «Сделай текст крупнее»");
 +    void apply({command});
-   }
--  async function apply() {
--    if (!pending || busy) return;
++  }
 +
 +  async function apply(options:{command?:string; retry?:boolean}={}) {
 +    const {command,retry} = options;
@@ -18299,8 +18869,8 @@ index 7d7b963..6ef81e4 100644
 +    if ((refining || command) && chat) track("chat_revision",mode);
 +    setPreparingFrames(false);
 +    setStep(retry ? "Обновляем план…" : command ? "Вносим правки…" : "Готовим монтаж…");
-     setBusy(true);
-     say("");
++    setBusy(true);
++    say("");
 +    const controller = new AbortController();
 +    localRun.current = controller;
 +    let notice = "";
@@ -18446,7 +19016,7 @@ index 7d7b963..6ef81e4 100644
 +      const { edit, analysis, usedMaterialIds } = await finishMontage(p, montageStyle, controller.signal, setStep, base,
 +        usePolza && allowPlan ? async (cues,media) => {
 +          if (p.remote) return api.planMontage(p.id, montageStyle, cues, controller.signal, brief.text);
-+          const key = JSON.stringify([p.id,model,montageStyle,brief,cues.map(c=>c.text),media.map(m=>m.id),glossary]);
++          const key = JSON.stringify([p.id,model,montageStyle,brief,cues.map(c=>c.text),media.map(m=>m.id),glossary,planStyle(look)]);
 +          if (lastPlan.current?.key===key) return lastPlan.current.data;
 +          const prior = retry ? board?.retry : undefined;
 +          const assets = prior?.assets ?? await planAssets(media,brief.materialLabels ?? {},controller.signal);
@@ -18454,7 +19024,7 @@ index 7d7b963..6ef81e4 100644
 +            if (retry && prior?.key !== key) throw Error("Задание изменилось. Отправь новую правку");
 +            if (rules.grade && p.file && previousColor?.sourceKey!==gradeKey(p) && !instructions(brief).restoreTail)
 +              measuring = measure({...p}).catch(()=>undefined);
-+            const data = await aiPlan(montageStyle,cues,brief.text,controller.signal,model || undefined,assets,retry,glossary);
++            const data = await aiPlan(montageStyle,cues,brief.text,controller.signal,model || undefined,assets,retry,glossary,look);
 +            controller.signal.throwIfAborted();
 +            lastPlan.current = {key,data};
 +            return data;
@@ -18571,7 +19141,7 @@ index 7d7b963..6ef81e4 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1153,30 @@ function App() {
+@@ -547,14 +1156,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -18604,7 +19174,7 @@ index 7d7b963..6ef81e4 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1184,11 @@ function App() {
+@@ -562,10 +1187,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -18617,7 +19187,7 @@ index 7d7b963..6ef81e4 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1198,29 @@ function App() {
+@@ -575,21 +1201,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -18650,7 +19220,7 @@ index 7d7b963..6ef81e4 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1229,87 @@ function App() {
+@@ -598,29 +1232,87 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -18751,7 +19321,7 @@ index 7d7b963..6ef81e4 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1329,16 @@ function App() {
+@@ -640,13 +1332,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -18769,7 +19339,7 @@ index 7d7b963..6ef81e4 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1349,22 @@ function App() {
+@@ -657,13 +1352,29 @@ function App() {
              {message} ×
            </button>
          )}
@@ -18780,6 +19350,13 @@ index 7d7b963..6ef81e4 100644
      return (
        <StudioHome
 +        origin={projectOrigin}
++        memory={memory}
++        saveStyle={next=>{
++          if (!writeMemory(owner,next)) return false;
++          setMemory(next);
++          return true;
++        }}
++        fontAdded={()=>setMaterialRevision(n=>n+1)}
 +        uid={owner}
 +        guest={guest}
 +        sync={cloudUid ? { enabled: sync, toggle: toggleCloud, refresh: () => imported(n => n + 1) } : undefined}
@@ -18794,7 +19371,7 @@ index 7d7b963..6ef81e4 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1398,104 @@ function App() {
+@@ -697,94 +1408,104 @@ function App() {
              </button>
            ))}
          start={start}
@@ -19118,10 +19695,10 @@ index 0000000..37e88c6
 +export const MATERIAL_LIMIT_NOTICE = `Можно добавить до ${MAX_PROJECT_MATERIALS} вставок`;
 diff --git a/frontend/src/studio/material-placement.ts b/frontend/src/studio/material-placement.ts
 new file mode 100644
-index 0000000..049a355
+index 0000000..eb0bb31
 --- /dev/null
 +++ b/frontend/src/studio/material-placement.ts
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,344 @@
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import { clamp, frameDuration, type Edit } from "./model";
 +import type { Meaning } from "./motion-profiles";
@@ -19201,7 +19778,7 @@ index 0000000..049a355
 +
 +// Subtract every visible caption band during the insert, including template
 +// titles that move to a different edge of the frame on the next phrase.
-+function layout(item: Sized | undefined, document: boolean, sticker: boolean, index: number,
++function layout(item: Pick<Sized,"aspect"|"kind"> | undefined, document: boolean, sticker: boolean, index: number,
 +  bands: CaptionBand[], from:number, to:number, saved?:PlacementStyle) {
 +  let free: Window[] = [[7,80]];
 +  for (const {range:[a,b],band} of bands) {
@@ -19226,8 +19803,19 @@ index 0000000..049a355
 +  const width = Math.min(document ? 86 : sticker ? 30 : 74, (hi-lo)*16/9*ratio);
 +  if (width < 8) return;
 +  const half = width * 9 / 16 / ratio / 2;
-+  const y = sticker ? (lo < 10 ? lo + half + 4 : hi - half - 4) : (lo+hi)/2;
++  // Keep small landscape inserts near the top edge of the free band
++  // so the centre of a talking-head shot stays visible.
++  const y = sticker ? (lo < 10 ? lo + half + 4 : hi - half - 4) :
++    ratio>=1.35 && lo<10 ? lo+half+1 : (lo+hi)/2;
 +  return {width, pos:{x:sticker ? index%2 ? 26 : 74 : 50, y:clamp(y,lo+half,hi-half)}};
++}
++
++// The profile displays a landscape example. Use the same safe bounds and
++// caption clearance as the real inserts, whose aspect ratios may differ.
++export function previewInsert(y:number, size:number, saved?:PlacementStyle) {
++  const pad=clamp(size*1.65,10,22);
++  return layout({kind:"image",aspect:1.55},false,false,0,
++    [{range:[0,1],band:[y-pad,y+pad]}],0,1,saved);
 +}
 +
 +const screenshot = /скрин|сним[а-я]+ экрана|screenshot|screen[ ._-]*capture|screen[ ._-]*shot|макет|интерфейс|figma|фигм/iu;
@@ -20241,10 +20829,10 @@ index 2fdf456..7490e71 100644
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage-styles.ts b/frontend/src/studio/montage-styles.ts
 new file mode 100644
-index 0000000..863ac29
+index 0000000..6ac24ac
 --- /dev/null
 +++ b/frontend/src/studio/montage-styles.ts
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,337 @@
 +import { replaceWords, type WordChange } from "./word-memory";
 +import { styleCaptions, type PersonalStyle } from "./personal-style";
 +import { metric, factCue } from "./quantity";
@@ -20417,11 +21005,11 @@ index 0000000..863ac29
 +
 +function applyBrief(
 +  edit: Edit, mode: MontageStyle, cues: Layer[], scores: Score[], brief: Brief, d: Intent, materials: VisualMaterial[],
-+  original: Set<string>, placements?: Placement[], saved?: PersonalStyle["insert"],
++  original: Set<string>, placements?: Placement[], look?: PersonalStyle,
 +): Edit {
 +  const timeline = sequence(edit.clips);
 +  const duration = timeline.at(-1)?.end ?? 0;
-+  const {layers:inserts, taken} = placeMaterials(edit,cues,scores,d,materials,brief.materialLabels ?? {},placements,original,brief.text,saved);
++  const {layers:inserts, taken} = placeMaterials(edit,cues,scores,d,materials,brief.materialLabels ?? {},placements,original,brief.text,look?.insert);
 +  const initial = [...taken];
 +  const available = (start:number,end:number, reserved=taken) => !reserved.some(([a,b]) => a < end && b > start);
 +  const existing = readLayers(edit);
@@ -20463,6 +21051,7 @@ index 0000000..863ac29
 +  // Draw captions last. Animated text can briefly extend beyond its resting area.
 +  const layers = [...inserts, ...cards, ...keep];
 +  const accent = d.accentColor;
++  const cardColor=accent ?? look?.caption?.style.highlight;
 +  const captions = new Map(cues.map((cue,i) => [cue.id,scores[i]]));
 +  // Space camera beats on the final timeline but store source times, so
 +  // a trim or reorder in the editor carries the accent with the clip.
@@ -20493,16 +21082,16 @@ index 0000000..863ac29
 +    clips: !d.cameraZoom || profileFor(mode) ? edit.clips : edit.clips.map(clip => ({
 +      ...clip, motion: {design:"minimal", zoom:d.cameraZoom!, accents:beats.get(clip.id) ?? []},
 +    })),
-+    layers: !accent && !brief.chat?.reference?.interval ? layers : layers.map(l => {
++    layers: !cardColor && !brief.chat?.reference?.interval ? layers : layers.map(l => {
++      if (cardColor && l.kind === "text" && l.name.startsWith("Инфографика")) {
++        const [r,g,b] = [1,3,5].map(i => parseInt(cardColor.slice(i,i+2),16));
++        const ink = r*.299 + g*.587 + b*.114 > 144 ? "#141414" : "#ffffff";
++        return {...l,style:{...l.style,background:cardColor,color:ink}};
++      }
 +      if (!accent) {
 +        if (l.kind === "caption" && emphasized.has(l.id))
 +          return {...l, style:{...l.style, size:Math.min(20,l.style.size*1.12)}};
 +        return l;
-+      }
-+      if (l.kind === "text" && l.name.startsWith("Инфографика")) {
-+        const [r,g,b] = [1,3,5].map(i => parseInt(accent.slice(i,i+2),16));
-+        const ink = r*.299 + g*.587 + b*.114 > 144 ? "#141414" : "#ffffff";
-+        return {...l,style:{...l.style,background:accent,color:ink}};
 +      }
 +      if (l.kind !== "caption") return l;
 +      const marked = emphasized.has(l.id) || l.treatment || metric(l.text ?? "") || (captions.get(l.id)?.relevance ?? 0) > .75;
@@ -20546,9 +21135,13 @@ index 0000000..863ac29
 +    const suppress = mode === "clean" || (mode === "pulse" && !p.rules.captions) ||
 +      (mode === "facts" && d.facts === false) || (mode === "meme" && (d.memes !== undefined || media.length));
 +    const planned = suppress ? edit : arrange(edit, mode, d.captions === false && profileFor(mode) ? [] : fixedCues, scores, prefs);
-+    const styled=styleCaptions(planned,look,instructions(brief,cloud));
++    // A personal look is the default even when the planner suggests its
++    // own colours. Only explicit directions or a chosen reference override it.
++    const request=instructions(brief);
++    const styled=styleCaptions(planned,look,request);
++    const direction=look?.caption ? {...d,accentColor:request.accentColor} : d;
 +    const final = custom
-+      ? applyBrief(styled, mode, fixedCues, scores, brief, d, media, new Set(readLayers(edit).map(l=>l.id)), placements,look?.insert)
++      ? applyBrief(styled, mode, fixedCues, scores, brief, direction, media, new Set(readLayers(edit).map(l=>l.id)), placements,look)
 +      : { ...styled, montageStyle:mode };
 +    const usedMaterialIds = media.filter(item => final.layers?.some(l => l.materialId === item.id && !l.hidden)).map(m => m.id);
 +    return {edit:final, analysis, usedMaterialIds};
@@ -21821,12 +22414,184 @@ index 0000000..4ad5c32
 +  draw(ctx, drawVideo, Math.max(0, Math.min(1, progress)), side);
 +  ctx.restore();
 +}
+diff --git a/frontend/src/studio/personal-studio.css b/frontend/src/studio/personal-studio.css
+new file mode 100644
+index 0000000..2e5a57a
+--- /dev/null
++++ b/frontend/src/studio/personal-studio.css
+@@ -0,0 +1,166 @@
++.yl-entry {
++  display:flex; align-items:center; gap:12px; text-align:left; width:100%;
++  margin-top:8px; padding:10px 15px 10px 12px; min-height:64px;
++  background:var(--ms-action); color:var(--ms-text); border-radius:var(--ms-action-radius);
++  font:500 15px/1.3 var(--ms-font); cursor:pointer;
++}
++.yl-entry .yl-swatch {
++  flex:none; width:44px; height:44px; display:block; text-align:center;
++  letter-spacing:-1.3px; font-size:23px; line-height:44px;
++  border-radius:13px; background:#101010; overflow:hidden; text-shadow:0 1px 3px #0007;
++}
++.yl-entry>span:nth-child(2) { flex:1; min-width:0; }
++.yl-entry small,.yl-row small {
++  font:400 13px/1.3 var(--ms-font); color:#aaaab1; display:block;
++  min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;
++}
++.yl-entry small { margin-top:3px; }
++.yl-entry>svg,.yl-row>svg:last-child { color:#b3b3ba; flex:none; }
++.yl-dots { display:flex; align-items:center; margin-right:1px; padding-left:5px; }
++.yl-dots i { display:block; height:20px; width:20px; border-radius:50%; margin-left:-5px;
++  border:1px solid #ffffff30; box-shadow:0 0 0 1px #1a1a1a; }
++.yl-entry:active,.yl-page button:active { filter:brightness(.83); }
++
++.yl-page {
++  --text-panel:#171717; --text-rule:#303030; --text-control:#282828; --text-outline:#95a3ff;
++  --text-muted:#aaaab1; --me-primary:var(--ms-primary);
++  display:flex; flex-direction:column; padding-top:var(--ms-system-height);
++  height:var(--tg-viewport-height,100dvh); height:min(var(--tg-viewport-height,100dvh),100dvh);
++  overflow:hidden; color:white; font:400 14px/1.35 var(--ms-font); color-scheme:dark;
++}
++.yl-page button { cursor:pointer; touch-action:manipulation; }
++.yl-page button:disabled { opacity:.45; cursor:default; }
++.yl-page button:focus-visible { outline:2px solid var(--text-outline); outline-offset:-2px; }
++.yl-page h1:focus { outline:none; }
++.yl-page>header {
++  flex:none; display:flex; align-items:center; gap:5px; min-height:62px;
++  padding:7px var(--ms-gutter) 6px;
++}
++.yl-page h1 { font:600 22px/1.13 var(--ms-font); letter-spacing:-.7px; flex:1; }
++.yl-page>header>button:first-child { margin-left:-12px; justify-content:center; width:42px; }
++.yl-action,.yl-page>header>button {
++  display:inline-flex; align-items:center; gap:6px; min-height:44px; flex:none;
++  font:500 14px/1.2 var(--ms-font);
++}
++.yl-page .yl-action { color:var(--ms-action-text); }
++.yl-page>header .yl-action { font-size:15px; font-weight:600; }
++.yl-screen {
++  isolation:isolate; display:grid; place-items:center; position:relative; flex:none; overflow:hidden;
++  margin:0 var(--ms-gutter) 14px; border-radius:24px;
++  height:clamp(110px,39%,352px); background:#171717;
++}
++.yl-screen::before {
++  content:""; position:absolute; z-index:-1; inset:-16%;
++  background:center 43%/cover url("../editor-kit/studio/assets/portrait.jpg");
++  filter:blur(26px) brightness(.42) saturate(.72);
++}
++.yl-film { height:100%; min-height:0; aspect-ratio:9/16; position:relative; overflow:hidden; user-select:none; }
++.yl-film[data-touch=true] { touch-action:none; cursor:move; }
++.yl-film>* { position:absolute; width:100%; height:100%; inset:0; object-fit:cover; pointer-events:none; }
++.yl-film .yl-example { inset:auto; height:auto; aspect-ratio:1.55; transform:translate(-50%,-50%); }
++.yl-film[data-touch=true] .yl-example { outline:1px solid white; }
++.yl-pause {
++  display:grid; place-items:center; position:absolute; right:6px; bottom:6px;
++  height:44px; width:44px; color:white; border-radius:50%; background:#0005;
++}
++.yl-content {
++  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:none;
++  border-radius:28px 28px 0 0; background:var(--text-panel);
++  padding:16px var(--ms-gutter) calc(18px + var(--ms-bottom)); scroll-padding-block:18px;
++}
++.yl-page[data-section=menu] .yl-content { padding-top:7px; }
++.yl-page[data-section=animation] .yl-content,.yl-page[data-section=colors] .yl-content { padding-top:4px; }
++.yl-page p { margin:12px 0 0; font:400 13px/1.44 var(--ms-font); color:var(--text-muted); }
++.yl-page [role=alert] { color:#ffb7a5; }
++.yl-page>p { margin:0 var(--ms-gutter) 12px; }
++.yl-row,.yl-auto {
++  color:white; display:flex; align-items:center; gap:12px; min-height:51px; width:100%; text-align:left;
++  font:450 15px/1.25 var(--ms-font);
++}
++.yl-row .me-fig-icon { width:20px; height:20px; }
++.yl-row>span { flex:1; white-space:nowrap; }
++.yl-row small { font-size:14px; max-width:44%; }
++.yl-row:active { opacity:.7; }
++.yl-list { padding-top:5px; margin-top:4px; border-top:1px solid var(--text-rule); }
++.yl-auto { min-height:50px; justify-content:space-between; }
++.yl-auto i { width:44px; height:27px; padding:3px; border-radius:30px; background:#414141; flex-shrink:0; }
++.yl-auto i::before { content:""; display:block; width:21px; height:21px; border-radius:50%; background:white; }
++.yl-auto[aria-checked=true] i { background:var(--ms-primary); }
++.yl-auto[aria-checked=true] i::before { transform:translateX(17px); }
++@media (prefers-reduced-motion:no-preference) {
++  .yl-auto i,.yl-auto i::before { transition:background .16s ease, transform .16s ease; }
++}
++.yl-inline,.yl-tools,.yl-hex,.yl-channels,.yl-swatches { display:flex; align-items:center; gap:8px; }
++.yl-inline { justify-content:space-between; margin-bottom:12px; }
++.yl-tools button {
++  display:grid; place-items:center; width:44px; height:44px; border-radius:14px;
++  background:var(--text-control); color:white;
++}
++.yl-page .me-range { display:grid; grid-template-columns:1fr auto; gap:0 10px;
++  margin:10px 0 2px; color:white; font:400 14px/1.4 var(--ms-font); }
++.yl-page .me-range output { position:static; color:white; font-variant-numeric:tabular-nums; }
++.yl-page .me-range input {
++  grid-column:1/-1; margin:0; width:100%; height:44px; cursor:pointer; touch-action:pan-y;
++  appearance:none; -webkit-appearance:none; background:none; padding:0;
++}
++.yl-page .me-range input::-webkit-slider-runnable-track {
++  height:4px; border-radius:12px;
++  background:linear-gradient(to right,var(--ms-primary) var(--range-fill),#353535 var(--range-fill));
++}
++.yl-page .me-range input::-webkit-slider-thumb {
++  appearance:none; -webkit-appearance:none; width:18px; height:18px;
++  margin-top:-7px; border-radius:50%; background:white;
++}
++.yl-page .me-range input::-moz-range-track { height:4px; background:#353535; }
++.yl-page .me-range input::-moz-range-progress { height:4px; background:var(--ms-primary); }
++.yl-page .me-range input::-moz-range-thumb { width:18px; height:18px; border-radius:50%; background:white; border:0; }
++.yl-page .me-font-grid button,.yl-page .me-sample-grid button { border-radius:12px; }
++.yl-page .me-font-grid button { height:60px; padding-inline:8px; font-synthesis:weight style; }
++.yl-page .me-font-grid span { overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:1.22; }
++.yl-page .me-motion-filters { gap:2px; }
++.yl-page .me-motion-filters button { padding:0 6px; min-height:44px; }
++.yl-page .me-preview-toggle { display:inline-flex; margin-left:auto; align-items:center; gap:6px; font-size:13px; }
++.yl-page .me-preview-toggle .mp-pause { display:block; }
++.yl-page .me-sample-grid button>span { font-size:13px; }
++.yl-channels { gap:0; justify-content:space-between; overflow-x:auto; scrollbar-width:none; }
++.yl-channels button {
++  min-height:48px; padding:0 5px; background:transparent; color:var(--text-muted);
++  font-size:14px; border-bottom:2px solid transparent;
++}
++.yl-channels button[aria-pressed=true] { color:white; border-color:var(--ms-primary); }
++.yl-swatches { flex-wrap:wrap; gap:4px; padding:14px 0; }
++.yl-swatches button { height:44px; width:calc((100% - 28px)/8); display:grid; place-items:center; }
++.yl-swatches i,.yl-swatches img { width:32px; height:32px; border-radius:50%; }
++.yl-swatches i { box-shadow:inset 0 0 0 1px #ffffff42; }
++.yl-swatches button[aria-pressed=true]>* { outline:2px solid var(--text-outline); outline-offset:2px; }
++.yl-hex { background:var(--text-control); border-radius:16px; padding:6px 12px; }
++.yl-hex label { height:32px; width:32px; flex:none; border-radius:10px; outline:1px solid #ffffff35; overflow:hidden; }
++.yl-hex input[type=color] { display:block; opacity:0; height:100%; width:100%; cursor:pointer; }
++.yl-hex>input {
++  min-width:0; background:none; border:0; height:44px; color:white; flex:1;
++  font:500 16px/1 var(--ms-font); text-transform:uppercase;
++}
++.yl-page .ys-style textarea { min-height:130px; background:var(--text-control); border-radius:16px; }
++.yl-page[data-section=words] .yl-content { background:#171717; }
++@media (max-width:365px) {
++  .yl-page h1 { font-size:19px; }
++  .yl-page>header .yl-action { font-size:14px; }
++  .yl-page .me-motion-filters .me-preview-toggle span { display:none; }
++  .yl-channels button { font-size:13px; padding-inline:3px; }
++  .yl-swatches button { width:calc((100% - 24px)/7); }
++  .yl-row,.yl-auto { font-size:14px; gap:9px; }
++}
++@media (max-height:550px) {
++  .yl-page>header { min-height:46px; padding-block:0; }
++  .yl-screen { height:30%; margin-bottom:8px; }
++  .yl-page[data-section=colors]:has(input:focus) .yl-screen { display:none; }
++}
++.yl-tools button[aria-pressed=true] { box-shadow:inset 0 0 0 1.5px var(--text-outline); }
++.yl-page[data-section=menu] .yl-screen { height:clamp(170px,min(39%,100% - 470px - var(--ms-bottom)),352px); }
++.yl-page[data-section=menu] .yl-row { min-height:48px; }
++.yl-page[data-section=menu] .yl-content>p { margin-top:9px; }
++@media (max-width:365px) {
++  .yl-swatches { gap:3px; }
++  .yl-swatches button { width:calc((100% - 21px)/8); }
++  .yl-swatches i,.yl-swatches img { width:27px; height:27px; }
++}
 diff --git a/frontend/src/studio/personal-style.ts b/frontend/src/studio/personal-style.ts
 new file mode 100644
-index 0000000..ebebb06
+index 0000000..7d6193f
 --- /dev/null
 +++ b/frontend/src/studio/personal-style.ts
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,94 @@
 +import { readPair, type WordChange } from "./word-memory";
 +import { animations } from "./caption-motion";
 +import { captionAppearance, readLayers, type CaptionAppearance, type TextStyle } from "./layers";
@@ -21834,7 +22599,7 @@ index 0000000..ebebb06
 +import type { Intent } from "./montage-brief";
 +
 +export type PersonalStyle = { caption?: CaptionAppearance; insert?:{x:number;y:number;width:number} };
-+export type Memory = { look?:PersonalStyle; enabled:boolean; vocabulary:string };
++export type Memory = { look?:PersonalStyle; enabled:boolean; vocabulary:string; palette?:string[] };
 +const key = (owner?:number) => "yapme.style.v1."+(owner ?? "local");
 +const color = (s?:string) => s && /^(?:transparent|#[a-f0-9]{6})$/i.test(s) ? s : undefined;
 +
@@ -21873,7 +22638,8 @@ index 0000000..ebebb06
 +  try {
 +    const data=JSON.parse(localStorage.getItem(key(owner)) || "{}");
 +    const caption=cleanCaption(data?.look?.caption), insert=cleanInsert(data?.look?.insert);
-+    return {enabled:!!data?.enabled,look:caption||insert ? {caption,insert}:undefined,
++    const palette = Array.isArray(data?.palette) ? [...new Set<string>(data.palette.filter((v:unknown)=>typeof v==="string" && /^#[a-f0-9]{6}$/i.test(v)))].slice(0,12) : [];
++    return {enabled:!!data?.enabled,look:caption||insert ? {caption,insert}:undefined,palette,
 +      vocabulary:typeof data?.vocabulary==="string" ? data.vocabulary.slice(0,1200):""};
 +  } catch {return {enabled:false,vocabulary:""};}
 +}
@@ -21882,6 +22648,16 @@ index 0000000..ebebb06
 +}
 +export function vocabulary(text:string) {
 +  return [...new Set(text.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean))];
++}
++
++export function vocabularyError(entries:string[]) {
++  if (entries.length>24) return "В словаре может быть до 24 записей";
++  for (const term of entries) {
++    if (readPair(term)) continue;
++    if (/→|->/.test(term)) return "Для замены укажи по одному слову с каждой стороны стрелки";
++    if (term.length>48) return "Сократи название до 48 знаков";
++  }
++  return "";
 +}
 +
 +export function substitutions(entries:string[]) {
@@ -24466,10 +25242,10 @@ index c08674f..20672c7 100644
 +  cursor: pointer;
 +}
 diff --git a/frontend/src/studio/studio-materials.ts b/frontend/src/studio/studio-materials.ts
-index 9134a1f..d4b5d94 100644
+index 9134a1f..59bf247 100644
 --- a/frontend/src/studio/studio-materials.ts
 +++ b/frontend/src/studio/studio-materials.ts
-@@ -1,46 +1,100 @@
+@@ -1,46 +1,101 @@
 -import type { Material } from "../editor-kit/studio/components";
 +import { sampleMaterials, type Material } from "../editor-kit/studio/components";
 +import { frameSource } from "./media-frames";
@@ -24498,6 +25274,7 @@ index 9134a1f..d4b5d94 100644
 +}
 +
  let partition = "";
++export const materialsPartition = () => partition;
  export function setMaterialsPartition(uid: number) {
    partition = "-user-" + uid;
  }
@@ -24581,7 +25358,7 @@ index 9134a1f..d4b5d94 100644
    return {
      id: crypto.randomUUID(),
      created: Date.now(),
-@@ -49,20 +103,101 @@ export function newMaterial(file: File): Stored {
+@@ -49,20 +104,101 @@ export function newMaterial(file: File): Stored {
      kind,
    };
  }
@@ -24690,7 +25467,7 @@ index 9134a1f..d4b5d94 100644
    const src = URL.createObjectURL(item.file);
    let font: FontFace | undefined;
    const release = () => {
-@@ -74,6 +209,8 @@ export async function materialView(item: Stored) {
+@@ -74,6 +210,8 @@ export async function materialView(item: Stored) {
      if (item.kind === "font") {
        font = await new FontFace(fontFamily, 'url("' + src + '")').load();
        document.fonts.add(font);
@@ -24699,7 +25476,7 @@ index 9134a1f..d4b5d94 100644
      } else {
        const image = new Image();
        image.src = src;
-@@ -84,7 +221,10 @@ export async function materialView(item: Stored) {
+@@ -84,7 +222,10 @@ export async function materialView(item: Stored) {
        name: item.name,
        kind: item.kind,
        src,
@@ -28163,6 +28940,137 @@ index 0000000..3d2c141
 +    target = toolbar.get_by_role("button", name=name, exact=True)
 +    target.tap()
 +    assert target.get_attribute("aria-pressed") == "true"
+diff --git a/frontend/tests/library-font-exports.ts b/frontend/tests/library-font-exports.ts
+new file mode 100644
+index 0000000..8f8289e
+--- /dev/null
++++ b/frontend/tests/library-font-exports.ts
+@@ -0,0 +1,9 @@
++// Single Vite entry point so a running HMR server gives both tests and the
++// application the same account partition and the same FontFace registry.
++export { importLibraryFont, listLibraryFonts, ensureLibraryFonts } from "../src/studio/library-fonts";
++export { listMaterials, setMaterialsPartition, materialView } from "../src/studio/studio-materials";
++export { readMemory, writeMemory, styleCaptions } from "../src/studio/personal-style";
++export { makeLayer } from "../src/studio/layers";
++export { makeEdit } from "../src/studio/model";
++export { boardFrames } from "../src/studio/board-frames";
++export { renderFile } from "../src/studio/render";
+diff --git a/frontend/tests/library-fonts.py b/frontend/tests/library-fonts.py
+new file mode 100644
+index 0000000..2423dec
+--- /dev/null
++++ b/frontend/tests/library-fonts.py
+@@ -0,0 +1,110 @@
++"""Font round-trip via local Vite with no remote requests.
++CHROMIUM_PATH=/usr/bin/chromium python tests/library-fonts.py http://127.0.0.1:3160 [chromium|webkit]
++"""
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++from urllib.parse import urlsplit
++from playwright.sync_api import sync_playwright
++
++
++def verify(page, origin, folder):
++    if urlsplit(origin).hostname not in ("localhost", "127.0.0.1"):
++        raise ValueError("Requires a local dev server")
++    clip = folder / "test.mp4"
++    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=180x320:r=24:d=1",
++                    "-pix_fmt", "yuv420p", "-threads", "1", str(clip)], check=True)
++    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(
++        (origin+"/", "blob:", "data:")) else route.abort())
++    page.add_init_script("window.$RefreshReg$=()=>{}; window.$RefreshSig$=()=>t=>t;")
++    page.goto(origin+"/assets/montage-rules.json")
++    page.evaluate("""() => {
++        document.body.innerHTML='<input type="file">'
++    }""")
++    page.locator("input").set_input_files("src/studio/assets/fonts/nauryz-red-keds.woff")
++    family = page.evaluate("""async () => {
++        const {importLibraryFont, listLibraryFonts, listMaterials,materialView,setMaterialsPartition, writeMemory, makeLayer}=await import('/tests/library-font-exports.ts')
++        setMaterialsPartition(127)
++        let failed = false
++        try { await importLibraryFont(new File(["broken"],"broken.ttf")) } catch { failed=true }
++        if (!failed || (await listMaterials()).length) throw Error("invalid font persisted")
++        const file=document.querySelector('input').files[0]
++        const {family,name}=await importLibraryFont(file)
++        if (!family.startsWith("StudioFont") || name!=="nauryz-red-keds") throw Error("wrong namespace")
++        if ((await importLibraryFont(file)).family!==family || (await listLibraryFonts()).length!==1)
++            throw Error("duplicate")
++        const [row]=await listMaterials()
++        const view=await materialView(row)
++        if (view.value.fontFamily!==family) throw Error("wrong font reference in library")
++        view.release()
++        if (!(await document.fonts.load('24px '+family,'Пример')).length) throw Error("unmounted font")
++        const caption=makeLayer("caption",0,1)
++        caption.style.font=family
++        caption.style.background="transparent"
++        caption.style.bold=false
++        caption.style.size=10
++        caption.animation="Без анимации"
++        if (!writeMemory(127,{enabled:true,look:{caption},vocabulary:""})) throw Error("style not saved")
++        return family
++    }""")
++    for mode in ("draft", "mp4"):
++        page.reload()
++        page.evaluate("""() => {document.body.innerHTML='<input type="file">'}""")
++        page.locator("input").set_input_files(clip)
++        result = page.evaluate("""async ([mode,family]) => {
++            const {setMaterialsPartition, readMemory,styleCaptions, makeLayer, makeEdit, boardFrames, renderFile}=await import('/tests/library-font-exports.ts')
++            setMaterialsPartition(127)
++            if ((await document.fonts.load("24px "+family)).length) throw Error("not a cold start")
++            const text="Пример"
++            const edit=makeEdit(false,1,{},.5)
++            edit.layers=[{...makeLayer("caption",0,1), text}]
++            const p={file:document.querySelector("input").files[0],poster:"",duration:1,light:.5,
++                edit:styleCaptions(edit,readMemory(127).look,{})}
++            p.edit.exportSettings={resolution:540,quality:"compact",fps:24}
++            if (p.edit.layers[0].style.font!==family) throw Error("saved style not applied")
++            // Confirm the real compositor sees the correct face before the first frame.
++            const calls=[]
++            const fill=CanvasRenderingContext2D.prototype.fillText
++            CanvasRenderingContext2D.prototype.fillText=function(word,...args){
++                calls.push([word,this.font,Array.from(document.fonts).some(f =>
++                    f.family.includes(family) && f.status==="loaded")])
++                return fill.call(this,word,...args)
++            }
++            const signal=new AbortController().signal
++            if (mode==="draft"){
++                let jpeg
++                await boardFrames(p,[.25],signal,(_,src)=>{jpeg=src})
++                if (!jpeg?.startsWith("data:image/jpeg")) throw Error("no draft frame")
++            } else {
++                const url=URL.createObjectURL(p.file)
++                const output=await renderFile(p,url,()=>{},signal,true)
++                URL.revokeObjectURL(url)
++                const magic=await output.blob.slice(4,8).text()
++                if (magic!=="ftyp" || output.ext!=="mp4") throw Error("no MP4")
++            }
++            if (!calls.every(([word,font,loaded])=>word===text && font.includes(family) && loaded))
++                throw Error("fallback face was rendered")
++            return calls.length
++        }""", [mode, family])
++        assert result == (1 if mode == "draft" else 24), (mode, result)
++    page.evaluate("""async family => {
++        const {setMaterialsPartition, ensureLibraryFonts,listLibraryFonts}=await import('/tests/library-font-exports.ts')
++        setMaterialsPartition(128)
++        if ((await listLibraryFonts()).length) throw Error("wrong user library")
++        let rejected=false
++        try {await ensureLibraryFonts([family])} catch {rejected=true}
++        if (!rejected || (await document.fonts.load('24px '+family)).length) throw Error("cross-user font")
++        setMaterialsPartition(127)
++        await Promise.all([ensureLibraryFonts([family]),ensureLibraryFonts([family])])
++        if ((await document.fonts.load('24px '+family)).length!==1) throw Error("duplicate faces")
++    }""", family)
++
++
++if __name__ == "__main__":
++    engine=sys.argv[2] if len(sys.argv)>2 else "chromium"
++    opts={"executable_path":os.environ.get("CHROMIUM_PATH")} if engine=="chromium" else {}
++    with sync_playwright() as pw, getattr(pw, engine).launch(**opts) as browser, tempfile.TemporaryDirectory() as tmp:
++        verify(browser.new_page(), sys.argv[1].rstrip("/"), Path(tmp))
++        print(engine, "library font, account isolation, saved style, cold draft and MP4 passed")
 diff --git a/frontend/tests/material-placement.test.mjs b/frontend/tests/material-placement.test.mjs
 new file mode 100644
 index 0000000..831ffca
@@ -29576,10 +30484,10 @@ index 0000000..1ca7eb2
 +});
 diff --git a/frontend/tests/personal-montage.test.mjs b/frontend/tests/personal-montage.test.mjs
 new file mode 100644
-index 0000000..7627e89
+index 0000000..1720ee0
 --- /dev/null
 +++ b/frontend/tests/personal-montage.test.mjs
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,130 @@
 +import { test, after } from 'node:test';
 +import { strict as assert } from 'node:assert';
 +import { createServer } from 'vite';
@@ -29674,6 +30582,240 @@ index 0000000..7627e89
 +  assert.equal((await apply(4)).start,next.layers.at(-1).start);
 +  assert.equal((await apply(5)).text,'ментерства');
 +});
++test('a saved caption look wins over generated colors but never overrides the current request',async()=>{
++  const edit=fixture();
++  const current=applyAppearance(edit,edit.layers[0],{pos:{y:64},style:{font:"Geist",color:"#badbee",highlight:"#ffbbdd",size:7},animation:'Караоке'},false);
++  const look=captureLook(current);
++  const p={edit,rules:defaults,words:edit.layers.map(l=>({text:l.text}))};
++  const cloud=async cues=>({scores:cues.map(()=>({relevance:1,previous:0,fact:1,question:0,point:0,reaction:0})),
++    direction:{textColor:'#ff0000',accentColor:'#ffff00',textScale:1.6}});
++  async function run(text) {
++    return (await finishMontage(p,'clean',new AbortController().signal,()=>{}, {},cloud,
++      {text,materialIds:[],chat:{turns:[text]}},[],look)).edit;
++  }
++  const branded=await run('Добавь инфографику');
++  const cue=branded.layers.find(l=>l.kind==='caption');
++  assert.equal(cue.style.color,"#badbee");
++  assert.equal(cue.pos.y,64);
++  assert.equal(cue.animation,"Караоке");
++  assert.equal(cue.style.size,7);
++  assert.equal(branded.layers.find(l=>l.kind==='text').style.background,'#ffbbdd');
++  const custom=(await run("Сделай белые субтитры снизу. Без анимации")).layers.find(l=>l.kind==='caption');
++  assert.equal(custom.style.color,'#ffffff');
++  assert.equal(custom.animation,'Без анимации');
++  assert.equal(custom.pos.y,74);
++  assert.equal(custom.style.font,'Geist');
++  assert.equal(look.caption.style.color,'#badbee');
++});
++test('palette survives a saved spelling change and stays scoped to the current account',async()=>{
++  const db=new Map();
++  globalThis.localStorage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
++  const {vocabularyError,savePair}=await load("personal-style");
++  assert.ok(writeMemory(3,{enabled:false,palette:['#ffffff','garbage','#ffcc44','#ffffff'],vocabulary:"YAPme"}));
++  assert.ok(savePair(3,{from:"блок",to:"блог",type:"word"}));
++  assert.deepEqual(readMemory(3).palette,['#ffffff','#ffcc44']);
++  assert.deepEqual(readMemory(4).palette,[]);
++  assert.equal(vocabularyError(vocabulary(readMemory(3).vocabulary)),"");
++  assert.ok(vocabularyError(['блок ->']));
++});
+diff --git a/frontend/tests/personal-plan.py b/frontend/tests/personal-plan.py
+new file mode 100644
+index 0000000..187ac13
+--- /dev/null
++++ b/frontend/tests/personal-plan.py
+@@ -0,0 +1,192 @@
++"""Saved style through a fresh mobile upload, cloud plan and rendered MP4. Serve dist-pages locally first.
++Usage: python tests/personal-plan.py <local URL> <Russian speech file> [chromium|webkit]
++All AI requests are intercepted. No external traffic or provider credentials.
++"""
++import base64
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++from urllib.parse import urlsplit
++
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(page, url, source):
++    origin = urlsplit(url)
++    if origin.hostname not in ("127.0.0.1", "localhost") or origin.scheme != "http":
++        raise ValueError("Serve dist-pages on localhost")
++    models = ["openai/gpt-6.3-astra", "google/gemini-3.8-flash"]
++    prompt = "Добавь субтитры и убери паузы"
++    calls, plans, errors = [], [], []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    page.add_init_script("window.Telegram={WebApp:{initData:'test',ready(){}}}")
++    page.set_default_timeout(30000)
++
++    def intercept(route):
++        req = route.request
++        target = urlsplit(req.url)
++        if target.scheme in ("blob", "data"):
++            return route.continue_()
++        if target.netloc != origin.netloc or target.scheme != origin.scheme:
++            return route.abort()
++        if target.path == "/api/ai":
++            data = req.post_data_json
++            action = data["action"]
++            if action == "status":
++                return route.fulfill(json={"asr": True, "grade": True, "plan": True,
++                                           "planModels": models, "maxPlanModel": models[0]})
++            calls.append(action)
++            if action == "asr":
++                words = [dict(start=i*.55+.3, end=i*.55+.68, text=t, confidence=.99)
++                         for i, t in enumerate("Я снимал 2 ролика про монтаж".split())]
++                return route.fulfill(json={"model": "elevenlabs/scribe-v2", "words": words})
++            if action == "grade":
++                return route.fulfill(json={"adjustments": {"warmth": 0, "contrast": 0,
++                                                           "exposure": .1, "saturation": .02}})
++            if action == "plan":
++                plans.append(data)
++                scores = [dict(relevance=1, previous=0, fact=1, point=1, reaction=0, question=0)
++                          for _ in data["cues"]]
++                # Neither colour was requested. Saved defaults must win.
++                return route.fulfill(json={"scores": scores, "model": data["model"],
++                                           "placements": [{"asset": 0, "cue": 0}],
++                                           "direction": {"textColor": "#ff0000", "accentColor": "#0000ff"}})
++            return route.abort()
++        if target.path.startswith("/api/"):
++            return route.abort()
++        if req.resource_type == "document":
++            response = route.fetch(max_redirects=0)
++            return route.fulfill(response=response, body=response.text().replace(
++                "<head>", '<head><meta name="yapme-cloud" content="https://test.invalid">'))
++        return route.continue_()
++
++    page.route("**/*", intercept)
++    page.goto(url)
++    page.locator("#yapme-launch").wait_for(state="detached")
++
++    def button(name):
++        return page.get_by_role("button", name=name, exact=True)
++
++    def tap(name):
++        target = button(name)
++        target.evaluate('e=>e.scrollIntoView({block:"center",inline:"center"})')
++        target.tap()
++
++
++    def slider(name, value):
++        control = page.get_by_role("slider", name=name, exact=True)
++        control.evaluate("""(e,v)=>{
++            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);
++            e.dispatchEvent(new Event('input',{bubbles:true}))
++        }""", str(value))
++        expect(control).to_have_value(str(value))
++
++    tap("Мой стиль")
++    tap("Шрифт")
++    tap("Playfair Display")
++    tap("Сохранить")
++    tap("Цвета")
++    tap("#ffe46b")
++    tap("Акцент")
++    tap("#ff91cb")
++    tap("Сохранить")
++    tap("Положение текста")
++    slider("По вертикали", 70)
++    tap("Сохранить")
++    tap("Анимация")
++    tap("Караоке")
++    tap("Сохранить")
++    tap("Вставки")
++    page.get_by_role("switch", name="Подобрать автоматически").tap()
++    slider("Ширина вставки", 38)
++    tap("Сохранить")
++    expect(page.get_by_role("switch", name="Применять к новым роликам")).to_have_attribute("aria-checked","true")
++    tap("Назад")
++    page.reload()
++    tap("Загрузить ролик")
++    page.get_by_label("Видеофайл", exact=True).set_input_files(source)
++    page.get_by_label("Модель монтажа", exact=True).select_option(models[0])
++    page.locator("#yc-request").fill(prompt)
++    tap("Материалы для ролика")
++    page.get_by_label("Файлы для вставки", exact=True).set_input_files(source.with_suffix(".png"))
++    page.locator(".ym-selected input").fill("00:01")
++    tap("Собрать черновик")
++    page.locator(".yb-board").wait_for(timeout=90000)
++    assert len(plans)==1 and plans[0]["brief"]==prompt, calls
++    expected = {"caption":{"x":50,"y":70,"width":84,"animated":True,"textColor":"#ffe46b",
++                           "accentColor":"#ff91cb","background":"transparent"},
++                "insert":{"x":50,"y":24,"width":38}}
++    actual = plans[0].get("visualStyle")
++    assert actual == expected, actual
++    print("Cloud style reaches the planner after reload", actual, flush=True)
++    before_export = calls.copy()
++    tap("Собрать ролик")
++    button("Скачать MP4").wait_for(timeout=90000)
++    assert calls == before_export, calls
++    saved = page.evaluate("""async () => {
++        const open=indexedDB.open('montazhnaya-v1');
++        const db=await new Promise((ok,no)=>{open.onsuccess=()=>ok(open.result);open.onerror=no;});
++        const query=db.transaction('projects').objectStore('projects').getAll();
++        const rows=await new Promise((ok,no)=>{query.onsuccess=()=>ok(query.result);query.onerror=no;});
++        db.close();
++        const p=rows.find(p=>p.name==='clip');
++        let time=0;
++        const offsets=new Map();
++        for(const c of p.edit.clips) {offsets.set(c.id,time-c.start);time+=c.end-c.start}
++        return p.edit.layers.filter(l=>!l.hidden && (l.kind==='caption'||l.materialId))
++          .map(l=>[l.kind,l.pos.x,l.pos.y,l.width,l.animation,l.style.font,l.style.color,l.style.highlight,
++                   (offsets.get(l.anchor)??0)+(l.start+l.end)/2]);
++    }""")
++    captions = [row for row in saved if row[0]=="caption"]
++    assert captions and all(row[:8]==["caption",50,70,84,"Караоке","Playfair Display","#ffe46b","#ff91cb"]
++                            for row in captions), saved
++    assert any(row[:4]==["image",50,24,38] for row in saved), saved
++    payload = page.locator(".mp-player video").evaluate("""async el=>{
++       const blob=await (await fetch(el.src)).blob();
++       return new Promise((ok,no)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result.split(',')[1]);
++          reader.onerror=no;reader.readAsDataURL(blob);});
++    }""")
++    movie = source.with_name("output.mp4")
++    movie.write_bytes(base64.b64decode(payload))
++    # Cut boundaries can trim or shift the insert. Sample the middle of
++    # each rendered layer on the edited clock, not the original video clock.
++    def frame(t):
++        rgb = subprocess.check_output(["ffmpeg","-v","error","-ss",str(t),"-i",str(movie),"-frames:v","1",
++                                       "-vf","scale=360:640","-f","rawvideo","-pix_fmt","rgb24","-"])
++        assert len(rgb)==360*640*3
++        return rgb
++
++    image = next(row for row in saved if row[0]=="image")
++    rgb = frame(image[-1])
++    r,g,b = rgb[3*(154*360+180):][:3]
++    assert g>180 and r<70 and b<70, (r,g,b,image)
++    rgb = frame(captions[0][-1])
++    band=rgb[3*360*390:3*360*505]
++    assert sum((r>185 and r-b>55 and g>150) or (r>185 and b>150 and r-g>40)
++               for r,g,b in zip(band[0::3],band[1::3],band[2::3]))>12
++    assert not errors, errors
++    print("OK", calls, captions[0], "saved insert and caption bands in MP4")
++
++def check(url, speech, engine="chromium"):
++    opts = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with sync_playwright() as pw, tempfile.TemporaryDirectory() as folder, getattr(pw, engine).launch(**opts) as browser:
++        source = Path(folder) / "clip.mp4"
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=lime:s=96x96",
++                        "-frames:v", "1", "-threads", "1", str(source.with_suffix(".png"))], check=True)
++        # Real speech exercises the on-device VAD before the mocked cloud transcript.
++        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=180x320:r=24:d=6",
++                        "-i", speech, "-map", "0:v", "-map", "1:a:0", "-t", "6", "-c:v", "libx264",
++                        "-threads", "1", "-c:a", "aac", str(source)], check=True)
++        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
++                                service_workers="block")
++        try:
++            verify(page, url, source)
++        except Exception:
++            print(page.locator("body").inner_text()[:1000], flush=True)
++            raise
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
 diff --git a/frontend/tests/pilot-flow.py b/frontend/tests/pilot-flow.py
 new file mode 100644
 index 0000000..d60a979
@@ -31707,6 +32849,152 @@ index 0000000..28f28f9
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
+diff --git a/frontend/tests/style-home.py b/frontend/tests/style-home.py
+new file mode 100644
+index 0000000..394487e
+--- /dev/null
++++ b/frontend/tests/style-home.py
+@@ -0,0 +1,140 @@
++"""Home profile, native navigation, font import, inline preview, draft and save.
++CHROMIUM_PATH=/usr/bin/chromium python tests/style-home.py http://127.0.0.1:8236/ chromium
++"""
++import os
++import sys
++from pathlib import Path
++from urllib.parse import urlsplit
++from playwright.sync_api import sync_playwright, expect
++
++def verify(browser, url, native):
++    origin = urlsplit(url)
++    page = browser.new_page(viewport={"width": 320 if native else 393, "height": 640 if native else 812},
++                            has_touch=True, is_mobile=True, ignore_https_errors=True, service_workers="block")
++    page.set_default_timeout(12000)
++    errors = []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    def route(r):
++        u = urlsplit(r.request.url)
++        if u.scheme in ("blob", "data") or (u.netloc == origin.netloc and not u.path.startswith("/api/")):
++            return r.continue_()
++        return r.abort()
++    page.route("**/*",route)
++    if native:
++        page.add_init_script("""window.Telegram={WebApp:{initData:'test', platform:'ios',
++          isVersionAtLeast:()=>true,safeAreaInset:{top:24,bottom:13},contentSafeAreaInset:{top:46},
++          BackButton:{show(){window.shown=true}, hide(){window.shown=false},
++          onClick(f){window.go=f},offClick(f){ if(window.go===f) window.go=null }}}}""")
++    def button(name):
++        return page.get_by_role("button",name=name,exact=True)
++    def tap(name):
++        b=button(name)
++        b.evaluate('el=>el.scrollIntoView({block:"center"})')
++        b.tap()
++    def back():
++        if native:
++            page.wait_for_function("window.shown && typeof window.go==='function'")
++            expect(button("Назад")).to_have_count(0)
++            page.evaluate("window.go()")
++        else: tap("Назад")
++    def memory():
++        return page.evaluate("JSON.parse(localStorage.getItem('yapme.style.v1.local') || '{}')")
++    def state():
++        return page.locator(".yl-screen canvas").evaluate("c=>c.toDataURL()")
++    def select(label,value):
++        page.get_by_label(label,exact=True).fill(str(value))
++    def shot(label):
++        if prefix:=os.getenv("STYLE_SHOTS"):
++            page.wait_for_timeout(240)
++            page.screenshot(path=f"{prefix}-{'compact' if native else 'full'}-{label}.png")
++    page.goto(url)
++    page.locator("#yapme-launch").wait_for(state="detached")
++    tap("Мой стиль")
++    expect(page.locator(".yl-row")).to_have_count(6)
++    expect(page.get_by_role("switch")).to_have_attribute("aria-checked","false")
++    tap("Шрифт")
++    tap("Geist")
++    back()
++    expect(button("Шрифт")).to_contain_text("Inter")
++    assert not memory().get("enabled")
++    tap("Шрифт")
++    tap("Жирный")
++    select("Размер текста",8.5)
++    page.get_by_label("Файл шрифта",exact=True).set_input_files({
++        "name":"MyStudio.woff","mimeType":"font/woff","buffer":Path("src/studio/assets/fonts/nauryz-red-keds.woff").read_bytes()})
++    expect(button("MyStudio")).to_have_attribute("aria-pressed","true")
++    tap("Сохранить")
++    assert memory()["look"]["caption"]["style"]["font"].startswith("StudioFont")
++    expect(page.get_by_role("switch")).to_have_attribute("aria-checked","true")
++    tap("Цвета")
++    before=state()
++    select("Код цвета HEX","#fF")
++    expect(button("Сохранить")).to_be_disabled()
++    select("Код цвета HEX","#FFFF9A")
++    expect(button("Сохранить")).to_be_enabled()
++    tap("Добавить в палитру")
++    assert state()!=before
++    tap("Акцент")
++    select("Код цвета HEX","#90ECDC")
++    tap("Добавить в палитру")
++    tap("Сохранить")
++    assert memory()["palette"]==["#ffff9a","#90ecdc"]
++    tap("Положение текста")
++    select("По вертикали",71)
++    tap("По левому краю")
++    tap("Сохранить")
++    tap("Вставки")
++    page.get_by_role("switch",name="Подобрать автоматически").tap()
++    select("Ширина вставки",45)
++    select("По вертикали",19)
++    tap("Сохранить")
++    tap("Словарь")
++    select("Словарь для субтитров","ошибка ->")
++    expect(button("Сохранить")).to_be_disabled()
++    select("Словарь для субтитров","YAPme, ментерства → менторства")
++    tap("Сохранить")
++    tap("Анимация")
++    tap("Караоке")
++    a=state()
++    page.wait_for_function("a=>document.querySelector('.yl-screen canvas').toDataURL()!==a",arg=a)
++    tap("Сохранить")
++    m=memory()
++    c=m["look"]["caption"]
++    assert c["animation"]=="Караоке" and c["style"]["size"]==8.5 and c["style"]["align"]=="left"
++    assert c["pos"]["y"]==71 and c["style"]["highlight"]=="#90ecdc" and m["look"]["insert"]["width"]==45
++    assert m["vocabulary"].endswith("менторства")
++    back()
++    expect(button("Мой стиль")).to_contain_text("MyStudio")
++    if native: page.wait_for_function("window.shown===false")
++    page.reload()
++    page.locator("#yapme-launch").wait_for(state="detached")
++    tap("Мой стиль")
++    expect(button("Шрифт")).to_contain_text("MyStudio")
++    expect(button("Анимация")).to_contain_text("Караоке")
++    assert memory()==m
++    page.get_by_role("switch").tap()
++    assert not memory()["enabled"] and memory()["look"]==m["look"]
++    page.get_by_role("switch").tap()
++    tap("Шрифт")
++    tap("Inter")
++    tap("Жирный")
++    tap("Сохранить")
++    shot("menu")
++    tap("Цвета")
++    shot("colors")
++    back()
++    tap("Анимация")
++    shot("motion")
++    back()
++    back()
++    shot("home")
++    assert not errors,errors
++    print("OK", "native" if native else "browser", "new style, cancel, all sections, library, preview, switch, reload")
++    page.close()
++
++if __name__=="__main__":
++    with sync_playwright() as pw:
++        engine=sys.argv[2] if len(sys.argv)>2 else "chromium"
++        browser=getattr(pw,engine).launch(**({"executable_path":os.environ["CHROMIUM_PATH"]} if engine=="chromium" else {}))
++        for native in (False,True): verify(browser,sys.argv[1],native)
++        browser.close()
 diff --git a/frontend/tests/text-templates.py b/frontend/tests/text-templates.py
 new file mode 100644
 index 0000000..7d0efbd
