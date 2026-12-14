@@ -4643,7 +4643,7 @@ index 25865b0..afb5f08 100644
    color-scheme: dark;
 diff --git a/frontend/src/studio/ChatComposer.tsx b/frontend/src/studio/ChatComposer.tsx
 new file mode 100644
-index 0000000..793c2e3
+index 0000000..2c783bb
 --- /dev/null
 +++ b/frontend/src/studio/ChatComposer.tsx
 @@ -0,0 +1,78 @@
@@ -4720,7 +4720,7 @@ index 0000000..793c2e3
 +        p.setDraft(idea.text); p.suggest(idea.style); track("suggestion","chat");
 +      }}>{idea.name}</PromptSuggestion>)}
 +    </div>}
-+    {p.selected && p.sharing && <p className="yc-hint">При сборке черновика отправим в Polza.ai {p.sharing}</p>}
++    {p.selected && p.sharing && <p className="yc-hint">Для монтажа передадим в облако {p.sharing}</p>}
 +    {incomplete ? <p className="yc-hint">На устройстве доступны команды про темп, паузы, зум, вставки и субтитры. Попробуй «убери паузы и добавь крупные субтитры»</p>
 +      : !!p.brief.text && <p className="yc-hint" aria-live="polite">{summary(d,p.rules)}</p>}
 +  </section>;
@@ -4808,11 +4808,12 @@ index 0000000..9e41016
 +}
 diff --git a/frontend/src/studio/DraftChat.tsx b/frontend/src/studio/DraftChat.tsx
 new file mode 100644
-index 0000000..4166089
+index 0000000..0a162e4
 --- /dev/null
 +++ b/frontend/src/studio/DraftChat.tsx
-@@ -0,0 +1,55 @@
-+import { useRef } from "react";
+@@ -0,0 +1,59 @@
++import { wordRequest } from "./word-memory";
++import { useRef, useState } from "react";
 +import { ChevronDown, Send } from "react-iconly";
 +import { Message, MessageContent } from "@/components/prompt-kit/message";
 +import { VoicePrompt } from "./VoicePrompt";
@@ -4843,16 +4844,19 @@ index 0000000..4166089
 +
 +type Props = {
 +  project:Project; cloud:boolean; onActive:(value:boolean)=>void;
-+  value:string; change:(command:string)=>void; send:()=>void;
++  value:string; change:(command:string)=>void; send:(remember?:boolean)=>void;
 +};
 +export function DraftChat({project, cloud, onActive, value, change, send}:Props) {
++  const [remember,setRemember]=useState(false);
++  const pair=wordRequest(value);
 +  const input = useRef<HTMLTextAreaElement>(null);
 +  const chat = project.edit.brief?.chat;
 +  const available = spaceForMessage(chat?.turns ?? []);
 +  const submit = () => {
 +    if (!value.trim() || value.trim().length>available) return;
 +    input.current?.blur();
-+    send();
++    send(!!pair && remember);
++    setRemember(false);
 +  };
 +  return <section className="yd-chat">
 +    {available<=0 && <p>Вернись к заданию и сократи историю, чтобы продолжить</p>}
@@ -4864,11 +4868,281 @@ index 0000000..4166089
 +        <Send label="" set="bold" size={20}/>
 +      </button>
 +    </VoicePrompt>
-+    {value.trim() && <p>{chat?.model && !frameRequest(value) ? "Правку получит " + describeModel(chat.model) + " через Polza.ai" : "Правка на устройстве"}</p>}
++    {pair ? <label className="yd-word"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>Запомнить замену для новых роликов</label> : value.trim() && <p>{chat?.model && !frameRequest(value) ? "Правку получит " + describeModel(chat.model) : "Правка на устройстве"}</p>}
 +  </section>;
 +}
+diff --git a/frontend/src/studio/DraftPlayer.tsx b/frontend/src/studio/DraftPlayer.tsx
+new file mode 100644
+index 0000000..30687fd
+--- /dev/null
++++ b/frontend/src/studio/DraftPlayer.tsx
+@@ -0,0 +1,264 @@
++import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
++import playIcon from "./assets/editor/play.svg";
++import demoURL from "./assets/demo.mp4";
++import { ColorRenderer } from "./color-render";
++import { LayerMedia, loadSceneFonts, paintScene } from "./layer-render";
++import { layerRange, readLayers, sequence, type Layer } from "./layers";
++import { clamp, locate, time, total, type Project } from "./model";
++import "./draft-player.css";
++
++type Events = {
++  position: (t:number) => void;
++  playing: (v:boolean) => void;
++  error: (message:string) => void;
++  ready: () => void;
++};
++
++// The native video is the only clock. Its source time jumps at cuts while
++// captions, insert animations and the scrubber follow the edited timeline.
++function playback(video: HTMLVideoElement, canvas: HTMLCanvasElement, initial: Project, events: Events) {
++  const ctx = canvas.getContext("2d", {alpha:false});
++  const assets = new LayerMedia(), colors = new ColorRenderer();
++  const url = initial.file ? URL.createObjectURL(initial.file) : demoURL;
++  const controller = new AbortController();
++  const {signal} = controller;
++  const cuts = sequence(initial.edit.clips);
++  const duration = total(initial.edit.clips);
++  const last = cuts.at(-1)!;
++  // A cut ends at an exclusive source time. Stay inside its last frame.
++  const finalFrame = duration - Math.min(1/30,(last.end - last.start) / 2);
++  let project = initial, layers:Layer[] = [], media: {layer:Layer; start:number; end:number}[] = [];
++  let live:Layer[] = [], version = 0, attempt = 0;
++  let cursor = 0, index = 0, running = false, begun = false;
++  let timer = 0, lastMove = 0;
++  let track: HTMLAudioElement | undefined;
++
++  function pause() {
++    attempt++;
++    running = false;
++    clearTimeout(timer);
++    video.pause();
++    assets.pause();
++    track?.pause();
++    events.playing(false);
++  }
++
++  function fail(message:string) {
++    if (signal.aborted) return;
++    pause();
++    events.error(message);
++  }
++
++  function syncSound() {
++    const sound = project.edit.sound;
++    if (!sound || !track) return;
++    const elapsed = cursor - sound.start;
++    const local = elapsed + (sound.offset ?? 0);
++    if (!running || elapsed < 0 || elapsed >= (sound.length ?? Infinity) || local >= (track.duration || Infinity)) {
++      track.pause();
++      return;
++    }
++    if (!track.seeking && Math.abs(track.currentTime - local) > .15) track.currentTime = local;
++    if (track.paused) void track.play().catch(() => {});
++  }
++
++  // Decode only the current insert and the next short lookahead. Opening all
++  // twelve videos at once can exhaust the mobile hardware decoder pool.
++  function syncLayers(t:number) {
++    const near = media.filter(m => m.start <= t + .75 && m.end > t - .1).map(m => m.layer);
++    if (near.length === live.length && near.every((layer,i) => layer === live[i])) return;
++    live = near;
++    const current = ++version;
++    void assets.sync(near, draw).catch(() => {
++      if (!signal.aborted && version === current) events.error("Часть вставок не открылась в превью");
++    });
++    for (const layer of near) {
++      const node = assets.get(layer.id);
++      if (node instanceof HTMLVideoElement) node.addEventListener("seeked", draw, {signal});
++    }
++  }
++
++  function draw() {
++    if (signal.aborted || !ctx || video.seeking || video.readyState < 2 || !video.videoWidth) return;
++    const t = cursor >= duration ? finalFrame : cursor;
++    const {clip,source} = locate(project.edit.clips,t);
++    syncLayers(t);
++    void assets.position(live,clip,source,t,running);
++    paintScene(ctx,project,layers,clip,video,assets,colors,source,t);
++    if (!begun) { begun = true; events.ready(); }
++  }
++
++  function update(next: Project) {
++    const prevSound = project.edit.sound;
++    project = next;
++    layers = readLayers(next.edit);
++    const cuts = sequence(next.edit.clips);
++    media = layers.flatMap(layer => {
++      if (layer.hidden || (!layer.file && !layer.src)) return [];
++      const range = layerRange(layer,cuts,duration);
++      return range ? [{layer, start:range[0], end:range[1]}] : [];
++    });
++    void loadSceneFonts(project,layers).then(draw).catch(() => {});
++    video.muted = !!next.edit.muted;
++    video.volume = next.edit.voiceVolume ?? 1;
++    const sound = next.edit.sound;
++    if (track && sound?.file !== prevSound?.file) {
++      track.pause();
++      URL.revokeObjectURL(track.src);
++      track = undefined;
++    }
++    if (sound) {
++      track ??= new Audio(URL.createObjectURL(sound.file));
++      track.volume = sound.volume;
++    }
++    draw();
++  }
++
++  function position() {
++    const target = locate(project.edit.clips,cursor >= duration ? finalFrame : cursor);
++    index = target.index;
++    if (Math.abs(video.currentTime - target.source) > .001) video.currentTime = target.source;
++    else draw();
++  }
++
++  function seek(t:number) {
++    pause();
++    cursor = clamp(t,0,duration);
++    events.position(cursor);
++    position();
++  }
++
++  function start() {
++    const id = ++attempt;
++    // Keep the first play() in the gesture, even before loadedmetadata on iOS.
++    void video.play().catch(() => {
++      if (attempt === id) fail("Не удалось запустить превью. Нажми ещё раз");
++    });
++  }
++
++  function tick() {
++    if (!running || signal.aborted) return;
++    clearTimeout(timer);
++    const {clips} = project.edit;
++    const clip = clips[index];
++    if (video.readyState >= 1 && !video.seeking) {
++      if (video.ended || video.currentTime >= clip.end) {
++        if (index + 1 === clips.length) { seek(duration); return; }
++        const next = clips[++index];
++        cursor = cuts[index].start;
++        lastMove = performance.now();
++        if (Math.abs(next.start - clip.end) > .001 || video.ended) {
++          video.currentTime = next.start;
++          track?.pause();
++        }
++        if (video.paused) start();
++      } else {
++        const t = cuts[index].start + Math.max(0,video.currentTime - clip.start);
++        if (t !== cursor) lastMove = performance.now();
++        cursor = t;
++      }
++      events.position(cursor);
++      if (!video.seeking) syncSound();
++      draw();
++    }
++    if (performance.now() - lastMove > 12000) {
++      fail("Видео не отвечает. Запусти превью ещё раз");
++      return;
++    }
++    const until = (clips[index].end - video.currentTime) * 1000;
++    timer = window.setTimeout(tick, video.seeking ? 32 : clamp(until, 6, 1000/30));
++  }
++
++  function toggle() {
++    if (running) { pause(); return; }
++    if (!ctx) { fail("Превью недоступно на этом устройстве"); return; }
++    events.error("");
++    if (video.error) video.load();
++    if (cursor >= duration - .02) seek(0);
++    running = true;
++    events.playing(true);
++    lastMove = performance.now();
++    position();
++    start();
++    syncSound();
++    tick();
++  }
++
++  update(initial);
++  video.addEventListener("loadedmetadata", position, {signal});
++  video.addEventListener("loadeddata", draw, {signal});
++  video.addEventListener("seeked", () => running ? tick() : draw(), {signal});
++  video.addEventListener("ended", tick, {signal});
++  video.addEventListener("pause", () => {
++    if (running && video.paused && !video.ended) pause();
++  }, {signal});
++  video.addEventListener("error", () => fail("Не удалось открыть видео для просмотра"), {signal});
++  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); }, {signal});
++  video.preload = "auto";
++  video.src = url;
++  return {
++    toggle, pause, seek, update,
++    release() {
++      controller.abort();
++      pause();
++      assets.releaseAll();
++      colors.release();
++      if (track) URL.revokeObjectURL(track.src);
++      video.removeAttribute("src");
++      video.load();
++      if (initial.file) URL.revokeObjectURL(url);
++    },
++  };
++}
++
++export function DraftPlayer({project, poster, suspended=false, alternate=false}: {
++  project: Project; poster?: string; suspended?: boolean; alternate?:boolean;
++}) {
++  const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null);
++  const player = useRef<ReturnType<typeof playback> | undefined>(undefined);
++  const [playing,setPlaying] = useState(false), [pos,setPos] = useState(0);
++  const [ready,setReady] = useState(false), [error,setError] = useState("");
++  const duration = total(project.edit.clips);
++  // A variant can change typography, motion and insert timing while keeping
++  // the same cuts. Leave the decoder and clock intact in that case.
++  const cuts = project.edit.clips.map(c => c.start + ":" + c.end).join(",");
++  useLayoutEffect(() => {
++    setReady(false);
++    setPos(0);
++    setError("");
++    return () => { player.current?.release(); player.current = undefined; };
++  },[project.file,project.id,cuts]);
++  useLayoutEffect(() => { player.current?.update(project); },[project]);
++  useLayoutEffect(() => { if (suspended) player.current?.pause(); },[suspended]);
++  function getPlayer() {
++    return player.current ??= playback(video.current!,canvas.current!,project,{
++      position:setPos, playing:setPlaying, error:setError, ready:()=>setReady(true),
++    });
++  }
++  useLayoutEffect(() => {
++    // Switching before first play should also show the composited frame.
++    if (alternate && !suspended && !player.current && video.current && canvas.current) getPlayer().seek(0);
++  },[alternate,suspended]);
++  if (!duration || (!project.file && !project.demo)) return null;
++  const cover = poster || project.poster;
++  return <div className="yd-player">
++    <button type="button" className="yd-screen" disabled={suspended}
++      aria-label={playing ? "Пауза черновика" : "Смотреть черновик"} onClick={()=>getPlayer().toggle()}>
++      <video playsInline preload="none" aria-hidden="true" ref={video}/>
++      <canvas width={360} height={640} ref={canvas} aria-hidden="true"/>
++      {!ready && cover && <img alt="" src={cover}/>}
++      {!playing && <span className={ready ? "yd-resume" : undefined} aria-hidden="true">
++        <img alt="" src={playIcon}/>
++      </span>}
++    </button>
++    <div className="yd-scrub">
++      <span>{time(pos)}</span>
++      <input type="range" min={0} max={duration} step="any" value={pos}
++        style={{"--yd-pos":(pos/duration*100)+"%"} as CSSProperties}
++        disabled={suspended} aria-label="Перемотка черновика" aria-valuetext={time(pos,true)}
++        onChange={event=>getPlayer().seek(+event.currentTarget.value)}/>
++      <span>{time(duration)}</span>
++    </div>
++    {error && <p role="status">{error}</p>}
++  </div>;
++}
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..d374e20 100644
+index e3563c9..294642d 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
 @@ -1,23 +1,21 @@
@@ -5010,7 +5284,7 @@ index e3563c9..d374e20 100644
    base: Edit;
    id: string | null;
    pointer: number;
-@@ -105,35 +124,48 @@ type Gesture = {
+@@ -105,35 +124,50 @@ type Gesture = {
  export function Editor({
    p,
    update,
@@ -5019,6 +5293,7 @@ index e3563c9..d374e20 100644
    initial = null,
    runningJob = null,
 +  cloudGrade = false,
++  remember,
  }: {
    p: Project;
    update: (p: Project) => void;
@@ -5027,6 +5302,7 @@ index e3563c9..d374e20 100644
    initial?: Panel;
    runningJob?: api.Job | null;
 +  cloudGrade?: boolean;
++  remember?: (edit:Edit) => React.ReactNode;
  }) {
    const initialId =
      initial === "review" ? p.edit.clips.find((c) => c.flag)?.id : undefined;
@@ -5072,7 +5348,7 @@ index e3563c9..d374e20 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,9 +175,18 @@ export function Editor({
+@@ -143,9 +177,18 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -5092,7 +5368,7 @@ index e3563c9..d374e20 100644
    const [serverJob, setServerJob] = useState<api.Job | null>(runningJob);
    const [speechStart, setSpeechStart] = useState(
      initial === "text" && !p.demo && !p.engine && p.rules.captions,
-@@ -155,21 +196,46 @@ export function Editor({
+@@ -155,21 +198,46 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -5142,7 +5418,7 @@ index e3563c9..d374e20 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +249,142 @@ export function Editor({
+@@ -183,13 +251,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -5287,7 +5563,7 @@ index e3563c9..d374e20 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -202,6 +397,7 @@ export function Editor({
+@@ -202,6 +399,7 @@ export function Editor({
      setPos((t) => Math.min(t, total(next.clips)));
    }
    function undo() {
@@ -5295,7 +5571,7 @@ index e3563c9..d374e20 100644
      if (!past.length) return;
      setFuture((a) => [p.edit, ...a]);
      setPast(past.slice(0, -1));
-@@ -211,6 +407,7 @@ export function Editor({
+@@ -211,6 +409,7 @@ export function Editor({
      pause();
    }
    function redo() {
@@ -5303,7 +5579,7 @@ index e3563c9..d374e20 100644
      if (!future.length) return;
      setPast((a) => [...a, p.edit]);
      setFuture(future.slice(1));
-@@ -219,18 +416,82 @@ export function Editor({
+@@ -219,18 +418,82 @@ export function Editor({
      setOutput(null);
      pause();
    }
@@ -5386,7 +5662,7 @@ index e3563c9..d374e20 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,54 +500,43 @@ export function Editor({
+@@ -239,54 +502,43 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -5462,7 +5738,7 @@ index e3563c9..d374e20 100644
        })
        .catch(() => {
          if (on) setError("Не удалось открыть один из слоёв.");
-@@ -336,29 +586,70 @@ export function Editor({
+@@ -336,29 +588,70 @@ export function Editor({
    useEffect(() => {
      setPos((v) => Math.min(v, limit));
    }, [limit]);
@@ -5547,7 +5823,7 @@ index e3563c9..d374e20 100644
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +660,58 @@ export function Editor({
+@@ -369,81 +662,58 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -5670,7 +5946,7 @@ index e3563c9..d374e20 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +719,7 @@ export function Editor({
+@@ -451,6 +721,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -5678,7 +5954,7 @@ index e3563c9..d374e20 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +736,65 @@ export function Editor({
+@@ -467,6 +738,65 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
@@ -5744,7 +6020,7 @@ index e3563c9..d374e20 100644
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -483,64 +811,60 @@ export function Editor({
+@@ -483,64 +813,60 @@ export function Editor({
    function removeLayer() {
      if (!layer) return;
      changeLayers(layers.filter((x) => x.id !== layer.id));
@@ -5855,7 +6131,7 @@ index e3563c9..d374e20 100644
      if (file.size > 35e6) {
        setError("Аудиофайл должен быть меньше 35 МБ.");
        return;
-@@ -556,95 +880,123 @@ export function Editor({
+@@ -556,95 +882,123 @@ export function Editor({
          },
          new AbortController().signal,
        );
@@ -6048,7 +6324,7 @@ index e3563c9..d374e20 100644
    }
    function recordCase(n: Correction, next?: Edit) {
      if (next) {
-@@ -675,11 +1027,11 @@ export function Editor({
+@@ -675,11 +1029,11 @@ export function Editor({
        )
        .then(async () => {
          if (!alive) return;
@@ -6063,7 +6339,7 @@ index e3563c9..d374e20 100644
        })
        .finally(() => {
          if (alive) setProgress(null);
-@@ -689,7 +1041,7 @@ export function Editor({
+@@ -689,7 +1043,7 @@ export function Editor({
        ctrl.abort();
      };
    }, [serverJob?.id, panel]);
@@ -6072,7 +6348,7 @@ index e3563c9..d374e20 100644
      if (!source || controller.current) return;
      const ctrl = new AbortController();
      controller.current = ctrl;
-@@ -697,7 +1049,9 @@ export function Editor({
+@@ -697,7 +1051,9 @@ export function Editor({
      setProgress(0);
      setError("");
      setOutput(null);
@@ -6083,7 +6359,7 @@ index e3563c9..d374e20 100644
      try {
        if (p.remote) {
          const revised = { ...p, edit: next, updated: Date.now() };
-@@ -723,13 +1077,15 @@ export function Editor({
+@@ -723,13 +1079,15 @@ export function Editor({
          ctrl.signal,
        );
        if (!ctrl.signal.aborted && active.current) {
@@ -6102,7 +6378,7 @@ index e3563c9..d374e20 100644
        setProgress(null);
      } finally {
        controller.current = null;
-@@ -738,6 +1094,11 @@ export function Editor({
+@@ -738,6 +1096,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -6114,7 +6390,7 @@ index e3563c9..d374e20 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,104 +1112,294 @@ export function Editor({
+@@ -751,104 +1114,294 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -6449,7 +6725,7 @@ index e3563c9..d374e20 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1412,9 @@ export function Editor({
+@@ -861,7 +1414,9 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -6460,7 +6736,7 @@ index e3563c9..d374e20 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,29 +1426,59 @@ export function Editor({
+@@ -873,29 +1428,59 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -6530,7 +6806,7 @@ index e3563c9..d374e20 100644
          </div>
        )}
        {!panel && errors}
-@@ -904,11 +1487,11 @@ export function Editor({
+@@ -904,11 +1489,11 @@ export function Editor({
          ref={overlayInput}
          type="file"
          aria-label="Файл наложения"
@@ -6544,7 +6820,7 @@ index e3563c9..d374e20 100644
          }}
        />
        <input
-@@ -920,11 +1503,19 @@ export function Editor({
+@@ -920,11 +1505,19 @@ export function Editor({
          onChange={(e) => {
            const f = e.target.files?.[0];
            e.target.value = "";
@@ -6567,7 +6843,7 @@ index e3563c9..d374e20 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -937,137 +1528,8 @@ export function Editor({
+@@ -937,137 +1530,8 @@ export function Editor({
            }
            close={closePanel}
          >
@@ -6705,7 +6981,7 @@ index e3563c9..d374e20 100644
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
                    className="me-secondary"
-@@ -1077,6 +1539,7 @@ export function Editor({
+@@ -1077,6 +1541,7 @@ export function Editor({
                  </button>
                ) : null}
                <CaptionsPanel
@@ -6713,7 +6989,7 @@ index e3563c9..d374e20 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,98 +1560,68 @@ export function Editor({
+@@ -1097,98 +1562,68 @@ export function Editor({
                />
              </>
            )}
@@ -6845,7 +7121,7 @@ index e3563c9..d374e20 100644
                    <Range
                      title="Начать с позиции файла, с"
                      min={0}
-@@ -1196,7 +1629,7 @@ export function Editor({
+@@ -1196,7 +1631,7 @@ export function Editor({
                      step={0.1}
                      value={edit.sound.offset ?? 0}
                      set={(offset) =>
@@ -6854,7 +7130,7 @@ index e3563c9..d374e20 100644
                      }
                    />
                    <Range
-@@ -1206,7 +1639,7 @@ export function Editor({
+@@ -1206,7 +1641,7 @@ export function Editor({
                      step={0.1}
                      value={Math.min(limit, edit.sound.length ?? limit)}
                      set={(length) =>
@@ -6863,7 +7139,7 @@ index e3563c9..d374e20 100644
                      }
                    />
                    <Range
-@@ -1215,7 +1648,7 @@ export function Editor({
+@@ -1215,7 +1650,7 @@ export function Editor({
                      max={100}
                      value={Math.round(edit.sound.volume * 100)}
                      set={(v) =>
@@ -6872,7 +7148,7 @@ index e3563c9..d374e20 100644
                          ...edit,
                          sound: { ...edit.sound!, volume: v / 100 },
                        })
-@@ -1228,15 +1661,9 @@ export function Editor({
+@@ -1228,15 +1663,9 @@ export function Editor({
                      step={0.05}
                      value={edit.sound.start}
                      set={(start) =>
@@ -6889,7 +7165,7 @@ index e3563c9..d374e20 100644
                  </>
                )}
              </>
-@@ -1302,20 +1729,32 @@ export function Editor({
+@@ -1302,20 +1731,33 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -6901,6 +7177,7 @@ index e3563c9..d374e20 100644
              />
            )}
 -          {panel === "look" && (
++          {panel === "format" && remember?.(edit)}
 +          {panel === "format" && <ExportOptions value={format} change={setFormat} disabled={!source || converting}
 +            selection={{style:p.edit.montageStyle, cloud:p.edit.processing, reference:!!p.edit.brief?.chat?.reference}}
 +            grade={p.edit.gradePlan} tune={() => editColor(true)}
@@ -6927,7 +7204,7 @@ index e3563c9..d374e20 100644
              />
            )}
            {panel === "export" && (
-@@ -1323,7 +1762,7 @@ export function Editor({
+@@ -1323,7 +1765,7 @@ export function Editor({
                <p className="me-note">
                  {p.name} ·{" "}
                  {time(p.mode === "trial" ? Math.min(limit, 30) : limit, true)} ·
@@ -6936,7 +7213,7 @@ index e3563c9..d374e20 100644
                  {p.remote && serverJob ? " · версия " + serverJob.revision : ""}
                </p>
                {progress !== null ? (
-@@ -1341,7 +1780,7 @@ export function Editor({
+@@ -1341,7 +1783,7 @@ export function Editor({
                        controller.current?.abort();
                        if (p.remote) {
                          exit();
@@ -6945,7 +7222,7 @@ index e3563c9..d374e20 100644
                      }}
                    >
                      {p.remote ? "В студию" : "Отменить экспорт"}
-@@ -1358,22 +1797,24 @@ export function Editor({
+@@ -1358,22 +1800,24 @@ export function Editor({
                    Скачать {output.ext.toUpperCase()}
                  </button>
                ) : (
@@ -7158,7 +7435,7 @@ index 0000000..b7f8ad3
 +  </>;
 +}
 diff --git a/frontend/src/studio/GradeSheet.tsx b/frontend/src/studio/GradeSheet.tsx
-index a2c3491..4208d78 100644
+index a2c3491..547ddde 100644
 --- a/frontend/src/studio/GradeSheet.tsx
 +++ b/frontend/src/studio/GradeSheet.tsx
 @@ -1,397 +1,258 @@
@@ -7718,7 +7995,7 @@ index a2c3491..4208d78 100644
 +      latest.current.remember(result);
 +      change({ analysis: result.analysis, ai });
 +    } catch {
-+      if (!ctrl.signal.aborted) setFailure("Polza.ai недоступна. Сохранили встроенный цветокор");
++      if (!ctrl.signal.aborted) setFailure("Облачная обработка недоступна. Сохранили встроенный цветокор");
 +    } finally {
 +      if (!ctrl.signal.aborted) setWorking(false);
 +      if (task.current === ctrl) task.current = null;
@@ -7741,7 +8018,7 @@ index a2c3491..4208d78 100644
 +        <Slider title="Сила коррекции" value={100 * plan.strength} min={0} onChange={n => change({ strength: n / 100 })}/>
 +        {canRefine && <button className="me-option-row gc-ai"
 +          disabled={working} role="switch" aria-checked={!!plan.ai} onClick={toggleCloud}>
-+          <span>Уточнить через Polza.ai<small>Тестовый доступ · 0 ₽. Передадим замеры света и цвета</small></span>
++          <span>Уточнить с ИИ<small>Тестовый доступ · 0 ₽. Передадим замеры света и цвета</small></span>
 +          <i className="me-audio-switch" aria-hidden="true"/>
 +        </button>}
 +        <FileUpload className="gc-ref" inputLabel="Загрузить фотореференс" multiple={false}
@@ -8644,31 +8921,55 @@ index 0000000..7a5edb6
 +}
 diff --git a/frontend/src/studio/MontageLoading.tsx b/frontend/src/studio/MontageLoading.tsx
 new file mode 100644
-index 0000000..bcfef7e
+index 0000000..c2dceb7
 --- /dev/null
 +++ b/frontend/src/studio/MontageLoading.tsx
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,47 @@
 +import { Loader } from "@/components/prompt-kit/loader";
++import { asClock, approximate, readStage } from "./processing-time";
++import { useProcessingTime } from "./useProcessingTime";
 +import { useTelegram } from "./useTelegram";
 +import "./montage-loading.css";
 +
-+type Props = { step: string; typing: boolean; cancel: () => void };
++type Props = {
++  step: string; typing: boolean; cancel: () => void;
++  duration?:number; cloud?:boolean; grade?:boolean; review?:boolean;
++};
 +
-+export function MontageLoading({ step, typing, cancel }: Props) {
++export function MontageLoading({step,typing,cancel,duration=0,cloud,grade,review=true}:Props) {
 +  const { nativeBack } = useTelegram(cancel);
-+  // Announce stage changes once, even when the worker reports every percent.
-+  const stage = step.replace(/\s*·\s*\d+%\s*$/, "").replace(/(?:…|\.{3})\s*$/, "").trim();
++  const { title, stage, percent } = readStage(step,typing);
++  const phases = ["prepare", "speech", "plan"];
++  if (grade || stage==="grade") phases.push("grade");
++  if (review || typing) phases.push("preview");
++  const index = phases.indexOf(stage);
++  const bucket = duration<=15 ? 15 : duration<=60 ? 60 : duration<=180 ? 180 : 600;
++  const history = /^(Распознаём|Выбираем акценты|Уточняем цвет)/.test(title)
++    ? ["yapme-timing",cloud?"cloud":"local",stage,bucket].join(".") : undefined;
++  const { elapsed, estimate } = useProcessingTime(title,percent,history);
 +  return <main className="ms-studio mp-loading">
 +    {!nativeBack && <button type="button" aria-label="Отменить обработку" onClick={cancel}>
 +      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
 +        <path d="M5 5l14 14m0-14L5 19" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
 +      </svg>
 +    </button>}
-+    <div role="status" aria-live="polite" aria-atomic="true">
-+      {typing
-+        ? <Loader variant="typing" text="Собираем ролик"/>
-+        : <Loader variant="text-shimmer" className="ypk-shimmer" size="lg" text={stage || "Готовим монтаж"}/>}
-+    </div>
++    <section>
++      <div role="status" aria-live="polite" aria-atomic="true">
++        {typing ? <>{title}<Loader variant="typing" text=""/></>
++          : <Loader variant="text-shimmer" className="ypk-shimmer" size="lg" text={title}/>}
++      </div>
++      <div className="mp-stage-bars" role="progressbar" aria-label={title} aria-valuenow={percent}
++        aria-valuetext={percent===undefined ? "Этап "+(index+1)+" из "+phases.length : undefined}>
++        {phases.map((key,i)=><span key={key} className={i===index && percent===undefined ? "waiting" : ""}>
++          <i style={{width:(i<index ? 100 : i===index ? percent ?? 34 : 0)+"%"}}/>
++        </span>)}
++      </div>
++      <div className="mp-stage-count">
++        <span>Этап {index+1} из {phases.length}{percent!==undefined && " · "+percent+"%"}</span>
++        <span>Прошло {asClock(elapsed)}</span>
++      </div>
++      <p>{estimate && "До конца этапа "+approximate(estimate)}</p>
++    </section>
 +  </main>;
 +}
 diff --git a/frontend/src/studio/MontagePicker.tsx b/frontend/src/studio/MontagePicker.tsx
@@ -8889,16 +9190,18 @@ index 0000000..10eed34
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
 new file mode 100644
-index 0000000..a8e1152
+index 0000000..f378e78
 --- /dev/null
 +++ b/frontend/src/studio/MontageResult.tsx
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,85 @@
 +import { TextShimmer } from "@/components/prompt-kit/text-shimmer";
 +import { useEffect, useState } from "react";
 +import { Download } from "react-iconly";
 +import { download } from "./media";
 +import { useMovieBackup } from "./cloud-media";
 +import { total, time, type Project } from "./model";
++import { asClock, approximate } from "./processing-time";
++import { useProcessingTime } from "./useProcessingTime";
 +import { useTelegram } from "./useTelegram";
 +
 +export type Movie = { blob: Blob; ext: string; poster?: string };
@@ -8906,6 +9209,17 @@ index 0000000..a8e1152
 +function fragmentCount(n: number) {
 +  const form = new Intl.PluralRules("ru").select(n);
 +  return n + " " + (form === "one" ? "фрагмент" : form === "few" ? "фрагмента" : "фрагментов");
++}
++
++function ExportProgress({progress}:{progress:number}) {
++  const { elapsed, estimate } = useProcessingTime("export",progress);
++  return <div className="mp-encoding">
++    <b aria-hidden="true">{progress}%</b>
++    <progress aria-label="Экспорт ролика" value={progress} max="100"/>
++    <small>Прошло {asClock(elapsed)}
++      <span>{progress>=96 ? "Сохраняем файл" : estimate && "Ещё "+approximate(estimate)}</span>
++    </small>
++  </div>;
 +}
 +
 +export function MontageResult({ project, movie, progress, message, edit, home, refine, undo, saved = true }: {
@@ -8944,7 +9258,7 @@ index 0000000..a8e1152
 +    <div className="mp-player">
 +      {url ? <video playsInline controls preload="auto" src={url} poster={movie?.poster || project.poster || undefined} /> : <>
 +        {project.poster && <img src={project.poster} alt="" />}
-+        {working && <div role="status"><b>{progress}%</b><progress value={progress} max="100"/></div>}
++        {working && <ExportProgress progress={progress}/>}
 +      </>}
 +    </div>
 +    <div className="mp-actions">
@@ -9709,10 +10023,10 @@ index 3c2a9ca..f5a3493 100644
                style={{ height: visibleRows * 33 }}
 diff --git a/frontend/src/studio/ProjectMaterials.tsx b/frontend/src/studio/ProjectMaterials.tsx
 new file mode 100644
-index 0000000..d21b012
+index 0000000..8c5cc09
 --- /dev/null
 +++ b/frontend/src/studio/ProjectMaterials.tsx
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,191 @@
 +import { useEffect, useRef, useState } from "react";
 +import { ChevronDown, CloseSquare, Discovery, Folder, PaperUpload, TickSquare } from "react-iconly";
 +import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
@@ -9888,6 +10202,7 @@ index 0000000..d21b012
 +        <span>Есть недоступные вставки</span>
 +        <button type="button" disabled={locked} onClick={() => change(selected.map(item => item.id))}>Убрать</button>
 +      </div>}
++      {selected.length>1 && <p className="ym-suggestion">Для серии напиши в задании «Покажи картинки по очереди на 00:08». Порядок как в списке</p>}
 +      {selected.map(item => <div key={item.id} className="ym-selected">
 +        <MediaThumb item={item}/>
 +        <div>
@@ -10080,10 +10395,13 @@ index 0000000..e636aed
 +}
 diff --git a/frontend/src/studio/Storyboard.tsx b/frontend/src/studio/Storyboard.tsx
 new file mode 100644
-index 0000000..39822bf
+index 0000000..9cc713a
 --- /dev/null
 +++ b/frontend/src/studio/Storyboard.tsx
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,169 @@
++import { DraftPlayer } from "./DraftPlayer";
++import { alternative,type Variant } from "./draft-version";
++import { RememberStyle } from "./StyleMemory";
 +import { DraftMessages } from "./DraftChat";
 +import type { DraftState } from "./draft-state";
 +import { PromptSuggestion } from "@/components/prompt-kit/prompt-suggestion";
@@ -10136,13 +10454,15 @@ index 0000000..39822bf
 +}
 +
 +type Props = VoiceProps & {
-+  board:DraftState; active?:number; setActive:(index?:number)=>void;
++  owner?:number; switchVersion:(variant?:Variant)=>void; board:DraftState; active?:number; setActive:(index?:number)=>void;
 +  change:(edit:Edit,shot:Moment,command:string)=>void; undo?:(()=>void);
 +  retry?:()=>void;
 +};
-+export function Storyboard({board,change,active,setActive,undo,retry,...voice}:Props) {
++export function Storyboard({board,owner,switchVersion,change,active,setActive,undo,retry,...voice}:Props) {
 +  const {project,shots} = board;
-+  const [frames,setFrames] = useState<string[]>(board.frames ?? []);
++  const alt=useMemo(()=>alternative(board.base),[board.base]);
++  const [expanded,setExpanded]=useState(false);
++  const [frames,setFrames] = useState<string[]>([]);
 +  const [playing,setPlaying] = useState<number>();
 +  const [motion,setMotion] = useState<string>();
 +  const [fail,failed] = useState(false);
@@ -10154,11 +10474,7 @@ index 0000000..39822bf
 +  const bursts = useMemo(()=>new Map<number,string[]>(),[project]);
 +  const queue = useRef(Promise.resolve());
 +  useEffect(()=>{
-+    if (board.frames) {
-+      setFrames(board.frames);
-+      failed(board.frames.some(src=>src===project.poster));
-+      return;
-+    }
++    if (!expanded) return;
 +    failed(false);
 +    setFrames([]);
 +    const controller = new AbortController();
@@ -10168,7 +10484,7 @@ index 0000000..39822bf
 +      setFrames(old=>{const next=old.slice();next[i]=src;return next;});
 +    }).catch(()=>{if(!controller.signal.aborted) failed(true);});
 +    return ()=>controller.abort();
-+  },[project,shots,board.frames]);
++  },[project,shots,expanded]);
 +  useEffect(()=>{
 +    if (playing==null) return;
 +    const index = playing;
@@ -10210,12 +10526,24 @@ index 0000000..39822bf
 +      {undo && <button disabled={voice.dictating} onClick={()=>revise(undo)}>Отменить правку</button>}
 +    </div>
 +    <p>{time(duration,true)}{shorter>.09 && " · Убрано "+shorter.toFixed(1).replace(".",",")+" с"}{used.size>0 && " · Вставки "+used.size+"/"+brief?.materialIds.length}</p>
-+    <p>Нажми на превью для просмотра или на текст для правки кадра</p>
++    {alt && <div className="yc-tabs" role="group" aria-label="Варианты оформления">
++      <button disabled={voice.dictating} aria-pressed={!board.variant} onClick={()=>revise(()=>switchVersion())}>По заданию</button>
++      <button disabled={voice.dictating} aria-pressed={!!board.variant} onClick={()=>revise(()=>switchVersion(alt))}>
++        {alt==="quiet"?"Без эффектов":"С акцентом"}</button>
++    </div>}
++    <DraftPlayer project={project} alternate={!!board.variant} poster={board.cover} suspended={voice.dictating || playing!=null}/>
++    <RememberStyle owner={owner} edit={project.edit}/>
 +    <DraftMessages project={project} messages={board.messages}/>
 +    {board.notice && <div className="yd-notice" role="status">{board.notice}
 +      {retry && <button type="button" onClick={retry} disabled={voice.dictating}>Повторить план</button>}
 +    </div>}
 +    {!!missing.length && <p role="status">Вне монтажа · {missing.length}{missing.length>hidden && ". Укажи фразу или время в материалах, чтобы добавить пропущенные вставки"}</p>}
++    <details className="yc-rules yd-cards" open={expanded} onToggle={event=>{
++      const open=event.currentTarget.open;
++      if (!open) {setPlaying(undefined);setMotion(undefined);setActive(undefined);}
++      setExpanded(open);
++    }}>
++    <summary>Правки по кадрам<span>{shots.length}</span><ChevronDown label="" size={16}/></summary>
 +    {fail && <p role="status">Часть кадров не открылась. Для них показана обложка</p>}
 +    {shots.map((shot,i)=>{
 +      const {action,text,before,after} = describeMoment(project.edit,shot);
@@ -10237,6 +10565,7 @@ index 0000000..39822bf
 +        {active===i && <Revision {...voice} edit={project.edit} shot={shot} change={(edit,command)=>revise(()=>change(edit,shot,command))}/>}
 +      </article>;
 +    })}
++    </details>
 +  </section>;
 +}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
@@ -11124,6 +11453,60 @@ index 3b313aa..34f13b0 100644
      </section>
    );
  }
+diff --git a/frontend/src/studio/StyleMemory.tsx b/frontend/src/studio/StyleMemory.tsx
+new file mode 100644
+index 0000000..9aeec35
+--- /dev/null
++++ b/frontend/src/studio/StyleMemory.tsx
+@@ -0,0 +1,48 @@
++import { readPair } from "./word-memory";
++import { useState } from "react";
++import { ChevronDown, Bookmark, TickSquare } from "react-iconly";
++import { captureLook, readMemory, vocabulary, writeMemory, type Memory } from "./personal-style";
++import type { Edit } from "./model";
++import "./style-memory.css";
++
++export function RememberStyle({owner,edit}:{owner?:number;edit:Edit}) {
++  const [saved,setSaved]=useState<Edit>();
++  const [failed,setFailed]=useState(false);
++  if (!edit.layers?.some(l=>!l.hidden && (l.kind==="caption" || l.materialId || l.file || l.assetId))) return null;
++  const done=saved===edit;
++  return <div className="ys-remember">
++    <button type="button" disabled={done} onClick={()=>{
++      const current=readMemory(owner);
++      const ok=writeMemory(owner,{...current,enabled:true,look:captureLook(edit,current.look)});
++      setFailed(!ok);
++      if (ok) setSaved(edit);
++    }}>{done?<TickSquare set="bold" label="" size={18}/>:<Bookmark set="bold" label="" size={18}/>}
++      {done?"Стиль сохранён для новых роликов":"Запомнить стиль"}</button>
++    {failed && <p role="alert">Не удалось сохранить стиль на устройстве</p>}
++  </div>;
++}
++
++export function StyleMemory({memory,change,disabled,cloud}:{memory:Memory;change:(m:Memory)=>void;disabled:boolean;cloud:boolean}) {
++  const {look,enabled}=memory;
++  const terms=vocabulary(memory.vocabulary);
++  const caption=look?.caption;
++  return <details className="yc-rules ys-style">
++    <summary>Мой стиль<span>{look ? enabled?"Включён":"Выключен" : "Словарь"}</span><ChevronDown label="" size={16}/></summary>
++    {look ? <>
++      <button type="button" role="switch" aria-checked={enabled} disabled={disabled}
++        onClick={()=>change({...memory,enabled:!enabled})}>Применять мой стиль<i/></button>
++      {caption && <p><b style={{background:caption.style.color}}/>{caption.style.font} · {caption.animation} · Высота от верха {Math.round(caption.pos.y)}%</p>}
++      {look.insert && <p>Вставки · Ширина до {Math.round(look.insert.width)}% · Центр {Math.round(look.insert.x)}%, {Math.round(look.insert.y)}%</p>}
++      <button className="ys-reset" type="button" disabled={disabled}
++        onClick={()=>change({...memory,look:undefined,enabled:false})}>Сбросить стиль</button>
++    </> : <p>Нажми «Запомнить стиль» под черновиком или перед экспортом в редакторе. Сохранятся общее оформление субтитров и положение первой вставки</p>}
++    <label>Словарь для субтитров
++      <textarea disabled={disabled} rows={2} maxLength={1200} placeholder="YAPme, Figma, менторство" value={memory.vocabulary}
++        onChange={e=>change({...memory,vocabulary:e.target.value})}/>
++    </label>
++    <p>{terms.length>24||terms.some(t=>!readPair(t) && t.length>48) ? "До 24 слов или названий, каждое до 48 знаков" :
++      "Имена и замены через запятую · "+terms.length+" из 24"}</p>
++    <p>В чате можно написать «Замени блок на блог» и сохранить правку. Здесь она появится как «блок → блог»</p>
++    <p>Настройки сохраняются на этом устройстве. {cloud?"Имена и названия передаются вместе с заданием в облако":"На устройстве словарь уточняет написание уже распознанных слов"}</p>
++  </details>;
++}
 diff --git a/frontend/src/studio/TextIcons.tsx b/frontend/src/studio/TextIcons.tsx
 new file mode 100644
 index 0000000..74bbdde
@@ -11430,7 +11813,7 @@ index 0000000..3306d77
 +}
 diff --git a/frontend/src/studio/VoicePrompt.tsx b/frontend/src/studio/VoicePrompt.tsx
 new file mode 100644
-index 0000000..4e8f2a8
+index 0000000..cf25e0b
 --- /dev/null
 +++ b/frontend/src/studio/VoicePrompt.tsx
 @@ -0,0 +1,122 @@
@@ -11530,7 +11913,7 @@ index 0000000..4e8f2a8
 +        <p>Где распознать голос?</p>
 +        <PromptInputActions>
 +          <button type="button" onClick={()=>record(false)}>На устройстве</button>
-+          <button type="button" onClick={()=>record(true)}>В Polza.ai</button>
++          <button type="button" onClick={()=>record(true)}>В облаке</button>
 +          <button type="button" aria-label="Закрыть выбор" onClick={()=>setChoice(false)}><X size={18}/></button>
 +        </PromptInputActions>
 +      </div> : capturing ? <PromptInputActions className="yv-record">
@@ -13739,10 +14122,11 @@ index 0000000..08eef71
 +}
 diff --git a/frontend/src/studio/board-patches.ts b/frontend/src/studio/board-patches.ts
 new file mode 100644
-index 0000000..d184ccc
+index 0000000..79acb94
 --- /dev/null
 +++ b/frontend/src/studio/board-patches.ts
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,136 @@
++import { replaceWords, type WordChange } from "./word-memory";
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import { locate, total, type Edit } from "./model";
 +import { reviseMoment, type Moment } from "./storyboard";
@@ -13759,6 +14143,7 @@ index 0000000..d184ccc
 +};
 +type Point = { source:number; clipId:string; repeatedShot:boolean };
 +export type BoardPatch =
++  | WordChange
 +  | { type:"skip" }
 +  | (Point & {type:"add"; text:string; before:number; after:number})
 +  | (Point & {type:"change"; target:Target; changes:Changes});
@@ -13818,6 +14203,15 @@ index 0000000..d184ccc
 +  const added = new Set<string>();
 +  let skipped = 0;
 +  for (const patch of patches) {
++    if (patch.type==="word") {
++      let found=false;
++      for (let i=0;i<layers.length;i++) {
++        const fixed=replaceWords(layers[i],[patch]);
++        if (fixed!==layers[i]) { layers[i]=fixed; found=true; }
++      }
++      if (!found && !layers.some(l=>l.kind==="caption" && l.text?.includes(patch.to))) skipped++;
++      continue;
++    }
 +    if (patch.type==="skip") { skipped++; continue; }
 +    const {source,clipId} = patch;
 +    const shots = timeline.filter(s=>source>=s.clip.start && source<s.clip.end);
@@ -13867,6 +14261,87 @@ index 0000000..d184ccc
 +    layers[layers.indexOf(layer)]=updated;
 +  }
 +  return {edit:skipped===patches.length ? edit : {...edit,layers},skipped};
++}
+diff --git a/frontend/src/studio/caption-corrections.ts b/frontend/src/studio/caption-corrections.ts
+new file mode 100644
+index 0000000..442999d
+--- /dev/null
++++ b/frontend/src/studio/caption-corrections.ts
+@@ -0,0 +1,75 @@
++import { readLayers, type Layer } from "./layers";
++import type { Edit } from "./model";
++
++export type CaptionCorrection = {cue:number; from:string; to:string};
++
++const token = /[\p{L}\p{M}\p{N}]+(?:[-’'][\p{L}\p{M}\p{N}]+)*/gu;
++const oneWord = /^[A-Za-zА-Яа-яЁё]+(?:[-’'][A-Za-zА-Яа-яЁё]+)*$/u;
++
++// Relative edit distance is only a guardrail for a context-aware suggestion.
++// Never replace a short function word, amount, link or negation with new speech.
++function similar(a:string, b:string) {
++  if (a === b) return true;
++  if (Math.min(a.length,b.length)<5 || a[0]!==b[0] ||
++      /^(?:не|ни)/u.test(a) || /^(?:не|ни)/u.test(b)) return false;
++  const limit = Math.min(3, Math.floor(Math.max(a.length,b.length)/4));
++  if (Math.abs(a.length-b.length)>limit) return false;
++  let previous = Array.from({length:b.length+1},(_,i)=>i);
++  for (let i=1;i<=a.length;i++) {
++    const row = [i];
++    for (let j=1;j<=b.length;j++)
++      row.push(Math.min(row[j-1]+1,previous[j]+1,previous[j-1]+Number(a[i-1]!==b[j-1])));
++    previous=row;
++  }
++  return previous[b.length]<=limit;
++}
++
++// Only the letters change. Caption IDs, word counts, anchors and individual
++// ASR word onsets remain intact, including for karaoke and word-by-word text.
++export function correctCaptions(edit:Edit, cues:Layer[], corrections:CaptionCorrection[] = [], glossary:string[] = []) {
++  const names = new Map<string,string>();
++  for (const term of glossary.slice(0,24)) {
++    if (typeof term!=="string" || term.length>48) continue;
++    const value = term.trim();
++    if (value) names.set(value.toLowerCase(),value);
++  }
++  // Match compound names such as «Telegram Mini Apps» as a whole; never
++  // capitalize a common word merely because it occurs in a saved phrase.
++  const literals = [...names.values()].filter(value=>!oneWord.test(value))
++    .sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
++  const phrases = literals.length ? new RegExp(
++    "(^|[^\\p{L}\\p{M}\\p{N}_-])("+literals.join("|")+")(?=$|[^\\p{L}\\p{M}\\p{N}_-])","giu") : undefined;
++  const fixes = new Map<number,CaptionCorrection>();
++  if (Array.isArray(corrections)) for (const row of corrections.slice(0,24)) {
++    if (!row || !Number.isInteger(row.cue) || fixes.has(row.cue) ||
++        typeof row.from!=="string" || typeof row.to!=="string" || row.from.length>48 || row.to.length>48 ||
++        !oneWord.test(row.from) || !oneWord.test(row.to)) continue;
++    const from = row.from.toLowerCase(), to = row.to.toLowerCase();
++    if (names.has(from) || row.from===row.to) continue;
++    // A cross-script replacement is permitted only for an explicitly provided
++    // spelling. The server independently checks its phonetic match.
++    if (!similar(from,to) && !names.has(to)) continue;
++    fixes.set(row.cue,row);
++  }
++  if (!names.size && !fixes.size) return {edit,cues};
++  const changed = new Map<string,Layer>();
++  const corrected = cues.map((cue,i)=>{
++    const text=cue.text;
++    if (!text || cue.kind!=="caption" || cue.hidden || /https?:|@|www\./iu.test(text)) return cue;
++    const fix = fixes.get(i);
++    const unique = fix && text.match(token)?.filter(word=>word===fix.from).length===1;
++    const spelled = text.replace(token,word=>{
++      const spelling = unique && fix?.from===word ? fix.to : word;
++      return names.get(spelling.toLowerCase()) ?? spelling;
++    });
++    const updated = phrases ? spelled.replace(phrases,(_,prefix:string,name:string)=>
++      prefix+(names.get(name.toLowerCase()) ?? name)) : spelled;
++    if (updated===text) return cue;
++    const next = {...cue,text:updated};
++    changed.set(cue.id,next);
++    return next;
++  });
++  if (!changed.size) return {edit,cues};
++  const layers = readLayers(edit).map(layer=>layer.kind==="caption" ? changed.get(layer.id) ?? layer : layer);
++  return {edit:{...edit,layers},cues:corrected};
 +}
 diff --git a/frontend/src/studio/caption-motion.ts b/frontend/src/studio/caption-motion.ts
 new file mode 100644
@@ -14027,7 +14502,7 @@ index 0000000..1dba731
 +export const inkLength = glyphs;
 diff --git a/frontend/src/studio/chat-plan.ts b/frontend/src/studio/chat-plan.ts
 new file mode 100644
-index 0000000..66fd9ad
+index 0000000..ca37694
 --- /dev/null
 +++ b/frontend/src/studio/chat-plan.ts
 @@ -0,0 +1,90 @@
@@ -14105,7 +14580,7 @@ index 0000000..66fd9ad
 +
 +export function supportedLocally(text:string) {
 +  return Object.keys(direction(text)).length > 0 ||
-+    /пауз|дубл|цветокор|субтитр|запин|междомет|автоцвет|повтор|э-э|м-м|скрин|интерфейс|вставк|запис[ьи] экран|футаж|материал|на твой вкус/i.test(text);
++    /пауз|дубл|цветокор|субтитр|запин|междомет|автоцвет|повтор|э-э|м-м|скрин|картинк|фото|изображени|сним[а-я]+ экрана|слайд|чек[аи]|платеж|макет|интерфейс|вставк|запис[ьи] экран|футаж|материал|на твой вкус/i.test(text);
 +}
 +
 +export function summary(d: Intent, rules: Rules) {
@@ -14187,10 +14662,11 @@ index 0000000..1a42680
 +.yc-compose .yc-hint {overflow-wrap:anywhere}
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..6110221
+index 0000000..304f407
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,215 @@
++import type { CaptionCorrection } from "./caption-corrections";
 +import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +import type { PlanAsset } from "./plan-assets";
 +import type { Account, planMontage } from "./service";
@@ -14211,12 +14687,12 @@ index 0000000..6110221
 +}
 +
 +const reasons:Record<string,string> = {
-+  provider_timeout:"Polza.ai не успела ответить",
-+  provider_busy:"Сервис Polza.ai сейчас перегружен",
-+  provider_auth:"Polza.ai отклонила ключ приложения",
-+  provider_balance:"На счёте приложения в Polza.ai недостаточно средств",
-+  provider_rejected:"Polza.ai отклонила запрос к модели",
-+  provider_unavailable:"Связь с Polza.ai прервалась",
++  provider_timeout:"ИИ не успел ответить",
++  provider_busy:"Сервис ИИ сейчас перегружен",
++  provider_auth:"Сервис ИИ отклонил ключ приложения",
++  provider_balance:"Баланс приложения для обработки с ИИ исчерпан",
++  provider_rejected:"Сервис ИИ отклонил запрос к модели",
++  provider_unavailable:"Связь с сервисом ИИ прервалась",
 +  plan_truncated:"Ответ модели оборвался до конца плана",
 +  plan_refused:"Модель отклонила задание",
 +  plan_json:"Не удалось прочитать ответ модели",
@@ -14239,8 +14715,8 @@ index 0000000..6110221
 +    case 403: return new PlanError("Выбранная модель недоступна для твоего профиля");
 +    case 429: return new PlanError(error==="repeat"
 +      ? "Этот запрос уже отправлялся" : "Лимит запросов на сегодня исчерпан", retry);
-+    case 504: return new PlanError("Polza.ai не успела ответить",retry);
-+    default: return new PlanError("Нет ответа от Polza.ai",retry);
++    case 504: return new PlanError("ИИ не успел ответить",retry);
++    default: return new PlanError("Нет ответа от сервиса ИИ",retry);
 +  }
 +}
 +
@@ -14248,7 +14724,7 @@ index 0000000..6110221
 +  const initData = launchData();
 +  signal.throwIfAborted();
 +  const pages = location.origin === "https://dmitryjs.github.io" && location.pathname.startsWith("/yapme-demo/") && !new URLSearchParams(location.search).has("local");
-+  if (!initData || (!pages && !document.querySelector('meta[name="yapme-cloud"]'))) throw Error("Нет доступа к Polza.ai");
++  if (!initData || (!pages && !document.querySelector('meta[name="yapme-cloud"]'))) throw Error("Нет доступа к сервису ИИ");
 +  const ctrl = new AbortController();
 +  const cancel = () => ctrl.abort();
 +  const timer = setTimeout(cancel, action === "status" ? 6000 : action==="plan" ? 115000 : 55000);
@@ -14281,6 +14757,7 @@ index 0000000..6110221
 +
 +// Use the bundled decoder in a short-lived worker. A ten-minute recording
 +// at 32 kb/s takes ~3.2 MB including base64, below the Vercel body limit.
++// Up to 395 seconds we can retain more detail at 48 kb/s in the same budget.
 +// Input is freshly extracted audio only; the worker never sees the source video.
 +const encoder = `
 +self.onmessage = async ({ data }) => {
@@ -14292,7 +14769,7 @@ index 0000000..6110221
 +    const codec = await createCore({ wasmBinary: await response.arrayBuffer() });
 +    codec.FS.writeFile("/samples", new Uint8Array(data.pcm));
 +    if (codec.exec("-v", "error", "-f", "f32le", "-ar", "16000", "-ac", "1",
-+      "-i", "/samples", "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", "32k",
++      "-i", "/samples", "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", data.pcm.byteLength <= 395*16000*4 ? "48k" : "32k",
 +      "-ar", "16000", "-ac", "1", "-id3v2_version", "0", "-write_id3v1", "0", "/voice.mp3") !== 0)
 +      throw Error();
 +    const bytes = codec.FS.readFile("/voice.mp3");
@@ -14339,10 +14816,10 @@ index 0000000..6110221
 +    const { transcribePcm } = await import("./speech");
 +    const local = await transcribePcm(window, "ru", null, report, signal, { fillers, recognize:false });
 +    if (!local.voice.length) return;
-+    report("Готовим звук для Polza.ai…");
++    report("Готовим звук…");
 +    const samples = pcm.subarray(0, Math.floor(duration*speechRate));
 +    const audio = await encode(samples, signal);
-+    report("Распознаём речь в Polza.ai…");
++    report("Распознаём речь…");
 +    const { words, model } = await request<{words:Word[];model:string}>("asr",
 +      {audio, duration:samples.length/speechRate}, signal);
 +    if (!words?.length || !words.every(w => w.text && w.start>=0 && w.start<w.end && w.end<=duration)) return;
@@ -14354,14 +14831,15 @@ index 0000000..6110221
 +  }
 +}
 +
-+type CloudPlan = Awaited<ReturnType<typeof planMontage>> & { placements?: {asset:number; cue:number}[] };
++type CloudPlan = Awaited<ReturnType<typeof planMontage>> & { placements?: {asset:number; cue:number}[]; corrections?: CaptionCorrection[] };
 +
 +export async function aiPlan(style:string, cues:{text?:string}[], brief:string, signal:AbortSignal,
-+  model?:string, assets?:PlanAsset[], retry = false):Promise<CloudPlan> {
++  model?:string, assets?:PlanAsset[], retry = false, glossary:string[] = []):Promise<CloudPlan> {
++  const terms = glossary.slice(0,24).map(v=>v.trim().slice(0,48)).filter(Boolean);
 +  const selected = assets?.slice(0,MAX_PROJECT_MATERIALS).map(({ label, image }) => ({ label, image }));
 +  const result = await request<CloudPlan>("plan", {
 +    style, brief, model, retry: retry || undefined, cues:cues.map(c => (c.text || "").trim()),
-+    assets:selected?.length ? selected : undefined,
++    assets:selected?.length ? selected : undefined, glossary:terms.length ? terms : undefined,
 +  },signal);
 +  if (!Array.isArray(result?.scores) || result.scores.length !== cues.length)
 +    throw new PlanError("План монтажа не соответствует расшифровке");
@@ -15210,10 +15688,10 @@ index 0000000..58a68b9
 +}
 diff --git a/frontend/src/studio/draft-chat.css b/frontend/src/studio/draft-chat.css
 new file mode 100644
-index 0000000..de4a6cf
+index 0000000..1e65488
 --- /dev/null
 +++ b/frontend/src/studio/draft-chat.css
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,38 @@
 +.yd-log {margin-top:12px;border-block:1px solid var(--ms-edge);font-size:13px}
 +.yd-log summary {
 +  display:flex;align-items:center;gap:12px;min-height:44px;color:var(--sub);cursor:pointer;list-style:none;
@@ -15238,20 +15716,76 @@ index 0000000..de4a6cf
 +.yd-actions:has(.yd-chat textarea:focus) :is(.yp-quote,.mp-primary) {display:none}
 +.ms-studio.mp-flow:has(.yd-actions) {scroll-padding-bottom:200px}
 +.ms-studio.mp-flow[data-flow-writing]:has(.yd-actions) {scroll-padding-bottom:12px}
++.yb-board .yc-tabs {margin:12px 0 0}
++.yb-board .yd-log {margin-top:0;border-bottom:0}
++.yd-cards summary {cursor:pointer}
++.yd-cards > p {font-size:13px;color:var(--sub)}
++.yd-cards .yb-label svg {flex:none}
++.yd-cards[open] .yb-label[aria-expanded=false] svg {transform:none}
++.yd-cards[open] .yb-label[aria-expanded=true] svg {transform:rotate(180deg)}
++.yb-board:has(.yd-player) .yb-heading {min-height:0;align-items:center;margin-top:8px}
++.yb-board .yb-heading h1 {margin:0}
++.yb-board .ys-remember button {margin:0 auto}
++.yb-board .ys-remember button:disabled {opacity:1;color:#b9b9be}
++@media (max-height:740px) { .yb-board .yd-screen {height:clamp(170px,33dvh,250px)} }
++.yd-word {display:flex;align-items:center;gap:8px;min-height:44px;font-size:13px;color:#dedee6}
++.yd-word input {width:19px;height:19px;accent-color:var(--ms-primary);flex:none}
+diff --git a/frontend/src/studio/draft-player.css b/frontend/src/studio/draft-player.css
+new file mode 100644
+index 0000000..a8628da
+--- /dev/null
++++ b/frontend/src/studio/draft-player.css
+@@ -0,0 +1,35 @@
++.yd-player { margin: 12px 0 0; }
++.yd-player .yd-screen {
++  display:grid;place-items:center;position:relative;width:100%;height:clamp(200px,39dvh,440px);
++  border-radius:var(--ms-action-radius,16px);background:#171717;overflow:hidden;
++}
++.yd-screen video,.yd-screen canvas,.yd-screen > img {
++  position:absolute;inset:0;margin:auto;aspect-ratio:9/16;height:100%;width:auto;
++  max-width:100%;object-fit:cover;pointer-events:none;
++}
++.yd-screen video {opacity:0}
++.yd-screen span {
++  position:relative;display:grid;place-items:center;width:52px;height:52px;
++  padding-left:3px;background:#0009;border-radius:50%;color:white;
++}
++.yd-screen .yd-resume {position:absolute;left:8px;bottom:8px;width:36px;height:36px}
++.yd-screen span img {width:52%;height:auto}
++.yd-scrub {
++  display:flex;align-items:center;gap:12px;color:var(--sub);
++  font:500 12px/1.3 var(--ms-font);font-variant-numeric:tabular-nums;
++}
++.yd-scrub input {
++  flex:1;min-width:0;height:44px;appearance:none;cursor:pointer;background:transparent;
++  margin:0;touch-action:pan-y;color-scheme:dark;
++}
++.yd-player p {font-size:13px;color:var(--sub);margin-bottom:8px}
++
++.yd-scrub input::-webkit-slider-runnable-track {
++  height:4px;border-radius:4px;background:linear-gradient(to right,var(--ms-primary,#3145ff) var(--yd-pos),#323235 var(--yd-pos));
++}
++.yd-scrub input::-webkit-slider-thumb {
++  appearance:none;width:15px;height:15px;border-radius:50%;background:white;margin-top:-5.5px;
++}
++.yd-scrub input::-moz-range-track {height:4px;border-radius:4px;background:#323235}
++.yd-scrub input::-moz-range-progress {height:4px;background:var(--ms-primary,#3145ff)}
++.yd-scrub input::-moz-range-thumb {width:15px;height:15px;border:0;border-radius:50%;background:white}
 diff --git a/frontend/src/studio/draft-state.ts b/frontend/src/studio/draft-state.ts
 new file mode 100644
-index 0000000..1b09836
+index 0000000..2dee813
 --- /dev/null
 +++ b/frontend/src/studio/draft-state.ts
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +import { boardFrames } from "./board-frames";
 +import { moments, type Moment } from "./storyboard";
 +import type { BoardPatch } from "./board-patches";
 +import type { PlanAsset } from "./plan-assets";
-+import type { Project, Rules } from "./model";
++import type { Variant } from "./draft-version";
++import type { Edit, Project, Rules } from "./model";
 +
 +export type DraftState = {
-+  project:Project; key:string; shots:Moment[]; frames?:string[];
++  project:Project; key:string; shots:Moment[]; cover?:string; base:Edit; variant?:Variant;
 +  // Keep the frame-specific chat on the device, separate from the planner's brief.
 +  messages:string[];
 +  patches:BoardPatch[]; notice:string; retry?:{assets:PlanAsset[];key:string};
@@ -15262,26 +15796,65 @@ index 0000000..1b09836
 +// decoder must not hold the user on the loader indefinitely.
 +export async function draftFrames(project:Project, signal:AbortSignal) {
 +  const shots = moments(project.edit);
-+  const frames:string[] = [];
++  let cover:string|undefined;
 +  const ctrl = new AbortController();
 +  const cancel = () => ctrl.abort();
 +  signal.throwIfAborted();
 +  signal.addEventListener("abort",cancel,{once:true});
-+  const timer = setTimeout(cancel,12000);
++  const timer = setTimeout(cancel,1800);
 +  try {
 +    await Promise.race([
-+      boardFrames(project,shots.map(s=>s.at),ctrl.signal,(i,src)=>{
-+        if (!ctrl.signal.aborted) frames[i]=src;
++      boardFrames(project,[0],ctrl.signal,(_,src)=>{
++        if (!ctrl.signal.aborted) cover=src;
 +      }).catch(()=>{}),
 +      new Promise<void>(resolve=>ctrl.signal.addEventListener("abort",()=>resolve(),{once:true})),
 +    ]);
 +    signal.throwIfAborted();
-+    return {shots,frames:shots.every((_,i)=>frames[i]) ? frames : undefined};
++    return {shots,cover};
 +  } finally {
 +    clearTimeout(timer);
 +    signal.removeEventListener("abort",cancel);
 +    cancel();
 +  }
++}
+diff --git a/frontend/src/studio/draft-version.ts b/frontend/src/studio/draft-version.ts
+new file mode 100644
+index 0000000..4506c57
+--- /dev/null
++++ b/frontend/src/studio/draft-version.ts
+@@ -0,0 +1,33 @@
++import { captionAppearance, readLayers } from "./layers";
++import type { Edit } from "./model";
++import { applyStyle, builtins } from "./styles";
++
++export type Variant="quiet"|"accent";
++
++// Two treatments of one cut list. No duplicate project, audio job or render.
++export function alternative(edit:Edit):Variant|undefined {
++  const layers=readLayers(edit);
++  const captions=layers.filter(l=>l.kind==="caption" && !l.hidden);
++  if (edit.clips.some(c=>c.motion && (c.motion.zoom || c.motion.accents.length)) ||
++      captions.some(l=>l.treatment || (l.animation && l.animation!=="Без анимации")) ||
++      layers.some(l=>!l.hidden && decoration(l.name))) return "quiet";
++  if (captions.length) return "accent";
++}
++
++function decoration(name:string) {
++  return /^(Инфографика \d+|Подпись реакции|Реакция|Цитата)$/.test(name);
++}
++
++export function previewVersion(base:Edit, variant?:Variant):Edit {
++  if (!variant) return base;
++  const original=captionAppearance(base);
++  const quiet=variant==="quiet";
++  const preset=quiet ? builtins[0] : builtins[5];
++  const edit=applyStyle(base,{...preset,pos:original.pos,width:original.width,
++    style:{...original.style,
++      highlight:original.style.highlight ?? "#ced7ff"}});
++  if (!quiet) return edit;
++  // Do not discard attached media or captions on a switch.
++  return {...edit,clips:edit.clips.map(c=>({...c,motion:undefined})),
++    layers:readLayers(edit).filter(l=>l.materialId || l.kind==="caption" || !decoration(l.name))};
 +}
 diff --git a/frontend/src/studio/editor-panels.css b/frontend/src/studio/editor-panels.css
 new file mode 100644
@@ -16253,7 +16826,7 @@ index baf2d16..e8ecc1b 100644
    }
  }
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..8947b12 100644
+index 9b0b1c5..2f2bd66 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,9 @@
@@ -16407,16 +16980,20 @@ index 9b0b1c5..8947b12 100644
    const style = l.style,
      fs = (ctx.canvas.width * style.size) / 100;
    ctx.font =
-@@ -187,55 +202,87 @@ function drawText(
+@@ -187,55 +202,89 @@ function drawText(
      "px " +
      JSON.stringify(style.font) +
      ", sans-serif";
 -  const lines = linesOf(ctx, l.text ?? "", Math.max(fs, width - fs * 0.4)),
-+  const lines = linesOf(ctx, frame.text, Math.max(fs, width - fs * 0.4)),
++  const card = l.kind==="text" && l.name.startsWith("Инфографика ");
++  const padX = card ? .55 : .21;
++  const lines = linesOf(ctx, frame.text, Math.max(fs, width - fs * padX * 2)),
      lineHeight = fs * 1.22;
    const boxW =
-       Math.max(fs, ...lines.map((s) => ctx.measureText(s).width)) + fs * 0.42,
-     boxH = lineHeight * lines.length + fs * 0.17;
+-      Math.max(fs, ...lines.map((s) => ctx.measureText(s).width)) + fs * 0.42,
+-    boxH = lineHeight * lines.length + fs * 0.17;
++      Math.max(fs, ...lines.map((s) => ctx.measureText(s).width)) + fs * padX * 2,
++    boxH = lineHeight * lines.length + fs * (card ? .56 : .17);
 +  if (!frame.text || frame.visible === 0) return [boxW, boxH];
 +  ctx.globalAlpha *= frame.opacity;
 +  ctx.translate(frame.shift * ctx.canvas.width, frame.rise * ctx.canvas.width);
@@ -16433,7 +17010,7 @@ index 9b0b1c5..8947b12 100644
      ctx.fillStyle = style.background;
      ctx.beginPath();
 -    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, fs * 0.18);
-+    const radius = style.bubble === "pill" ? boxH / 2 : style.bubble === "ribbon" ? 0 : fs * .18;
++    const radius = style.bubble === "pill" ? boxH / 2 : style.bubble === "ribbon" ? 0 : fs * (card ? .4 : .18);
 +    ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
 +    if (style.bubble === "speech") {
 +      const left = -boxW * .25;
@@ -16483,7 +17060,7 @@ index 9b0b1c5..8947b12 100644
 -      ctx.fillText(words[index], left + shift, y);
 -      ctx.restore();
 +    const lineWidth = ctx.measureText(line).width;
-+    const edge = boxW / 2 - fs * .21;
++    const edge = boxW / 2 - fs * padX;
 +    const x = style.align === "left" ? -edge : style.align === "right" ? edge - lineWidth : -lineWidth / 2;
 +    const visible = prefixAt(line, Math.max(0, frame.visible - offset));
 +    if (visible) {
@@ -16528,7 +17105,7 @@ index 9b0b1c5..8947b12 100644
  export function paintScene(
    ctx: CanvasRenderingContext2D,
    p: Project,
-@@ -246,12 +293,29 @@ export function paintScene(
+@@ -246,12 +295,29 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -16563,7 +17140,7 @@ index 9b0b1c5..8947b12 100644
      dw = video.videoWidth * factor,
      dh = video.videoHeight * factor;
    const frame = e.gradePlan
-@@ -260,67 +324,101 @@ export function paintScene(
+@@ -260,67 +326,109 @@ export function paintScene(
    ctx.save();
    ctx.fillStyle = "#101010";
    ctx.fillRect(0, 0, w, h);
@@ -16674,8 +17251,16 @@ index 9b0b1c5..8947b12 100644
 +        // edited clock so even scrubbing and low-fps previews match export.
 +        if (l.screenInsert) {
 +          const time = l.anchor ? source : t;
-+          const enter = unit((time-l.start)/Math.min(.2,(l.end-l.start)*.32));
-+          const exit = unit((l.end-time)/Math.min(.14,(l.end-l.start)*.25));
++          // Adjacent slides are a single cutaway. Fade the edges once,
++          // without flashing the talking head between successive screens.
++          const adjacent = (edge:"start" | "end", time:number) =>
++            !l.anchor && l.materialId && (e.layers ?? layers).some(other =>
++              other!==l && !other.hidden && other.screenInsert && other.materialId && !other.anchor &&
++              Math.abs(other[edge]-time)<1e-5);
++          const enter = adjacent("end",l.start) ? 1 :
++            unit((time-l.start)/Math.min(.2,(l.end-l.start)*.32));
++          const exit = adjacent("start",l.end) ? 1 :
++            unit((l.end-time)/Math.min(.14,(l.end-l.start)*.25));
 +          const ease = 1 - (1-enter)**3;
 +          const weight = unit(1-Math.abs(l.pos.x-50)/30)*unit((l.width-20)/20);
 +          ctx.save();
@@ -16986,11 +17571,15 @@ index 897144b..4d7826c 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..0176ba0 100644
+index 7d7b963..6ef81e4 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,41 @@
+@@ -1,13 +1,45 @@
 -import { useEffect, useRef, useState } from "react";
++import { readPair, wordRequest } from "./word-memory";
++import { alternative,previewVersion,type Variant } from "./draft-version";
++import { readMemory,writeMemory,vocabulary,savePair,substitutions,type Memory } from "./personal-style";
++import { StyleMemory, RememberStyle } from "./StyleMemory";
 +import { MontageLoading } from "./MontageLoading";
 +import { DraftChat, frameRequest } from "./DraftChat";
 +import { draftFrames, type DraftState } from "./draft-state";
@@ -17035,7 +17624,7 @@ index 7d7b963..0176ba0 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +43,16 @@ import {
+@@ -15,13 +47,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -17052,7 +17641,7 @@ index 7d7b963..0176ba0 100644
  import {
    defaults,
    length,
-@@ -30,21 +61,30 @@ import {
+@@ -30,21 +65,30 @@ import {
    total,
    uid,
    type Project,
@@ -17087,7 +17676,7 @@ index 7d7b963..0176ba0 100644
  function demo(): Project {
    return {
      id: "demo",
-@@ -149,7 +189,7 @@ function Kit({
+@@ -149,7 +193,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -17096,7 +17685,7 @@ index 7d7b963..0176ba0 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +301,38 @@ function Kit({
+@@ -261,8 +305,38 @@ function Kit({
      </div>
    );
  }
@@ -17136,7 +17725,7 @@ index 7d7b963..0176ba0 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +341,7 @@ function App() {
+@@ -271,7 +345,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -17145,7 +17734,7 @@ index 7d7b963..0176ba0 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +350,227 @@ function App() {
+@@ -280,31 +354,239 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -17172,6 +17761,16 @@ index 7d7b963..0176ba0 100644
 +    return () => clearTimeout(timer);
 +  }, [signingIn, authError]);
 +  const owner = account?.uid ?? cloudUid ?? undefined;
++  const [memory,setMemory]=useState<Memory>(()=>readMemory(owner));
++  const entriesInMemory=vocabulary(memory.vocabulary);
++  const replacements=substitutions(entriesInMemory);
++  const glossary=entriesInMemory.filter(term=>!readPair(term));
++  const invalidTerms=entriesInMemory.length>24 || glossary.some(term=>term.length>48 || /→|->/.test(term));
++  const look = memory.enabled ? memory.look : undefined;
++  function changeMemory(next:Memory) {
++    setMemory(next);
++    say(writeMemory(owner,next) ? "" : "Настройки доступны только до закрытия приложения");
++  }
 +  const [sync, setSync] = useState(false);
 +  const [cloudProjects, setCloudProjects] = useState<Project[]>([]);
 +  const [importRevision, imported] = useState(0);
@@ -17214,6 +17813,7 @@ index 7d7b963..0176ba0 100644
 +  const montageStyle = template;
 +  const mode = chat ? "chat" : "template";
 +  function resetChat() {
++    setMemory(readMemory(owner));
 +    setBoard(undefined);
 +    setVersions([]);
 +    setCorrection("");
@@ -17240,14 +17840,14 @@ index 7d7b963..0176ba0 100644
 +  const [format, setFormat] = useState(defaultExport);
 +  const [tuning, setTuning] = useState(() => readPreferences());
 +  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
-+  function planFor(turns:string[], draft:string, overrides:Partial<Rules>) {
++  function planFor(turns:string[], draft:string, overrides:Partial<Rules>, profile=memory) {
 +    const brief: Brief = chat ? {
 +      ...makeChat(turns, draft, model, sample),
 +      materialIds:templateBrief.materialIds, materialLabels:templateBrief.materialLabels,
 +    } : templateBrief;
 +    const rules = chat ? { ...chatRules(baseRules,brief), ...overrides } : baseRules;
 +    const hasBrief = !!brief.text.trim() || !!brief.chat?.reference || !!brief.materialIds.length;
-+    const canStart = !dictating && !sampling && !importing && (!chat || (brief.text.length <= chatLimit &&
++    const canStart = !dictating && !sampling && !importing && (!chat || (!invalidTerms && brief.text.length <= chatLimit &&
 +      (!!model || !draft.trim() || supportedLocally(draft))));
 +    const paidModel = model || planModels[0];
 +    const needsText = rules.captions || rules.takes || rules.fillers || montageStyle !== "clean" || hasBrief;
@@ -17256,13 +17856,13 @@ index 7d7b963..0176ba0 100644
 +    const allowAsr = !!availableModels?.asr && needsText;
 +    const allowGrade = !!availableModels?.grade && rules.grade;
 +    const sharedData = [
-+      allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && !!brief.text.trim() && "пожелания",
++      allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && !!brief.text.trim() && "пожелания", allowPlan && !!glossary.length && "словарь",
 +      allowPlan && chat && !!brief.materialIds.length && "миниатюры и подписи выбранных вставок",
 +      allowGrade && "замеры цвета",
 +    ].filter(Boolean).join(", ");
 +    const cloudLevel: Edit["processing"] = !usePolza || !sharedData ? undefined :
 +      availableModels?.maxPlanModel && paidModel === availableModels.maxPlanModel ? "max" : "plus";
-+    const boardKey = JSON.stringify([pending?.id,brief,template,rules,tuning[template as keyof typeof tuning],cloudLevel]);
++    const boardKey = JSON.stringify([pending?.id,brief,template,rules,tuning[template as keyof typeof tuning],cloudLevel,profile.enabled ? profile.look : null,profile.vocabulary]);
 +    return {brief,rules,canStart,needsText,allowPlan,allowAsr,allowGrade,sharedData,cloudLevel,boardKey};
 +  }
 +  const settings = planFor(turns,draft,overrides);
@@ -17325,6 +17925,7 @@ index 7d7b963..0176ba0 100644
 +      if (id) {
 +        setSync(cloudEnabled());
 +        setTuning(readPreferences(id));
++        setMemory(readMemory(id));
 +        setPartition(id);
 +        setMaterialsPartition(id);
 +      }
@@ -17379,7 +17980,7 @@ index 7d7b963..0176ba0 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +578,18 @@ function App() {
+@@ -312,16 +594,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -17400,7 +18001,7 @@ index 7d7b963..0176ba0 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +599,12 @@ function App() {
+@@ -331,11 +615,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -17414,7 +18015,7 @@ index 7d7b963..0176ba0 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +619,10 @@ function App() {
+@@ -350,9 +635,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -17428,7 +18029,7 @@ index 7d7b963..0176ba0 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +639,28 @@ function App() {
+@@ -369,8 +655,28 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -17457,7 +18058,7 @@ index 7d7b963..0176ba0 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +682,31 @@ function App() {
+@@ -392,35 +698,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -17510,7 +18111,7 @@ index 7d7b963..0176ba0 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +722,364 @@ function App() {
+@@ -436,102 +738,406 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -17610,12 +18211,19 @@ index 7d7b963..0176ba0 100644
 +    const patch = rememberPatch(board.project.edit,shot,command);
 +    setVersions(old=>[...old.slice(-11),board]);
 +    const message = "Кадр " + (board.shots.indexOf(shot)+1) + ", " + command;
-+    setBoard({...board,project:{...board.project,edit},frames:undefined,patches:[...board.patches,patch],
++    setBoard({...board,project:{...board.project,edit},cover:undefined,patches:[...board.patches,patch],
 +      messages:[...board.messages,message]});
 +    track("draft_edit","chat");
 +    say("");
 +  }
 +
++  function switchVersion(variant?:Variant) {
++    if (!board || busy || dictating || variant===board.variant) return;
++    const updated=replayPatches(previewVersion(board.base,variant),board.patches);
++    setTarget(undefined);
++    say(updated.skipped ? "Часть правок относится к другой версии" : "");
++    setBoard({...board,variant,cover:undefined,project:{...board.project,edit:updated.edit}});
++  }
 +  function undoRevision() {
 +    const restored = versions.at(-1);
 +    if (!restored || busy || dictating) return;
@@ -17628,9 +18236,24 @@ index 7d7b963..0176ba0 100644
 +    say("");
 +  }
 +
-+  function sendCorrection() {
++  function sendCorrection(remember=false) {
 +    const command = correction.trim();
 +    if (!board || !command || busy || dictating) return;
++    const pair = wordRequest(command);
++    if (pair) {
++      const current=board.project.edit;
++      const {edit}=replayPatches(current,[pair]);
++      if (!edit.layers?.some((l,i)=>l!==current.layers?.[i]))
++        return say("Такого слова нет в субтитрах или замена уже сделана");
++      setVersions(old=>[...old.slice(-11),board]);
++      setBoard({...board,project:{...board.project,edit},cover:undefined,patches:[...board.patches,pair],
++        messages:[...board.messages,command]});
++      setCorrection("");
++      track("draft_edit","chat");
++      say(!remember ? "Замена применена во всех субтитрах" : savePair(owner,pair)
++        ? "Замена применена и сохранена в словаре" : "Замена применена в ролике. Не удалось сохранить её в словаре");
++      return;
++    }
 +    // A numbered request has the same scope as tapping that exact frame.
 +    const single = frameRequest(command);
 +    if (single) {
@@ -17803,17 +18426,35 @@ index 7d7b963..0176ba0 100644
 -          p.edit.clips.some((c) => c.text))
 -      )
 -        setInitial("styles");
++      const previousColor = p.remote ? undefined : lastGrade.current ?? pending.edit.gradePlan;
++      // Measure locally while the server plans the cut. Only report progress
++      // for the active stage and never start an extra paid request.
++      let waitingForColor = false;
++      const colorProgress = (n:number) => {
++        if (waitingForColor && !controller.signal.aborted) setStep("Цветокор · " + Math.round(n) + "%");
++      };
++      async function measure(project:Project) {
++        const url = project.remote ? "" : URL.createObjectURL(project.file!);
++        try {
++          return await autoGrade(project,url,colorProgress,controller.signal,usePolza && allowGrade);
++        } finally {
++          if (url) URL.revokeObjectURL(url);
++        }
++      }
++      let measuring:Promise<Awaited<ReturnType<typeof measure>> | undefined> | undefined;
 +      let planError = "";
 +      const { edit, analysis, usedMaterialIds } = await finishMontage(p, montageStyle, controller.signal, setStep, base,
 +        usePolza && allowPlan ? async (cues,media) => {
 +          if (p.remote) return api.planMontage(p.id, montageStyle, cues, controller.signal, brief.text);
-+          const key = JSON.stringify([p.id,model,montageStyle,brief,cues.map(c=>c.text),media.map(m=>m.id)]);
++          const key = JSON.stringify([p.id,model,montageStyle,brief,cues.map(c=>c.text),media.map(m=>m.id),glossary]);
 +          if (lastPlan.current?.key===key) return lastPlan.current.data;
 +          const prior = retry ? board?.retry : undefined;
 +          const assets = prior?.assets ?? await planAssets(media,brief.materialLabels ?? {},controller.signal);
 +          try {
 +            if (retry && prior?.key !== key) throw Error("Задание изменилось. Отправь новую правку");
-+            const data = await aiPlan(montageStyle,cues,brief.text,controller.signal,model || undefined,assets,retry);
++            if (rules.grade && p.file && previousColor?.sourceKey!==gradeKey(p) && !instructions(brief).restoreTail)
++              measuring = measure({...p}).catch(()=>undefined);
++            const data = await aiPlan(montageStyle,cues,brief.text,controller.signal,model || undefined,assets,retry,glossary);
 +            controller.signal.throwIfAborted();
 +            lastPlan.current = {key,data};
 +            return data;
@@ -17822,10 +18463,12 @@ index 7d7b963..0176ba0 100644
 +            planError = (error as Error).message;
 +            throw error;
 +          }
-+        } : undefined, brief);
++        } : undefined, brief,glossary,look,replacements);
 +      controller.signal.throwIfAborted();
 +      const patches = board?.project.id===p.id ? board.patches : [];
-+      const replay = replayPatches(edit,patches);
++      const alt=alternative(edit);
++      const variant = revising && board?.variant===alt ? alt : undefined;
++      const replay = replayPatches(previewVersion(edit,variant),patches);
 +      p.edit = { ...replay.edit, exportSettings: format };
 +      if (p.engine && current.version) p.engine += "/ref-" + current.version;
 +      if (analysis) p.engine = ((p.engine ?? "manual") + "/" + analysis).slice(0, 100);
@@ -17837,16 +18480,15 @@ index 7d7b963..0176ba0 100644
 +          : asrFallback ? "Речь распознана на устройстве" : "Акценты выбраны на устройстве";
 +        note([...problems,affected].join(". "));
 +      } else if (analysis === "fallback") note("Акценты выбраны по тексту и длительности фраз");
-+      const previousColor = p.remote ? undefined : lastGrade.current ?? pending.edit.gradePlan;
 +      if (rules.grade && (p.remote || p.file)) {
-+        const src = p.remote ? "" : URL.createObjectURL(p.file!);
 +        try {
++          waitingForColor = true;
 +          setStep("Измеряем свет и цвет…");
-+          let grade = previousColor?.sourceKey === gradeKey(p) ? previousColor :
-+            await autoGrade(p, src, n => setStep("Цветокор · " + Math.round(n) + "%"),
-+              controller.signal, usePolza && allowGrade);
++          const cached = previousColor?.sourceKey===gradeKey(p) ? previousColor : await measuring;
++          controller.signal.throwIfAborted();
++          let grade = cached?.sourceKey===gradeKey(p) ? cached : await measure(p);
 +          if (!p.remote && usePolza && allowGrade && !grade.ai && !(revising && previousColor === grade)) {
-+            setStep("Уточняем цвет в Polza.ai…");
++            setStep("Уточняем цвет…");
 +            grade = await aiGrade(grade, controller.signal);
 +          }
 +          if (!p.remote) lastGrade.current = grade;
@@ -17860,7 +18502,7 @@ index 7d7b963..0176ba0 100644
 +          controller.signal.throwIfAborted();
 +          note(prev => [prev, "Цветокор не применился. Его можно повторить в редакторе"].filter(Boolean).join(" · "));
 +        } finally {
-+          if (src) URL.revokeObjectURL(src);
++          waitingForColor = false;
 +        }
 +      }
 +      controller.signal.throwIfAborted();
@@ -17891,7 +18533,8 @@ index 7d7b963..0176ba0 100644
 +        setVersions(old=>command && board ? [...old.slice(-11),board] : retry ? old : []);
 +        const messages = revising && board ? (command ? [...board.messages,command] : board.messages)
 +          : brief.chat?.turns ?? [];
-+        setBoard({key:boardKey,project:p,patches,messages,...preview,notice,retry:repeat,
++        const base = {...edit,gradePlan:p.edit.gradePlan,processing:p.edit.processing,exportSettings:format};
++        setBoard({key:boardKey,project:p,base,variant,patches,messages,...preview,notice,retry:repeat,
 +          turns:nextTurns,draft:nextDraft,overrides:nextOverrides});
 +        setTarget(undefined);
 +        if (!revising) track("draft_ready",mode);
@@ -17928,7 +18571,7 @@ index 7d7b963..0176ba0 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1095,30 @@ function App() {
+@@ -547,14 +1153,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -17961,7 +18604,7 @@ index 7d7b963..0176ba0 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1126,11 @@ function App() {
+@@ -562,10 +1184,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -17974,7 +18617,7 @@ index 7d7b963..0176ba0 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1140,29 @@ function App() {
+@@ -575,21 +1198,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -18007,7 +18650,7 @@ index 7d7b963..0176ba0 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1171,87 @@ function App() {
+@@ -598,29 +1229,87 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -18057,7 +18700,7 @@ index 7d7b963..0176ba0 100644
      );
  
 +  if (chat && busy && (stage==="settings" || stage==="board")) {
-+    return <MontageLoading step={step} typing={preparingFrames} cancel={stopTask}/>;
++    return <MontageLoading duration={pending?.duration} cloud={!!cloudLevel} grade={rules.grade} review={reviewDraft} step={step} typing={preparingFrames} cancel={stopTask}/>;
 +  }
 +
 +  if (stage === "result") {
@@ -18108,7 +18751,7 @@ index 7d7b963..0176ba0 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1271,15 @@ function App() {
+@@ -640,13 +1329,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -18117,6 +18760,7 @@ index 7d7b963..0176ba0 100644
          <Editor
            key={project.id}
            p={project}
++          remember={chat ? edit=><RememberStyle owner={owner} edit={edit}/> : undefined}
            update={persist}
 +          flushChanges={flush}
            initial={initial}
@@ -18125,7 +18769,7 @@ index 7d7b963..0176ba0 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1290,22 @@ function App() {
+@@ -657,13 +1349,22 @@ function App() {
              {message} ×
            </button>
          )}
@@ -18150,7 +18794,7 @@ index 7d7b963..0176ba0 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1339,92 @@ function App() {
+@@ -697,94 +1398,104 @@ function App() {
              </button>
            ))}
          start={start}
@@ -18234,7 +18878,17 @@ index 7d7b963..0176ba0 100644
 -          )}
 +      <main key={stage} className="ms-studio mp-flow">
 +      <FlowBack disabled={busy} cancel={stopTask} back={() => {
-+        if (stage==="board") { setTarget(undefined); setStage("settings"); say(""); return; }
++        if (stage==="board") {
++          // A saved look or word is a default for future projects. Returning
++          // to the current draft must not trigger another planning request.
++          const latest=readMemory(owner);
++          if (board && settingsReady) setBoard({...board,key:planFor(turns,draft,overrides,latest).boardKey});
++          setMemory(latest);
++          setTarget(undefined);
++          setStage("settings");
++          say("");
++          return;
++        }
 +        setBoard(undefined);
 +        if (refining) setStage("result");
 +        else setStage(stage === "settings" ? "upload" : "home");
@@ -18243,7 +18897,7 @@ index 7d7b963..0176ba0 100644
 +        setStep("");
 +      }}/>
 +      {stage==="board" && board ? <>
-+        <Storyboard board={board} active={target} setActive={setTarget}
++        <Storyboard board={board} switchVersion={switchVersion} owner={owner} active={target} setActive={setTarget}
 +          onActive={setDictating} dictating={dictating} cloud={!!model && !!availableModels?.asr}
 +          undo={versions.length ? undoRevision : undefined} change={reviseFrame}
 +          retry={board.retry ? ()=>void apply({retry:true}) : undefined}/>
@@ -18300,14 +18954,15 @@ index 7d7b963..0176ba0 100644
 +            hint={brief.materialIds.length ? undefined : promptIdeas(context+" "+brief.text,pending.duration).hint}/>
 +        </> : <MontageBrief value={brief} change={setBrief} mode={montageStyle} choose={setMontageStyle}
 +          uid={owner} busy={busy} onActive={setDictating} remote={pending.remote} expandedOnMount={refining}/>}
++        {chat && <StyleMemory memory={memory} cloud={!!model} disabled={busy || dictating} change={changeMemory}/>}
 +        {chat ? <details className="yc-rules">
 +          <summary>Обработка<span>{rules.captions ? "С субтитрами" : "Без субтитров"}</span><ChevronDown label="" size={16}/></summary>
-+          <ToggleRow label="Согласовать черновик" hint="Посмотреть кадры перед экспортом" disabled={busy}
++          <ToggleRow label="Согласовать черновик" hint="Посмотреть ролик со звуком до экспорта" disabled={busy}
 +            on={reviewDraft} change={()=>setReviewDraft(!reviewDraft)}/>
 +          <RulePanel rules={rules} set={changeRules} disabled={busy}/>
 +        </details> : <RulePanel rules={rules} set={changeRules} disabled={busy}/>}
 +        {!chat && sharedData && <ToggleRow
-+          label="Обработка через Polza.ai" hint={"Отправим в Polza.ai " + sharedData}
++          label="Облачная обработка" hint={"Передадим в облако " + sharedData}
 +          disabled={busy} on={usePolza} change={() => setUsePolza(v => !v)}/>}
 +        <ExportRow value={format} change={setFormat} duration={pending.duration} disabled={busy}/>
 +        {pending.mode === "trial" && <p className="mp-message">Пробный проект · до 30 секунд готового видео</p>}
@@ -18315,6 +18970,7 @@ index 7d7b963..0176ba0 100644
 +      {stage === "settings" && <div className="mp-actions">
 +        {message && <p className="mp-message st-error" role="status">{message}</p>}
 +        {busy && <p role="status">{step}</p>}
++        {invalidTerms && <p className="mp-message">Сократи словарь в разделе «Мой стиль»</p>}
 +        {!busy && <QuoteLine selection={selection}/>}
 +        {busy
 +          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
@@ -18462,10 +19118,10 @@ index 0000000..37e88c6
 +export const MATERIAL_LIMIT_NOTICE = `Можно добавить до ${MAX_PROJECT_MATERIALS} вставок`;
 diff --git a/frontend/src/studio/material-placement.ts b/frontend/src/studio/material-placement.ts
 new file mode 100644
-index 0000000..f7ee469
+index 0000000..049a355
 --- /dev/null
 +++ b/frontend/src/studio/material-placement.ts
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,333 @@
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import { clamp, frameDuration, type Edit } from "./model";
 +import type { Meaning } from "./motion-profiles";
@@ -18477,6 +19133,8 @@ index 0000000..f7ee469
 +export type Placement = { asset: number; cue: number };
 +type Sized = VisualMaterial & { aspect?: number };
 +type Window = [number, number];
++type PlacementStyle = {x:number; y:number; width:number};
++type CaptionBand = {range:Window; band:Window};
 +
 +// A phone screenshot and a landscape photo need very different widths on a
 +// 9:16 canvas. Read only the original image or the video's saved poster.
@@ -18530,9 +19188,9 @@ index 0000000..f7ee469
 +function requestedTime(label:string, duration:number) {
 +  if (/в начале|в самом начале|на старте|с первых секунд/iu.test(label)) return 0;
 +  if (/в конце|в финале|на финал/iu.test(label)) return duration;
-+  const time = label.match(/(?:^|\s)(\d{1,2}):([0-5]\d)(?:\s|$)/u);
++  const time = label.match(/(?:^|\s)(\d{1,2}):([0-5]\d)(?=\s|[,.!?;]|$)/u);
 +  if (time) return +time[1]*60 + +time[2];
-+  const seconds = label.match(/(?:на |с )(\d{1,3})(?:-?й)?\s*с(?:ек[а-я]*)?(?:\s|$)/iu);
++  const seconds = label.match(/(?:на |с )(\d{1,3})(?:-?й)?\s*с(?:ек[а-я]*)?(?=\s|[,.!?;]|$)/iu);
 +  return seconds ? +seconds[1] : undefined;
 +}
 +
@@ -18544,13 +19202,27 @@ index 0000000..f7ee469
 +// Subtract every visible caption band during the insert, including template
 +// titles that move to a different edge of the frame on the next phrase.
 +function layout(item: Sized | undefined, document: boolean, sticker: boolean, index: number,
-+  bands: {range:Window; band:Window}[], from:number, to:number) {
++  bands: CaptionBand[], from:number, to:number, saved?:PlacementStyle) {
 +  let free: Window[] = [[7,80]];
 +  for (const {range:[a,b],band} of bands) {
 +    if (a < to && b > from) free = subtract(free,band);
 +  }
-+  const [lo,hi] = free.sort(([a,b],[c,d]) => (d-c)-(b-a))[0] ?? [0,0];
 +  const ratio = item?.aspect ?? (document ? .46 : item?.kind === "video" ? .56 : 1);
++  if (item && saved && [saved.x,saved.y,saved.width].every(Number.isFinite)) {
++    // Match the saved position where possible. Clip width first to preserve
++    // the original aspect ratio inside the nearest caption-safe area.
++    const options = free.flatMap(([lo,hi])=>{
++      const width = Math.min(clamp(saved.width,8,90),(hi-lo)*16/9*ratio);
++      if (width < 8) return [];
++      const half = width * 9 / 16 / ratio / 2;
++      const pos = {x:clamp(saved.x,5+width/2,95-width/2),y:clamp(saved.y,lo+half,hi-half)};
++      const cost = Math.abs(pos.y-saved.y) + (saved.width-width)*1.5;
++      return [{pos,width,cost}];
++    }).sort((a,b)=>a.cost-b.cost);
++    if (!options.length) return;
++    return {pos:options[0].pos,width:options[0].width};
++  }
++  const [lo,hi] = free.sort(([a,b],[c,d]) => (d-c)-(b-a))[0] ?? [0,0];
 +  const width = Math.min(document ? 86 : sticker ? 30 : 74, (hi-lo)*16/9*ratio);
 +  if (width < 8) return;
 +  const half = width * 9 / 16 / ratio / 2;
@@ -18558,14 +19230,81 @@ index 0000000..f7ee469
 +  return {width, pos:{x:sticker ? index%2 ? 26 : 74 : 50, y:clamp(y,lo+half,hi-half)}};
 +}
 +
++const screenshot = /скрин|сним[а-я]+ экрана|screenshot|screen[ ._-]*capture|screen[ ._-]*shot|макет|интерфейс|figma|фигм/iu;
++const receipt = /плат[её]ж|оплат|поступлен|зачислен|транзакц|квитанц|выписк|(?:^|[^а-я])чек(?:и|а|ов)?(?![а-я-])|перевод[а-я]* (?:денег|на карт)|₽|receipt|payment/iu;
++const finance = /заработ|доход|выручк|заплат|получил|продаж|продал|рубл|тысяч|прибыл[ьи]/iu;
++const genericName = /^(?:(?:img|dsc|pic|image|photo|фото|картинка|кадр|изображение|снимок)[\d ._()-]*|[\da-f-]{20,})$/iu;
++const inOrder = /подряд|по очереди|поочеред|по порядку|друг за друг|од(?:ин|на|но) за друг|серие[йю]|слайд[ -]?шоу|чередуй|быстро|сменяя|каскад/;
++function materialRequest(text:string) {
++  let series = "", hideScreens = false, hideAll = false, separate = false;
++  for (const phrase of text.toLowerCase().replaceAll("ё","е").split(/[.!?;\n]+/)) {
++    if (!/скрин|сним[а-я]+ экрана|встав[ок]|материал|фото|картинк|изображени|слайд|макет|screenshot/.test(phrase) && !receipt.test(phrase)) continue;
++    const screens = screenshot.test(phrase) || receipt.test(phrase);
++    if (/(?:убер[иу]|удали|без|никаких|не (?:показ|использ|добав|встав|нуж))[а-я]*(?: все)?(?: мо[ихе]+)? (?:скрин|сним|встав|материал|фото|картин|изображ|макет|чек|платеж|оплат)/.test(phrase)) {
++      if (screens) hideScreens = true;
++      else hideAll = true;
++      series = "";
++    } else if (/не подряд|по отдельности|по смыслу|не по очереди/.test(phrase)) {
++      separate = true;
++      series = "";
++    } else if (inOrder.test(phrase) || /(?:все|несколько|серию) (?:моих |мои )?скрин/.test(phrase)) {
++      series = phrase;
++      separate = hideScreens = hideAll = false;
++    } else if (/верни|покажи|добавь|используй/.test(phrase)) {
++      hideAll = false;
++      if (screens) hideScreens = false;
++    }
++  }
++  return {series,hideAll,hideScreens,separate};
++}
++
++type Target = {
++  item?: Sized; i:number; document:boolean; sticker:boolean; at:number; priority:number;
++  label:string; groupable:boolean;
++};
++
++// Only the series as a whole follows the matched phrase. Its stills run on
++// the edited clock so trimming silence between words never clips a slide.
++function placeSeries(group:Target[], at:number, pinned:boolean, fast:boolean, duration:number,
++  bands:CaptionBand[], taken:Window[], layers:Layer[],saved?:PlacementStyle) {
++  const minimum = .6, ideal = fast ? .8 : 1.2;
++  const slots = taken.reduce(subtract, [[0,duration]] as Window[]).flatMap(([lo,hi])=>{
++    // A pin at the end means "finish here". Other pins mean "start here".
++    const anchor = at === duration ? Math.max(lo,hi-group.length*ideal) : at;
++    if (at === duration && hi < duration) return [];
++    const start = Math.max(lo,Math.min(anchor,hi-minimum*group.length));
++    const from = pinned ? anchor : Math.max(start,anchor-.6);
++    if (from<lo || from>anchor+1) return [];
++    const count = Math.min(group.length, Math.floor((hi-from+1e-6)/minimum));
++    if (count < 1) return [];
++    const hold = Math.min(ideal, (hi-from)/count);
++    return [{from,hold,count}];
++  }).sort((a,b)=>b.count-a.count || Math.abs(a.from-at)-Math.abs(b.from-at));
++  for (const {from,hold,count} of slots) {
++    const until = from+count*hold;
++    const slides = group.slice(0,count).flatMap(({item,i,document},j)=>{
++      if (!item) return [];
++      // Choose one caption-safe band for the entire sequence to avoid jumps.
++      const area = layout(item,document,false,i,bands,from,until,saved);
++      if (!area) return [];
++      return [{...makeLayer("image",from+j*hold,from+(j+1)*hold), ...area, name:item.name.slice(0,180),
++        file:item.file, materialId:item.id, screenInsert:document || undefined, poster:item.poster}];
++    });
++    if (slides.length !== count) continue;
++    layers.push(...slides);
++    taken.push([from,until]);
++    return;
++  }
++}
++
 +export function placeMaterials(edit: Edit, cues: Layer[], scores: Meaning[], d: Intent, media: Sized[],
-+  labels: Record<string,string>, placements: Placement[] | undefined, existing: Set<string>) {
++  labels: Record<string,string>, placements: Placement[] | undefined, existing: Set<string>, brief = "", saved?:PlacementStyle) {
 +  const timeline = sequence(edit.clips);
 +  const duration = timeline.at(-1)?.end ?? 0;
 +  const layers: Layer[] = [], taken: Window[] = [];
 +  const count = Math.max(media.length,d.memes ?? 0);
 +  if (!duration || !count) return { layers, taken };
-+  const bands: {range:Window; band:Window}[] = [];
++  const bands: CaptionBand[] = [];
 +  const present = new Set<string>();
 +  for (const layer of readLayers(edit)) {
 +    const range = layerRange(layer,timeline,duration);
@@ -18587,15 +19326,34 @@ index 0000000..f7ee469
 +    if (!range || !cue.text?.trim()) return [];
 +    return [{i, at:range[0], text:cue.text, words:terms(cue.text), score:scores[i]}];
 +  });
-+  const targets = Array.from({length:count},(_,i) => i).flatMap(i => {
++  const {series,hideAll,hideScreens,separate} = materialRequest(brief);
++  const receipts = receipt.test(series) || finance.test(series);
++  const screensOnly = screenshot.test(series) || receipts;
++  const groupTime = requestedTime(series,duration);
++  const phrase = series.match(/[«"“]([^"»”]{1,120})[»"”]/)?.[1];
++  const anchorWords = terms(phrase ?? series.replace(/все|несколько|мои|быстро|нужны|по очереди|подряд|говорю/gu," "));
++  const seriesCue = candidates.map(c=>({at:c.at, weight:matches(anchorWords,c.words)*10 +
++    (receipts && (receipt.test(c.text) || finance.test(c.text)) ? 5 : 0)}))
++    .filter(c=>c.weight>0).sort((a,b)=>b.weight-a.weight)[0];
++  const targets:Target[] = Array.from({length:count},(_,i) => i).flatMap(i => {
 +    const item = media[i];
 +    if (item && present.has(item.id)) return [];
 +    const label = item && typeof labels[item.id] === "string" ? labels[item.id].trim().slice(0,180) : "";
 +    const name = item?.name ?? "";
-+    const document = screen.test(label+" "+name);
++    const still = item?.kind==="image" && item.file.type!=="image/gif" && !reaction.test(name);
++    const payment = receipt.test(label+" "+name);
++    // iOS strips the original screenshot name in some photo picker paths.
++    const phone = !!item?.aspect && item.aspect < .55;
++    const anonymous = genericName.test(name);
++    const likelyScreen = still && (payment || screenshot.test(label+" "+name) ||
++      (anonymous && (phone || screensOnly || hideScreens)));
++    const document = screen.test(label+" "+name) || likelyScreen;
 +    const sticker = !document && (!item || item.file.type==="image/gif" || reaction.test(name) || reaction.test(label));
-+    if (sticker && i === d.skipMeme) return [];
-+    const words = terms(label), filename = terms(name);
++    if ((sticker && (i === d.skipMeme || d.memes===0)) || hideAll || (hideScreens && likelyScreen)) return [];
++    const unrelated = (receipts && !payment && interfaceCue.test(name)) ||
++      (payment && screensOnly && !receipts && interfaceCue.test(series));
++    const groupable = !separate && !unrelated && still && !sticker && (likelyScreen || (!!series && !screensOnly));
++    const words = terms(label), filename = terms(anonymous ? "" : name);
 +    const manual = requestedTime(label,duration);
 +    if (manual !== undefined && manual > duration) return [];
 +    const chosen = placements?.find(p => p.asset === i)?.cue;
@@ -18603,21 +19361,60 @@ index 0000000..f7ee469
 +    let at = fallback, best = 0;
 +    for (const c of candidates) {
 +      const hits = matches(words,c.words);
-+      // An omitted AI placement means the model found no relevant frame.
-+      // Explicitly matching user labels can still supply the missing cue.
-+      if (item && placements && c.i !== chosen && !hits) continue;
++      // A user label wins over a model suggestion. Never override an explicit
++      // model omission with just a filename or generic document affinity.
++      if (item && placements && c.i !== chosen && !hits && !(groupable && series)) continue;
 +      const exact = hits > 0 && hits === words.size;
-+      const specific = exact ? 120 : c.i === chosen ? 100 : hits ? Math.min(90,50 + hits) : Math.min(30,matches(filename,c.words)*6);
-+      const affinity = document ? (screen.test(c.text) ? 4 : interfaceCue.test(c.text) ? 2 : 0) + (c.score?.fact ?? 0) :
-+        sticker ? (/[!?]/u.test(c.text) ? .4 : 0) + (c.score?.reaction ?? 0) : (c.score?.point ?? 0);
++      const named = matches(filename,c.words);
++      const affinity = payment || (groupable && receipts) ? (receipt.test(c.text) || finance.test(c.text) ? 5 : 0) :
++        document ? (screen.test(c.text) ? 4 : interfaceCue.test(c.text) ? 2 : 0) :
++        sticker ? (/[!?]/u.test(c.text) ? .4 : 0) + (c.score?.reaction ?? 0) : 0;
++      const specific = exact ? 130 : hits ? 115 : c.i === chosen ? 100 : Math.min(30,named*6);
++      if (!specific && item && !(document && affinity) && !(sticker && (d.memes || affinity >= .7))) continue;
 +      const weight = specific + affinity - Math.abs(c.at-fallback)/duration;
 +      if (weight > best) { best = weight; at = c.at; }
 +    }
-+    if (item && placements && !best && manual === undefined) return [];
-+    return [{item,document,sticker,i, at:manual ?? at, priority:manual === undefined ? best : 150}];
-+  }).sort((a,b) => +!!b.item - +!!a.item || b.priority-a.priority);
++    const forced = groupable && !!series;
++    if (item && manual===undefined && !best && !forced &&
++      (placements || (candidates.length && (label || !anonymous || !!brief.trim())))) return [];
++    return [{item,document,sticker,i,label,groupable, at:manual ?? at, priority:manual === undefined ? best : 150}];
++  });
++  const grouped = new Set<Target>();
++  const seriesByLead = new Map<Target,Target[]>();
++  const stills = targets.filter(t=>t.groupable);
++  // Distinct per-file instructions remain independent. A common label or
++  // a label on just the first still can anchor the entire requested series.
++  const labelSet = new Set(stills.map(t=>t.label).filter(Boolean));
++  for (const lead of stills) {
++    if (grouped.has(lead)) continue;
++    const group = stills.filter(t=>!grouped.has(t) && (series
++      ? labelSet.size<=1 || t.label===lead.label
++      : t.priority>0 && lead.priority>0 && t.at===lead.at));
++    if (!group.length) continue;
++    if (group.length===1 && (!series || lead.label)) continue;
++    const best = group.reduce((a,b)=>b.priority>a.priority ? b : a);
++    lead.at = best.priority ? best.at : Math.max(0,duration/2-group.length*.6);
++    lead.priority = best.priority;
++    if (series && !group.some(t=>t.label && t.priority>=110)) {
++      if (groupTime!==undefined) { lead.at = groupTime; lead.priority = 150; }
++      else if (seriesCue && (phrase || best.priority<100)) { lead.at = seriesCue.at; lead.priority = 120; }
++    }
++    if (series) lead.priority = Math.max(105,lead.priority);
++    seriesByLead.set(lead,group);
++    group.forEach(t=>grouped.add(t));
++  }
 +
-+  for (const {item,document,sticker,i,at,priority} of targets) {
++  // Do not cycle the same two stock stickers when the requested count exceeds the library.
++  const stock = [cat,face].filter((_,i)=>!media.some(item=>item.id===(i?"face":"cat")));
++  targets.sort((a,b)=>+!!b.item-+!!a.item || b.priority-a.priority);
++  for (const target of targets) {
++    const {item,document,sticker,i,at,priority} = target;
++    if (grouped.has(target)) {
++      const group = seriesByLead.get(target);
++      if (group && at<=duration) placeSeries(group,at,priority===150,/быстро|динамич|часто/.test(series),duration,bands,taken,layers,saved);
++      continue;
++    }
++    if (!item && !stock.length) continue;
 +    const hold = Math.min(item?.duration ?? Infinity, document ? 3.8 : sticker ? 1.4 : 2.6,
 +      Math.max(.4, duration/targets.length*.88), duration);
 +    const minimum = Math.min(hold,.4);
@@ -18639,7 +19436,7 @@ index 0000000..f7ee469
 +      });
 +    }).sort((a,b) => a.cost-b.cost);
 +    for (const {shot,start,end} of windows) {
-+      const area = layout(item,document,sticker,i,bands,start,end);
++      const area = layout(item,document,sticker,i,bands,start,end,saved);
 +      if (!area) continue;
 +      const from = shot.clip.start + (start-shot.start);
 +      const to = Math.min(shot.clip.end,shot.clip.start + (end-shot.start));
@@ -18648,7 +19445,7 @@ index 0000000..f7ee469
 +        name:item?.name.slice(0,180) || "Реакция",
 +        ...(item ? {file:item.file, materialId:item.id, screenInsert:document || undefined, poster:item.poster,
 +          mediaDuration:item.duration && Math.min(600,item.duration)}
-+          : {src:i%2 ? face : cat,angle:i%2 ? -6 : 6}),
++          : {src:stock.shift(),angle:i%2 ? -6 : 6}),
 +      });
 +      taken.push([start,end]);
 +      break;
@@ -19029,7 +19826,7 @@ index 0000000..3930775
 +.mp-brief-body > small { display: block; margin: 0 0 8px; }
 diff --git a/frontend/src/studio/montage-brief.ts b/frontend/src/studio/montage-brief.ts
 new file mode 100644
-index 0000000..eadce19
+index 0000000..4eddf4e
 --- /dev/null
 +++ b/frontend/src/studio/montage-brief.ts
 @@ -0,0 +1,138 @@
@@ -19121,7 +19918,7 @@ index 0000000..eadce19
 +      m => m[1] ? colors[m[1].startsWith("кислотн") ? "кислотн" : m[1]] : m[0]);
 +    if (palette.length && !off) {
 +      if (palette.length > 1) [d.textColor, d.accentColor] = palette;
-+      else if (/акцент|выдел|инфографик|цифр/.test(line)) d.accentColor = palette[0];
++      else if (/акцент|выдел|инфографик|цифр/.test(line) && !/субтитр|шрифт|текст/.test(line)) d.accentColor = palette[0];
 +      else d.textColor = palette[0];
 +    }
 +  }
@@ -19354,10 +20151,10 @@ index 0000000..2d63fb0
 +}
 diff --git a/frontend/src/studio/montage-loading.css b/frontend/src/studio/montage-loading.css
 new file mode 100644
-index 0000000..8cc3a44
+index 0000000..489ecf0
 --- /dev/null
 +++ b/frontend/src/studio/montage-loading.css
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,67 @@
 +.ms-studio.mp-loading {
 +  position: fixed;
 +  inset: 0;
@@ -19368,8 +20165,22 @@ index 0000000..8cc3a44
 +  background: #000;
 +  color: #fff;
 +}
++.mp-loading > section {
++  width: min(312px, calc(100vw - 64px));
++  font-size: 13px;
++  line-height: 1.4;
++  color: #b6b6bf;
++  font-variant-numeric: tabular-nums;
++}
 +.mp-loading [role="status"] {
-+  max-width: min(32ch, calc(100% - 48px));
++  display:flex;
++  align-items:center;
++  justify-content:center;
++  gap:8px;
++  min-height:44px;
++  font-size:16px;
++  font-weight:500;
++  color:#fff;
 +  text-align: center;
 +  text-wrap: balance;
 +  overflow-wrap: anywhere;
@@ -19396,6 +20207,21 @@ index 0000000..8cc3a44
 +  0% { background-position: 200% 50%; }
 +  100% { background-position: -200% 50%; }
 +}
++
++
++.mp-stage-bars { display:flex; gap:4px; margin:10px 0; }
++.mp-stage-bars span {
++  flex:1; height:5px; background:#303035; border-radius:4px; overflow:hidden;
++}
++.mp-stage-bars i { display:block; height:100%; background:var(--ms-primary); border-radius:inherit; }
++.mp-stage-bars .waiting i { animation:mp-wait 1.3s ease-in-out infinite alternate; }
++@keyframes mp-wait { from { transform:translateX(0) } to { transform:translateX(192%) } }
++@media (prefers-reduced-motion: reduce) { .mp-stage-bars .waiting i { animation:none; } }
++.mp-stage-count { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px; }
++.mp-loading section p { text-align:center; min-height:1.4em; margin:18px 0 0; }
++.mp-result .mp-player div.mp-encoding { background:rgb(0 0 0 / 62%); }
++.mp-encoding small { font-size:13px; font-variant-numeric: tabular-nums; text-align:center; text-wrap:balance; }
++.mp-encoding small span {display:block; min-height:1.4em;}
 diff --git a/frontend/src/studio/montage-policy.json b/frontend/src/studio/montage-policy.json
 index 2fdf456..7490e71 100644
 --- a/frontend/src/studio/montage-policy.json
@@ -19415,10 +20241,14 @@ index 2fdf456..7490e71 100644
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage-styles.ts b/frontend/src/studio/montage-styles.ts
 new file mode 100644
-index 0000000..803935e
+index 0000000..863ac29
 --- /dev/null
 +++ b/frontend/src/studio/montage-styles.ts
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,332 @@
++import { replaceWords, type WordChange } from "./word-memory";
++import { styleCaptions, type PersonalStyle } from "./personal-style";
++import { metric, factCue } from "./quantity";
++import { correctCaptions, type CaptionCorrection } from "./caption-corrections";
 +import { automaticDirection } from "./prompt-ideas";
 +import { instructions } from "./chat-plan";
 +import { direct, motionProfiles, profileFor, profilePreset, type Meaning as Score } from "./motion-profiles";
@@ -19493,8 +20323,6 @@ index 0000000..803935e
 +  }
 +}
 +
-+// An exact excerpt, never a synthesized quantity or a paraphrase of the speaker.
-+const quantity = /\d+(?:[.,]\d+)?(?:\s*(?:%|₽|€|\$|тысяч[аи]?|миллион\p{L}*|минут\p{L}*|секунд\p{L}*|час\p{L}*|дней|год\p{L}*|раз\p{L}*|процент\p{L}*))?/iu;
 +function quote(text: string) {
 +  const words = text.trim().split(/\s+/).slice(0, 7);
 +  while (words.length > 1 && /^(?:а|в|к|с|у|и|о|от|по|за|на|для|или|при|из|но|не|это|что|как)$/iu.test(words.at(-1)!))
@@ -19530,11 +20358,12 @@ index 0000000..803935e
 +      style: { ...base.style, size: 7.6, italic: true, font: "Georgia", outline: true, background: "transparent" } }];
 +  }
 +  if (mode === "facts") {
-+    const number = text.match(quantity)?.[0];
++    const number = metric(text);
++    if (!number && (text.split(/\s+/).length<2 || /\d/.test(text))) return [];
 +    const label = number ?? quote(text);
 +    return [{ ...base, name: "Инфографика " + (index + 1), text: label,
-+      pos: { x: 50, y: 22 }, animation: "Из центра", width: 82,
-+      style: { ...base.style, color: "#101010", size: number ? 11 : 6.4, background: "#d4ff78", bubble: "box" } }];
++      pos: { x: 50, y: 22 }, animation: "Подъём", width: 82,
++      style: { ...base.style, color: "#ffffff", size: number ? Math.min(10, 115/label.length) : 6.4, background: "#18181b", bubble: "box" } }];
 +  }
 +  return [];
 +}
@@ -19559,15 +20388,20 @@ index 0000000..803935e
 +    if (end - cue.start < .35) return [];
 +    const value = !score ? 0 : (mode === "meme" ? score.reaction : mode === "facts" ? score.fact :
 +      mode === "story" ? Math.max(score.question, score.point) : score.point) + .25 * score.relevance - .2 * score.previous;
-+    const bonus = mode === "facts" && quantity.test(cue.text) ? 1 : mode === "story" && cue.text.includes("?") ? .3 : 0;
-+    const source = (mode === "story" || (mode === "facts" && !quantity.test(cue.text)))
-+      ? excerpt(cues,i) : cue;
++    const amount = mode==="facts" ? factCue(cues,i) : undefined;
++    if (mode==="facts" && !amount && (/\d/.test(cue.text) || cue.text.trim().split(/\s+/).length<2 ||
++        (score && score.fact<.7))) return [];
++    if (mode==="meme" && score && score.reaction<.53) return [];
++    const bonus = amount ? 1 : mode === "story" && cue.text.includes("?") ? .3 : 0;
++    const source = amount ?? (mode === "story" || mode === "facts" ? excerpt(cues,i) : cue);
 +    return [{ cue: source, score, pos, end, value: value + bonus }];
 +  }).sort((a,b) => b.value - a.value);
 +  const picks: typeof ranked = [];
 +  const spacing = ref.accentInterval ?? (mode === "pulse" ? 3 : mode === "story" ? 12 : mode === "facts" ? 7 : 9);
 +  for (const item of ranked) {
-+    if (picks.some(other => Math.abs(other.pos - item.pos) < spacing)) continue;
++    // A closely spaced comparison can show both quantities without stacking.
++    const gap=mode==="facts" && metric(item.cue.text ?? "") ? Math.min(spacing,5) : spacing;
++    if (picks.some(other => Math.abs(other.pos - item.pos) < gap)) continue;
 +    if (picks.length && mode === "meme" && item.score && item.score.reaction < .53) continue;
 +    picks.push(item);
 +  }
@@ -19583,11 +20417,11 @@ index 0000000..803935e
 +
 +function applyBrief(
 +  edit: Edit, mode: MontageStyle, cues: Layer[], scores: Score[], brief: Brief, d: Intent, materials: VisualMaterial[],
-+  original: Set<string>, placements?: Placement[],
++  original: Set<string>, placements?: Placement[], saved?: PersonalStyle["insert"],
 +): Edit {
 +  const timeline = sequence(edit.clips);
 +  const duration = timeline.at(-1)?.end ?? 0;
-+  const {layers:inserts, taken} = placeMaterials(edit,cues,scores,d,materials,brief.materialLabels ?? {},placements,original);
++  const {layers:inserts, taken} = placeMaterials(edit,cues,scores,d,materials,brief.materialLabels ?? {},placements,original,brief.text,saved);
 +  const initial = [...taken];
 +  const available = (start:number,end:number, reserved=taken) => !reserved.some(([a,b]) => a < end && b > start);
 +  const existing = readLayers(edit);
@@ -19610,14 +20444,15 @@ index 0000000..803935e
 +    const rendered = new Map(keep.map(layer => [layer.id,layer]));
 +    let last = -Infinity;
 +    for (const [i,cue] of cues.entries()) {
-+      if (!quantity.test(cue.text ?? "") && (scores[i]?.fact ?? 0) < .75) continue;
++      const amount = factCue(cues,i);
++      if (!amount) continue;
 +      const shot = shots.get(cue.anchor ?? "");
 +      if (!shot) continue;
 +      const at = shot.start + cue.start - shot.clip.start;
 +      const until = Math.min(shot.clip.end, cue.start + 1.6);
 +      const end = at + until - cue.start;
 +      if (at-last < (d.interval ?? 5) || until-cue.start < .4 || !available(at,end)) continue;
-+      const card = accents("facts", cue, until, cards.length)[0];
++      const card = accents("facts", amount, until, cards.length)[0];
 +      if (!card) continue;
 +      if ((rendered.get(cue.id) ?? cue).pos.y <= 47) card.pos = {x: 50, y: 66};
 +      cards.push(card);
@@ -19670,7 +20505,7 @@ index 0000000..803935e
 +        return {...l,style:{...l.style,background:accent,color:ink}};
 +      }
 +      if (l.kind !== "caption") return l;
-+      const marked = emphasized.has(l.id) || l.treatment || quantity.test(l.text ?? "") || (captions.get(l.id)?.relevance ?? 0) > .75;
++      const marked = emphasized.has(l.id) || l.treatment || metric(l.text ?? "") || (captions.get(l.id)?.relevance ?? 0) > .75;
 +      return {...l,style:{...l.style, highlight:accent, ...(marked ? {color:accent} : {})}};
 +    }),
 +  };
@@ -19678,8 +20513,11 @@ index 0000000..803935e
 +
 +export async function finishMontage(p: Project, mode: MontageStyle, signal: AbortSignal, report: (s: string) => void,
 +  ref: ReferenceRules = {},
-+  planner?: (cues: Layer[], media: VisualMaterial[]) => Promise<{ scores: Score[] | null; model?: string; direction?: BriefDirection; placements?: Placement[] }>,
++  planner?: (cues: Layer[], media: VisualMaterial[]) => Promise<{ scores: Score[] | null; model?: string; direction?: BriefDirection; placements?: Placement[]; corrections?: CaptionCorrection[] }>,
 +  brief: Brief = emptyBrief,
++  glossary: string[] = [],
++  look?:PersonalStyle,
++  replacements:WordChange[] = [],
 +) {
 +  const custom = !!brief.chat || !!brief.text.trim() || !!brief.materialIds.length;
 +  const auto = mode==="clean" && brief.chat && p.words?.length &&
@@ -19689,7 +20527,8 @@ index 0000000..803935e
 +  const rules = directedRules(ref, local);
 +  const tail = local.restoreTail && p.mode !== "trial" && p.edit.decisions?.find(cut =>
 +    cut.state === "cut" && cut.reason === "pause" && Math.abs(cut.end - p.duration) < .02);
-+  const sourceEdit = tail ? restoreCut(p.edit, tail, [], false) : p.edit;
++  const cutEdit = tail ? restoreCut(p.edit, tail, [], false) : p.edit;
++  const sourceEdit = replacements.length ? {...cutEdit,layers:readLayers(cutEdit).map(l=>replaceWords(l,replacements))} : cutEdit;
 +  const cues = p.rules.captions ? readLayers(sourceEdit).filter(l => l.kind === "caption") :
 +    captions(p.words ?? [], sourceEdit.clips, rules);
 +  let media: VisualMaterial[] = [];
@@ -19699,29 +20538,31 @@ index 0000000..803935e
 +    media = await measureMaterials(resolveMaterials(brief.materialIds, rows, p.remote), signal);
 +    signal.throwIfAborted();
 +  }
-+  function finish(analysis: string, scores: Score[] = [], cloud?: BriefDirection, placements?: Placement[]) {
++  function finish(analysis: string, scores: Score[] = [], cloud?: BriefDirection, placements?: Placement[], corrections?:CaptionCorrection[]) {
++    const {edit:fixed,cues:fixedCues}=correctCaptions(sourceEdit,cues,corrections,glossary);
 +    const d = cloud ? {...auto, ...instructions(brief, cloud)} : local;
 +    const prefs = directedRules(ref, d);
-+    const edit = applyStyle(sourceEdit, captionPreset(mode, prefs));
++    const edit = applyStyle(fixed, captionPreset(mode, prefs));
 +    const suppress = mode === "clean" || (mode === "pulse" && !p.rules.captions) ||
 +      (mode === "facts" && d.facts === false) || (mode === "meme" && (d.memes !== undefined || media.length));
-+    const planned = suppress ? edit : arrange(edit, mode, d.captions === false && profileFor(mode) ? [] : cues, scores, prefs);
++    const planned = suppress ? edit : arrange(edit, mode, d.captions === false && profileFor(mode) ? [] : fixedCues, scores, prefs);
++    const styled=styleCaptions(planned,look,instructions(brief,cloud));
 +    const final = custom
-+      ? applyBrief(planned, mode, cues, scores, brief, d, media, new Set(readLayers(edit).map(l=>l.id)), placements)
-+      : { ...planned, montageStyle:mode };
++      ? applyBrief(styled, mode, fixedCues, scores, brief, d, media, new Set(readLayers(edit).map(l=>l.id)), placements,look?.insert)
++      : { ...styled, montageStyle:mode };
 +    const usedMaterialIds = media.filter(item => final.layers?.some(l => l.materialId === item.id && !l.hidden)).map(m => m.id);
 +    return {edit:final, analysis, usedMaterialIds};
 +  }
 +  if (!p.words?.length || !cues.length || (!custom && (mode === "clean" || (!p.rules.captions && mode === "pulse"))))
 +    return finish("");
 +  if (planner) {
-+    report("Выбираем акценты в Polza.ai…");
++    report("Выбираем акценты…");
 +    try {
-+      const { scores, model, direction: cloud, placements } = await planner(cues, media);
++      const { scores, model, direction: cloud, placements, corrections } = await planner(cues, media);
 +      signal.throwIfAborted();
 +      const fields: (keyof Score)[] = ["relevance", "previous", "fact", "point", "question", "reaction"];
 +      if (scores?.length === cues.length && scores.every(row => fields.every(k => Number.isFinite(row[k])))) {
-+        return finish("polza/" + (model || "plan"), scores, cloud, placements);
++        return finish("polza/" + (model || "plan"), scores, cloud, placements, corrections);
 +      }
 +    } catch {
 +      signal.throwIfAborted();
@@ -20461,10 +21302,10 @@ index 5152c11..edcdd1b 100644
 +}
 diff --git a/frontend/src/studio/motion-profiles.ts b/frontend/src/studio/motion-profiles.ts
 new file mode 100644
-index 0000000..898ce42
+index 0000000..08ec250
 --- /dev/null
 +++ b/frontend/src/studio/motion-profiles.ts
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,154 @@
 +import { accentPlanner, caution, entries, numeral, phraseKey, type Motif } from "./accent-plan";
 +import type { TextAnimation } from "./caption-motion";
 +import type { Clip, Edit } from "./model";
@@ -20485,8 +21326,8 @@ index 0000000..898ce42
 +    motion: "Одно слово", entry: "По словам", interval: 7, zoom: 8 },
 +  { id: "neon", name: "Разбор", note: "Цифры и тезисы в лаймовых карточках над кадром", body: [70,7.2], title: [16,9.4],
 +    motion: "Караоке", entry: "Подъём", interval: 5, zoom: 11 },
-+  { id: "minimal", name: "Минимал", note: "Короткие строки и белые перебивки с текстом", body: [63,6.6], title: [50,8.2],
-+    motion: "По словам", entry: "Из центра", interval: 8, zoom: 5 },
++  { id: "minimal", name: "Минимал", note: "Короткие строки внизу кадра и мягкие акценты", body: [72,6.6], title: [72,7.2],
++    motion: "По словам", entry: "Появление", interval: 8, zoom: 5 },
 +  { id: "poster", name: "Афиша", note: "Красная геометрия, контрастный кадр и крупный шрифт", body: [68,8.2], title: [75,10.5],
 +    motion: "Ударение", entry: "Слева", interval: 4, zoom: 18 },
 +  { id: "note", name: "Заметки", note: "Листки со скрепкой и печатный текст", body: [19,7], title: [72,8.5],
@@ -20508,7 +21349,7 @@ index 0000000..898ce42
 +export function profilePreset(id: Design, ref: ReferenceRules, title = false): Preset {
 +  const spec: Profile = profileFor(id)!;
 +  const [y, size] = title ? spec.title : spec.body;
-+  const paper = title && (id === "collage" || id === "minimal" || id === "note");
++  const paper = title && (id === "collage" || id === "note");
 +  const color = paper ? (id === "note" ? "#143078" : "#161510") : spec.color ?? "#ffffff";
 +  return {
 +    name: spec.name, width: id === "note" || id === "glass" ? 75 : 84,
@@ -20517,13 +21358,17 @@ index 0000000..898ce42
 +      font: title && id === "editorial" ? "Playfair Display" : "Inter",
 +      size: Math.min(20, (ref.textSize ?? size) * (ref.textScale ?? 1)),
 +      color: paper && ref.textColor?.toLowerCase()==="#ffffff" ? color : ref.textColor ?? color, background: ref.background ?? "transparent",
-+      bold: id !== "minimal", italic: false, align: "center", outline: false,
++      bold: title || id !== "minimal", italic: false, align: "center", outline: false,
 +      shadowColor: paper ? "transparent" : "#171411",
 +      highlight: id === "neon" ? "#ddff38" : undefined,
 +    },
 +    animation: ref.animation ?? (title ? spec.entry : spec.motion),
 +  };
 +}
++
++// Short ASR cues are still spoken captions. Treating a date suffix, filler
++// or isolated quantity as a title separates it from the surrounding phrase.
++const fragment = /^(?:я|ты|он|она|мы|вы|они|мне|его|ее|их|это|уже|еще|просто|очень|тут|там|тогда|потом|так|вот|да|нет|тоже|как бы|то есть|короче|потому что|был[аио]?|будет|тысяч\p{L}*|миллион\p{L}*|рубл\p{L}*|процент\p{L}*|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|августа?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья])$/u;
 +
 +export type Meaning = { relevance: number; previous: number; fact: number; point: number; question: number; reaction: number };
 +// Semantic selection operates on the *assembled* clock. Save only source-local
@@ -20543,8 +21388,17 @@ index 0000000..898ce42
 +    const text = cue.text?.trim();
 +    if (!shot || !text || cue.end - cue.start < .42) return [];
 +    const key = phraseKey(text);
-+    if (!key || /^(и|в|с|а|но|ну|как бы|вот|это|то есть|короче)$/.test(key)) return [];
++    if (!key || key.length < 3 || fragment.test(key)) return [];
 +    const s = scores[i];
++    // A planner can intentionally leave a gap between highlights. Do not
++    // fill it just because the next camera beat would fit in the timeline.
++    const strongest = s ? Math.max(s.fact,s.question,s.point,s.reaction) : 0;
++    if (s && strongest <= 0) return [];
++    if (!/\s/u.test(text)) {
++      if (design === "minimal" || numeral.test(text)) return [];
++      if (!/[.!?…]$/u.test(text) && strongest < .8 && design !== "headline") return [];
++    }
++    if (design === "minimal" && cue.end - cue.start < .8) return [];
 +    const topic = design === "neon" || design === "note" ? "fact" :
 +      design === "editorial" ? "question" : design === "headline" ? "reaction" : "point";
 +    const relevance = s ? s[topic] + .24 * s.relevance - .25 * s.previous : 0;
@@ -20592,11 +21446,10 @@ index 0000000..898ce42
 +        return { ...l, animation: short ? "По словам" : "Одно слово" };
 +      }
 +      const preset = profilePreset(design, ref, true);
-+      if (motif === "signature") {
++      if (motif === "signature" || design === "minimal") {
 +        return { ...l, ...preset, treatment: design, motif, ...(design === "note" ? {angle:-4} : {}) };
 +      }
-+      // In between full-screen inserts we typeset directly on the footage.
-+      // Keep paper/white-card ink off live video and respect explicit overrides.
++      // Print secondary accents directly over the footage.
 +      const upper = design === "editorial" || design === "headline" || design === "album" || design === "neon";
 +      const y = upper ? (motif === "stack" ? 20 : 17) : (motif === "italic" ? 67 : 70);
 +      return {
@@ -20609,10 +21462,10 @@ index 0000000..898ce42
 +}
 diff --git a/frontend/src/studio/motion-scene.ts b/frontend/src/studio/motion-scene.ts
 new file mode 100644
-index 0000000..a7f0608
+index 0000000..2efc7cf
 --- /dev/null
 +++ b/frontend/src/studio/motion-scene.ts
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,93 @@
 +import type { Layer } from "./layers";
 +import type { Clip, Position } from "./model";
 +import { paperScene } from "./paper-scenes";
@@ -20693,11 +21546,6 @@ index 0000000..a7f0608
 +      light.addColorStop(0,"#ff9354"); light.addColorStop(1,"#ff793100");
 +      c.globalAlpha=.5*Math.sin(Math.PI*(t-.82)/.18); c.fillStyle=light;
 +      c.fillRect(0,0,360,640);
-+    }
-+    if (shot && kind==="minimal" && fullScene && title?.treatment===kind) {
-+      // A contracting iris reveals the next frame, without a second decoder.
-+      c.beginPath(); c.arc(180,320,380 * enter * exit,0,Math.PI*2);
-+      c.fillStyle = "#faf9f7"; c.fill();
 +    }
 +    if (shot && fullScene && kind==="editorial") {
 +      const golden = c.createLinearGradient(0,0,360,0);
@@ -20973,6 +21821,95 @@ index 0000000..4ad5c32
 +  draw(ctx, drawVideo, Math.max(0, Math.min(1, progress)), side);
 +  ctx.restore();
 +}
+diff --git a/frontend/src/studio/personal-style.ts b/frontend/src/studio/personal-style.ts
+new file mode 100644
+index 0000000..ebebb06
+--- /dev/null
++++ b/frontend/src/studio/personal-style.ts
+@@ -0,0 +1,83 @@
++import { readPair, type WordChange } from "./word-memory";
++import { animations } from "./caption-motion";
++import { captionAppearance, readLayers, type CaptionAppearance, type TextStyle } from "./layers";
++import { clamp, type Edit } from "./model";
++import type { Intent } from "./montage-brief";
++
++export type PersonalStyle = { caption?: CaptionAppearance; insert?:{x:number;y:number;width:number} };
++export type Memory = { look?:PersonalStyle; enabled:boolean; vocabulary:string };
++const key = (owner?:number) => "yapme.style.v1."+(owner ?? "local");
++const color = (s?:string) => s && /^(?:transparent|#[a-f0-9]{6})$/i.test(s) ? s : undefined;
++
++// Store a short allowlist of visual properties. Never persist layers, media,
++// the transcript, the prompt or a person's name inferred from the video here.
++function cleanCaption(c?:CaptionAppearance):CaptionAppearance|undefined {
++  const s=c?.style;
++  if (!c || !s || ![c.width,c.pos?.x,c.pos?.y,s.size].every(Number.isFinite)) return;
++  const style:TextStyle = {
++    font: typeof s.font==="string" && s.font.length<=100 ? s.font : "Inter",
++    size:clamp(s.size,2,18), color:color(s.color) ?? "#ffffff",
++    background:color(s.background) ?? "transparent", highlight:color(s.highlight),
++    strokeColor:color(s.strokeColor), shadowColor:color(s.shadowColor),
++    strokeWidth:Number.isFinite(s.strokeWidth)?clamp(s.strokeWidth!,0,40):undefined,
++    align:s.align==="left"||s.align==="right"?s.align:"center",
++    outline:!!s.outline, bold:!!s.bold, italic:!!s.italic,
++    bubble:["box","pill","speech","ribbon"].includes(s.bubble??"") ? s.bubble : undefined,
++  };
++  return {style,width:clamp(c.width,8,100),pos:{x:clamp(c.pos.x,5,95),y:clamp(c.pos.y,5,95)},
++    opacity:Number.isFinite(c.opacity)?clamp(c.opacity,.2,1):1,angle:Number.isFinite(c.angle)?c.angle:0,
++    animation:animations.find(a=>a===c.animation) ?? "Без анимации"};
++}
++function cleanInsert(item?:PersonalStyle["insert"]) {
++  if (!item || ![item.x,item.y,item.width].every(Number.isFinite)) return;
++  return {x:clamp(item.x,0,100),y:clamp(item.y,0,100),width:clamp(item.width,8,98)};
++}
++export function captureLook(edit:Edit, prior?:PersonalStyle):PersonalStyle {
++  const layers=readLayers(edit);
++  const media=layers.find(l=>!l.hidden && (l.materialId || l.file || l.assetId) && (l.kind==="image" || l.kind==="video"));
++  return {
++    caption: layers.some(l=>l.kind==="caption" && !l.hidden) ? cleanCaption(captionAppearance(edit)) : prior?.caption,
++    insert:media ? cleanInsert({...media.pos,width:media.width}) : prior?.insert,
++  };
++}
++export function readMemory(owner?:number):Memory {
++  try {
++    const data=JSON.parse(localStorage.getItem(key(owner)) || "{}");
++    const caption=cleanCaption(data?.look?.caption), insert=cleanInsert(data?.look?.insert);
++    return {enabled:!!data?.enabled,look:caption||insert ? {caption,insert}:undefined,
++      vocabulary:typeof data?.vocabulary==="string" ? data.vocabulary.slice(0,1200):""};
++  } catch {return {enabled:false,vocabulary:""};}
++}
++export function writeMemory(owner:number|undefined,data:Memory) {
++  try {localStorage.setItem(key(owner),JSON.stringify(data));return true;} catch {return false;}
++}
++export function vocabulary(text:string) {
++  return [...new Set(text.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean))];
++}
++
++export function substitutions(entries:string[]) {
++  return entries.map(readPair).filter((item):item is WordChange=>!!item);
++}
++export function savePair(owner:number|undefined,pair:WordChange) {
++  const current=readMemory(owner);
++  const items=vocabulary(current.vocabulary).filter(t=>readPair(t)?.from.toLowerCase()!==pair.from.toLowerCase());
++  items.push(pair.from+" → "+pair.to);
++  const text=items.join(", ");
++  if (items.length>24 || text.length>1200) return false;
++  return writeMemory(owner,{...current,vocabulary:text});
++}
++
++// Apply before automatic placement, so screenshots respect the new caption band.
++// A direction for this particular video wins over the saved default.
++export function styleCaptions(edit:Edit, look:PersonalStyle|undefined, d:Intent):Edit {
++  const saved=look?.caption;
++  if (!saved) return edit;
++  const pos={...saved.pos,y:d.textY ?? saved.pos.y};
++  const appearance={...saved,pos,animation:d.animation ?? saved.animation,style:{
++    ...saved.style,color:d.textColor ?? saved.style.color,highlight:d.accentColor ?? saved.style.highlight,
++    size:clamp(saved.style.size*(d.textScale ?? 1),2,18),
++  }};
++  return {...edit,caption:pos,captionAppearance:appearance,captionStyle:undefined,
++    animation:appearance.animation ?? edit.animation,layers:readLayers(edit).map(l=>l.kind==="caption"
++      ? {...l,...appearance,treatment:undefined,motif:undefined} : l)};
++}
 diff --git a/frontend/src/studio/plan-assets.ts b/frontend/src/studio/plan-assets.ts
 new file mode 100644
 index 0000000..43e2e07
@@ -21097,6 +22034,49 @@ index 0000000..43e2e07
 +    clearTimeout(timeout);
 +    signal.removeEventListener("abort",stop);
 +  }
++}
+diff --git a/frontend/src/studio/processing-time.ts b/frontend/src/studio/processing-time.ts
+new file mode 100644
+index 0000000..55c0716
+--- /dev/null
++++ b/frontend/src/studio/processing-time.ts
+@@ -0,0 +1,37 @@
++// The workers report percentages for one operation, never for the whole edit.
++// A waiting server request does not emit percentages at all.
++export function readStage(step:string, preview:boolean) {
++  const match = step.match(/\s*·\s*(\d+)%\s*$/);
++  const title = preview ? "Готовим просмотр" : step
++    .replace(/\s+(?:в|для)\s+polza\.ai/gi, "")
++    .replace(/polza\.ai/gi, "ИИ")
++    .replace(/\s*·\s*\d+%\s*$/, "").replace(/(?:…|\.{3})\s*$/, "").trim() || "Готовим монтаж";
++  const stage = preview ? "preview" :
++    /цвет|свет/iu.test(title) ? "grade" :
++    /план|акцент|главные фразы|вносим правки/iu.test(title) ? "plan" :
++    /распозна|уточняем речь/iu.test(title) ? "speech" : "prepare";
++  return { title, stage, percent: !preview && match ? Math.min(+match[1],100) : undefined };
++}
++
++export function asClock(seconds:number) {
++  return Math.floor(seconds/60) + ":" + String(Math.floor(seconds%60)).padStart(2, "0");
++}
++
++export function approximate(seconds:number) {
++  if (seconds < 10) return "меньше 10 с";
++  if (seconds < 55) return "около " + Math.ceil(seconds/5)*5 + " с";
++  if (seconds < 90) return "около минуты";
++  return "около " + Math.round(seconds/60) + " мин";
++}
++
++// Ignore startup, stale predictions, final packaging and stalled workers.
++// Only extrapolate after observing two different real percentage readings.
++export type Reading = { at:number; percent:number };
++export function remaining(now:number, first?:Reading, last?:Reading) {
++  if (!first || !last || last.percent >= 96) return;
++  const delta = last.percent-first.percent;
++  const elapsed = last.at-first.at;
++  if (delta < 2 || elapsed < 2 || now-last.at > 30) return;
++  const estimate = (100-last.percent)*elapsed/delta - (now-last.at);
++  if (estimate > 0 && estimate < 86400) return estimate;
 +}
 diff --git a/frontend/src/studio/project-files.ts b/frontend/src/studio/project-files.ts
 new file mode 100644
@@ -21312,6 +22292,39 @@ index 0000000..51d2cc3
 +.yv-short .yc-tools .yv-send {display:grid;place-items:center;width:44px;height:44px;color:var(--ms-action-text)}
 +.yv-short .yc-tools .yv-send:disabled {color:var(--sub);opacity:.5}
 +.yv-short .yv-choice,.yv-short .yv-record {flex-basis:100%}
+diff --git a/frontend/src/studio/quantity.ts b/frontend/src/studio/quantity.ts
+new file mode 100644
+index 0000000..0e6a9f7
+--- /dev/null
++++ b/frontend/src/studio/quantity.ts
+@@ -0,0 +1,27 @@
++import type { Layer } from "./layers";
++
++// Keep the value and its unit together even when subtitles appear one word at a time.
++// A day in a calendar date isn't a metric. Never infer a currency or add digits.
++const date = /(?:^|[^\d])(?:[0-3]?\d\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)|\d{1,2}[./]\d{1,2}[./]\d{2,4})(?!\d)/iu;
++const amount = /(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,]\d+)?(?:\s*(?:тысяч[аиу]?|тыс\.?|млн|миллион\p{L}*|миллиард\p{L}*)(?!\p{L}))?(?:\s*(?:%|₽|€|\$|рубл\p{L}*|доллар\p{L}*|евро|минут\p{L}*|секунд\p{L}*|час(?:а|ов)?|дней|дня|день|лет|год(?:а|ов)?|раз(?:а)?|процент\p{L}*|кг|км)(?!\p{L}))?/iu;
++export function metric(text:string) {
++  if (date.test(text)) return;
++  const hit = text.match(amount);
++  if (!hit || /\p{L}$/u.test(text.slice(0,hit.index)) || /^\p{L}/u.test(text.slice(hit.index!+hit[0].length))) return;
++  const label = hit[0];
++  if (/^\d{1,2}$/.test(label) || /^(19|20)\d\d$/.test(label)) return;
++  return label;
++}
++export function factCue(cues:Layer[], i:number) {
++  const cue = cues[i];
++  const raw = cue.text?.trim() ?? "";
++  if (!/\d/.test(raw)) return;
++  let text = raw;
++  for (let j=i+1; j<cues.length && j<=i+3 && !/[.!?…;,]$/u.test(text); j++) {
++    const next = cues[j];
++    if (!next.text || next.anchor!==cue.anchor || next.start-cues[j-1].end>.45) break;
++    text += " "+next.text.trim();
++  }
++  const value = metric(text);
++  if (value && text.indexOf(value)<raw.length) return {...cue,text:value};
++}
 diff --git a/frontend/src/studio/quote.ts b/frontend/src/studio/quote.ts
 new file mode 100644
 index 0000000..f72826b
@@ -21735,7 +22748,7 @@ index 1a72c9b..b5978b7 100644
      if (bedUrl) URL.revokeObjectURL(bedUrl);
      stream.getTracks().forEach((track) => track.stop());
 diff --git a/frontend/src/studio/service.ts b/frontend/src/studio/service.ts
-index 97ef32a..e6b49db 100644
+index 97ef32a..72ff861 100644
 --- a/frontend/src/studio/service.ts
 +++ b/frontend/src/studio/service.ts
 @@ -1,11 +1,14 @@
@@ -21996,7 +23009,7 @@ index 97ef32a..e6b49db 100644
 +    ), signal,
    );
 +  if (polza && j.mode === "full") {
-+    report("Уточняем речь в Polza.ai…");
++    report("Уточняем расшифровку…");
 +    try {
 +      const response = await req("/api/studio/" + id + "/polza/asr", { method: "POST", signal });
 +      const { data }: { data?: Recognition } = await response.json();
@@ -23894,6 +24907,24 @@ index 5caa42e..f22d1fc 100644
 +
 +html.tg-studio, html.tg-studio body { overscroll-behavior-y: none; }
 +.tg-studio .ms-scroll, .tg-studio .st-sheet { overscroll-behavior-y: contain; }
+diff --git a/frontend/src/studio/style-memory.css b/frontend/src/studio/style-memory.css
+new file mode 100644
+index 0000000..e0a3b60
+--- /dev/null
++++ b/frontend/src/studio/style-memory.css
+@@ -0,0 +1,12 @@
++.ys-style {padding-bottom:0}
++.ys-style[open] {padding-bottom:14px}
++.ys-remember button,.ys-style button {display:flex;align-items:center;gap:7px;min-height:44px;font-size:14px;color:var(--ms-action-text,#aebaff)}
++.ys-style button[role=switch] {justify-content:space-between;width:100%;color:white}
++.ys-style i {width:40px;height:24px;padding:3px;border-radius:20px;background:#333}
++.ys-style i::before {content:"";display:block;width:18px;height:18px;border-radius:50%;background:white}
++.ys-style [aria-checked=true] i {background:var(--ms-primary)}
++.ys-style [aria-checked=true] i::before {transform:translateX(16px)}
++.ys-style p,.ys-remember p {font-size:13px;line-height:1.45;color:var(--sub,#aaa);margin:4px 0}
++.ys-style p b {display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:50%;box-shadow:0 0 0 1px #ffffff42}
++.ys-style label {display:block;margin-top:12px;font-size:14px}
++.ys-style textarea {display:block;box-sizing:border-box;width:100%;font:400 16px/1.35 var(--ms-font);color:white;background:#1b1b1d;border:none;border-radius:14px;resize:none;margin:8px 0;padding:12px}
 diff --git a/frontend/src/studio/styles.ts b/frontend/src/studio/styles.ts
 index 7ed8f73..8ef8229 100644
 --- a/frontend/src/studio/styles.ts
@@ -24209,10 +25240,10 @@ index 0000000..8526ebd
 +}
 diff --git a/frontend/src/studio/title-art.ts b/frontend/src/studio/title-art.ts
 new file mode 100644
-index 0000000..cbcaf9e
+index 0000000..db486db
 --- /dev/null
 +++ b/frontend/src/studio/title-art.ts
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,249 @@
 +import { numeral } from "./accent-plan";
 +import type { Layer } from "./layers";
 +import { inkLength, prefixAt, type textFrame } from "./caption-motion";
@@ -24230,6 +25261,25 @@ index 0000000..cbcaf9e
 +function card(c: Ctx, fill: string, w: number, h: number, radius: number) {
 +  c.fillStyle = fill;
 +  c.beginPath(); c.roundRect(-w/2,-h/2,w,h,radius); c.fill();
++}
++
++// Arrange adjacent amounts and their units as one typesetting group. Keep
++// spaces in each group so the word-by-word reveal still follows the audio.
++const unitWord = /^(?:[%₽$€]|тыс|тысяч\p{L}*|млн|миллион\p{L}*|руб\p{L}*|процент\p{L}*|секунд\p{L}*|минут\p{L}*|час(?:а|ов)?|дн(?:я|ей)|лет|год[ау]?|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)[.,!?…]?$/iu;
++function titleGroups(text:string) {
++  const groups:string[] = [];
++  for (const word of text.trim().split(/\s+/u)) {
++    const prev = groups.at(-1);
++    if (prev && numeral.test(prev) && (unitWord.test(word) || (/\d$/u.test(prev) && /^\d{3}$/u.test(word))))
++      groups[groups.length-1] += " "+word;
++    else groups.push(word);
++  }
++  // Carry short prepositions with their complement, including grouped amounts.
++  for (let i=groups.length-2; i>=0; i--) {
++    if (/^(?:за|по|до|в|во|со?|из|от|к|на|под|для|о|об)$/iu.test(groups[i]))
++      groups.splice(i,2,groups[i]+" "+groups[i+1]);
++  }
++  return groups;
 +}
 +
 +function splitAt(words: string[]) {
@@ -24297,7 +25347,9 @@ index 0000000..cbcaf9e
 +  const id = l.treatment!, s=l.style, w=c.canvas.width;
 +  const motif=l.motif;
 +  const original=!motif || motif==="signature";
-+  const {lines,key}=compose(f.text.trim().split(/\s+/u),motif);
++  const minimal = id==="minimal";
++  const {lines,key}=minimal && inkLength(f.text)<=16
++    ? {lines:[f.text],key:0} : compose(titleGroups(f.text), minimal ? undefined : motif);
 +  const block = id==="collage" || id==="poster" || id==="note" || motif==="warning";
 +  const accent = id==="mint" || id==="editorial";
 +  const ink=s.color.toLowerCase()==="#ffffff" ? inks[id] : s.color;
@@ -24309,9 +25361,9 @@ index 0000000..cbcaf9e
 +    const large = i===key, special=large && accent;
 +    const script = large && (motif==="italic" || (motif==="focus" && accent) || (original && id==="mint"));
 +    const italic=s.italic || (original && id==="editorial" && !large) || script;
-+    const font = script && s.font==="Inter" ? "Playfair Display" :
++    const font = script && !minimal && s.font==="Inter" ? "Playfair Display" :
 +      id==="editorial" && !large && s.font==="Playfair Display" ? "Inter" : s.font;
-+    const scale=original ? (large ? special ? 1.24 : 1 : (accent || id==="poster" || id==="neon") ? .68 : .9)
++    const scale=minimal ? 1 : original ? (large ? special ? 1.24 : 1 : (accent || id==="poster" || id==="neon") ? .68 : .9)
 +      : motif==="stack" || motif==="warning" ? .92
 +      : large ? motif==="number" ? 1.68 : script ? 1.28 : 1 : .72;
 +    const px = size*scale;
@@ -24359,6 +25411,10 @@ index 0000000..cbcaf9e
 +    c.lineWidth=size*.04; c.strokeStyle="#ffffff99"; c.stroke();
 +  }
 +  if (s.background!=="transparent") card(c,s.background,boxW,boxH,size*.18);
++  // Saved drafts from the old full-screen iris used dark ink. Keep those
++  // titles readable on a small backing without obscuring the source video.
++  else if (id==="minimal" && original && s.color==="#161510" && s.shadowColor==="transparent")
++    card(c,"#faf9f7",boxW,boxH,size*.18);
 +  if (motif==="brackets") {
 +    c.save();
 +    c.strokeStyle=ink; c.lineWidth=.066*size; c.lineCap="round";
@@ -24886,6 +25942,65 @@ index 0000000..b82d0bb
 +    };
 +  }, []);
 +}
+diff --git a/frontend/src/studio/useProcessingTime.ts b/frontend/src/studio/useProcessingTime.ts
+new file mode 100644
+index 0000000..69189bb
+--- /dev/null
++++ b/frontend/src/studio/useProcessingTime.ts
+@@ -0,0 +1,53 @@
++import { useEffect, useRef, useState } from "react";
++import { remaining, type Reading } from "./processing-time";
++
++const now = () => performance.now()/1000;
++
++type Sample = { started:number; key?:string; previous?:number; first?:Reading; last?:Reading };
++
++// One local timing per stage and duration range. No filename, prompt or
++// transcript is stored. Cancelled and unfinished stages never contribute.
++function nextSample(started:number, key?:string, old?:Sample):Sample {
++  const sample:Sample = { started, key };
++  try {
++    if (old?.key) {
++      const elapsed = started-old.started;
++      if (elapsed >= 2 && elapsed < 600)
++        localStorage.setItem(old.key, String(Math.round(elapsed)));
++    }
++    if (key) {
++      const value = Number(localStorage.getItem(key));
++      if (value >= 2 && value <= 600) sample.previous = value;
++    }
++  } catch { /* Private WebViews may disallow storage. */ }
++  return sample;
++}
++
++export function useProcessingTime(name:string, percent?:number, historyKey?:string) {
++  const [start] = useState(now);
++  const [tick,setTick] = useState(start);
++  const sample = useRef<Sample | undefined>(undefined);
++  useEffect(()=>{
++    const timer = window.setInterval(()=>setTick(now()),1000);
++    return ()=>window.clearInterval(timer);
++  },[]);
++  useEffect(()=>{
++    sample.current = nextSample(now(),historyKey,sample.current);
++  },[name,historyKey]);
++  useEffect(()=>{
++    const current = sample.current;
++    if (!current) return;
++    const at = now();
++    if (percent !== undefined) {
++      if (!current.first || (current.last && percent < current.last.percent)) current.first = {at,percent};
++      current.last = {at,percent};
++    }
++    setTick(at);
++  },[name,percent,historyKey]);
++
++  const current = sample.current;
++  const measured = remaining(tick,current?.first,current?.last);
++  const past = current?.previous && tick >= current.started && current.previous-(tick-current.started);
++  const estimate = measured ?? (percent===undefined && past && past>0 ? past : undefined);
++  return { elapsed:tick-start, estimate };
++}
 diff --git a/frontend/src/studio/useSequencePreview.ts b/frontend/src/studio/useSequencePreview.ts
 new file mode 100644
 index 0000000..a7857f5
@@ -25252,6 +26367,36 @@ index 0000000..e64f08d
 +  "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
 +  "sha256": "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
 +}
+diff --git a/frontend/src/studio/word-memory.ts b/frontend/src/studio/word-memory.ts
+new file mode 100644
+index 0000000..f1e4dbd
+--- /dev/null
++++ b/frontend/src/studio/word-memory.ts
+@@ -0,0 +1,24 @@
++import type { Layer } from "./layers";
++
++export type WordChange = {type:"word"; from:string; to:string};
++const term=/^[\p{L}][\p{L}’-]{0,47}$/u;
++
++// Literal, whole-token commands are applied locally. A longer instruction
++// such as "замени фото на ... и добавь ..." belongs to the planner.
++export function wordRequest(text:string):WordChange|undefined {
++  const match=text.trim().match(/^(?:замени|поменяй|исправь)\s+(?:везде\s+)?(?:слово\s+)?[«"“]?([\p{L}’-]+)[»"”]?\s+на\s+[«"“]?([\p{L}’-]+)[»"”]?(?:\s+везде)?[.!]?$/iu);
++  if (!match || !term.test(match[1]) || !term.test(match[2]) || match[1]===match[2]) return;
++  if (/^(?:фото|картинку|вставку|шрифт|цвет|стиль|музыку|фон|видео|текст|анимацию)$/iu.test(match[1]) && !/слово|[«"“]/iu.test(text)) return;
++  return {type:"word",from:match[1],to:match[2]};
++}
++export function readPair(entry:string):WordChange|undefined {
++  const parts=entry.split(/\s*(?:→|->)\s*/u);
++  if (parts.length===2 && parts.every(p=>term.test(p)) && parts[0]!==parts[1])
++    return {type:"word",from:parts[0],to:parts[1]};
++}
++export function replaceWords(layer:Layer, changes:WordChange[]):Layer {
++  if (!changes.length || layer.kind!=="caption" || layer.hidden || !layer.text || /https?:|@|www\./iu.test(layer.text)) return layer;
++  const text=layer.text.replace(/[\p{L}\p{M}\p{N}_’-]+/gu,word=>
++    changes.find(c=>c.from.toLowerCase()===word.toLowerCase())?.to ?? word);
++  return text===layer.text ? layer : {...layer,text};
++}
 diff --git a/frontend/src/studio/worker-render.ts b/frontend/src/studio/worker-render.ts
 index 15607fc..d3a2567 100644
 --- a/frontend/src/studio/worker-render.ts
@@ -25369,11 +26514,11 @@ index 8a41cce..4ef7357 100644
    </body>
 diff --git a/frontend/tests/board-chat.py b/frontend/tests/board-chat.py
 new file mode 100644
-index 0000000..5bee6d7
+index 0000000..62f42fd
 --- /dev/null
 +++ b/frontend/tests/board-chat.py
-@@ -0,0 +1,161 @@
-+"""Mobile draft, retry and revision regression. Serve dist-pages locally first.
+@@ -0,0 +1,215 @@
++"""Mobile draft, retry, revision, full playback, variant and export regression. Serve dist-pages locally first.
 +Usage: python tests/board-chat.py <local URL> <Russian speech file> [chromium|webkit]
 +All AI requests are intercepted. No external traffic or provider credentials.
 +"""
@@ -25465,8 +26610,10 @@ index 0000000..5bee6d7
 +    page.evaluate("""() => {
 +        window.stages = []
 +        window.oldError = false
++        window.progressSeen = false
 +        new MutationObserver(() => {
 +            const loader = document.querySelector('.mp-loading [role=status]')
++            if (document.querySelector('.mp-loading [role=progressbar]')) window.progressSeen = true
 +            const stage = loader?.querySelector('.ypk-shimmer') ? 'shimmer'
 +                : loader?.querySelectorAll('div[aria-hidden=true]').length === 3 ? 'dots' : ''
 +            if (stage && stages.at(-1) !== stage) stages.push(stage)
@@ -25475,6 +26622,7 @@ index 0000000..5bee6d7
 +    }""")
 +    submit_plan("Собрать черновик")
 +    stages = page.evaluate("window.stages")
++    assert page.evaluate("window.progressSeen")
 +    assert stages[:2] == ["shimmer", "dots"], stages
 +    assert sorted(calls) == ["asr", "grade", "plan"], calls
 +    assert not plans[0].get("retry") and plans[0]["model"] == models[0]
@@ -25506,13 +26654,64 @@ index 0000000..5bee6d7
 +    expect(label).to_contain_text("Мой ролик")
 +    assert sorted(calls) == ["asr", "grade", "plan", "plan", "plan"], calls
 +    before_export = calls.copy()
++    # Full draft is immediately playable. The optional card gallery must not
++    # consume a decoder until expanded, and a switch must retain the clock.
++    expect(page.locator(".yd-cards")).not_to_have_attribute("open", "")
++    expect(page.locator(".yb-thumbnail img")).to_have_count(0)
++    expect(button("По заданию")).to_have_attribute("aria-pressed", "true")
++    variant = page.get_by_role("group", name="Варианты оформления").locator("button").last.inner_text()
++    assert variant in ("Без эффектов", "С акцентом"), variant
++    video = page.locator(".yd-screen video")
++    slider = page.get_by_label("Перемотка черновика", exact=True)
++    assert not video.get_attribute("src")
++    tap("Смотреть черновик")
++    page.wait_for_function("document.querySelector('.yd-scrub input').valueAsNumber > .2")
++    assert video.evaluate("v=>!v.paused && !v.muted && v.readyState>=2")
++    video.evaluate("v=>window.viewer=v && [v, v.currentSrc]")
++    at = float(slider.input_value())
++    tap(variant)
++    expect(button(variant)).to_have_attribute("aria-pressed", "true")
++    assert video.evaluate("v=>v===viewer[0] && v.currentSrc===viewer[1] && !v.paused")
++    assert float(slider.input_value()) >= at
++    tap("Пауза черновика")
++    slider.evaluate("""e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'0.8');
++        e.dispatchEvent(new Event('input',{bubbles:true}))}""")
++    page.wait_for_function("viewer[0].paused && !viewer[0].seeking && viewer[0].readyState>=2")
++    assert abs(float(slider.input_value())-.8)<.01
++    canvas = page.locator(".yd-screen canvas")
++    # Compare composited frames at the same instant, without saving pixels.
++    canvas.evaluate("c=>{window.altFrame=c.toDataURL()}")
++    tap("По заданию")
++    assert canvas.evaluate("c=>c.toDataURL()!==altFrame"), "No visible variation on the first caption"
++    tap(variant)
++    assert canvas.evaluate("c=>c.toDataURL()===altFrame"), "Variant changes must be reversible"
++    expect(label).to_contain_text("Мой ролик")
++    tap("Смотреть черновик")
++    page.wait_for_function("""()=>{const r=document.querySelector('.yd-scrub input');
++        return +r.value >= +r.max-.001 && viewer[0].paused}""")
++    duration = float(slider.get_attribute("max"))
++    assert calls == before_export, calls
 +    tap("Собрать ролик")
 +    button("Скачать MP4").wait_for(timeout=90000)
 +    expect(button("Уточнить монтаж")).to_be_visible()
++    page.wait_for_function("document.querySelector('.mp-player video')?.duration > 0")
++    assert abs(page.locator(".mp-player video").evaluate("v=>v.duration")-duration)<.2
++    assert page.evaluate("viewer[0].paused && !viewer[0].getAttribute('src')")
++    saved = page.evaluate("""async () => {
++        const open=indexedDB.open('montazhnaya-v1');
++        const db=await new Promise((ok,no)=>{open.onsuccess=()=>ok(open.result);open.onerror=no;});
++        const query=db.transaction('projects').objectStore('projects').getAll();
++        const rows=await new Promise((ok,no)=>{query.onsuccess=()=>ok(query.result);query.onerror=no;});
++        db.close();
++        const edit=rows.find(p=>p.name==='clip').edit;
++        return [edit.captionStyle,edit.animation,edit.layers.filter(l=>l.kind==='caption').map(l=>l.text)];
++    }""")
++    assert saved[:2] == (["Чистый", "Без анимации"] if variant=="Без эффектов" else ["Караоке","Караоке"]), saved
++    assert "Мой ролик" in saved[2], saved
 +    assert calls == before_export, calls
 +    assert not page.evaluate("window.oldError")
 +    assert not errors, errors
-+    print("OK", stages, calls, "retry, revision and export without additional AI calls")
++    print("OK", stages, calls, variant, saved[:2], "continuous preview, switch, revision and export")
 +
 +
 +def check(url, speech, engine="chromium"):
@@ -25775,6 +26974,71 @@ index 0000000..c325bf2
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
+diff --git a/frontend/tests/caption-corrections.test.mjs b/frontend/tests/caption-corrections.test.mjs
+new file mode 100644
+index 0000000..57fdcf4
+--- /dev/null
++++ b/frontend/tests/caption-corrections.test.mjs
+@@ -0,0 +1,59 @@
++import test,{after} from "node:test";
++import {strict as assert} from "node:assert";
++import {createServer} from "vite";
++
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load = name=>server.ssrLoadModule("/src/studio/"+name+".ts");
++const {correctCaptions}=await load("caption-corrections");
++const {wordTimeline}=await load("caption-motion");
++const {makeLayer}=await load("layers");
++const {makeEdit,defaults}=await load("model");
++
++function setup(text) {
++  const cue={...makeLayer("caption",0,3),anchor:"a",text};
++  const label={...makeLayer("text",0,3),text};
++  const edit={...makeEdit(false,3,defaults,.5),layers:[label,cue]};
++  return {edit,cue,label};
++}
++
++test("A single-word ASR repair keeps every original onset and punctuation, leaving unrelated layers untouched",()=>{
++  const text="Доход от ментерства,";
++  const {edit,cue,label}=setup(text);
++  const {edit:fixed,cues}=correctCaptions(edit,[cue],[{cue:0,from:"ментерства",to:"менторства"}]);
++  assert.equal(fixed.layers[1].text,"Доход от менторства,");
++  assert.equal(fixed.layers[1],cues[0]);
++  assert.equal(fixed.layers[0],label);
++  assert.equal(cue.text,text);
++  const words=[{text:"Доход",start:.1,end:.8},{text:"от",start:.9,end:1.04},{text:"ментерства,",start:1.13,end:2.6}];
++  const times=layer=>wordTimeline(layer,words).map(t=>[t.start,t.end]);
++  assert.deepEqual(times(cues[0]),times(cue));
++  assert.deepEqual(times(cue),words.map(w=>[w.start,w.end]));
++});
++
++test("Local glossary spelling is exact, with no fuzzy substitutions and no changes to links or numbers",()=>{
++  const {edit,cue}=setup("В yapme и «TELEGRAM» заплатил 66 тысяч, не Япми");
++  const names=["YAPme","Telegram"];
++  const fixed=correctCaptions(edit,[cue],undefined,names);
++  assert.equal(fixed.cues[0].text,"В YAPme и «Telegram» заплатил 66 тысяч, не Япми");
++  const {edit:other,cue:url}=setup("https://example.org/yapme");
++  assert.equal(correctCaptions(other,[url],[],names).edit,other);
++  const from="Япми",to="YAPme";
++  assert.equal(correctCaptions(edit,[cue],[{cue:0,from,to}],names).cues[0].text,"В YAPme и «Telegram» заплатил 66 тысяч, не YAPme");
++});
++
++test("Drop ambiguous replacements, wrong indices, short words and ungrounded new content",()=>{
++  const {edit,cue}=setup("слово слово пауза не 77");
++  for (const row of [
++    {cue:0,from:"слово",to:"слова"}, {cue:1,from:"пауза",to:"паузу"},
++    {cue:0,from:"не",to:"но"}, {cue:0,from:"77",to:"72"},
++    {cue:0,from:"пауза",to:"пауза и ещё"}, {cue:0,from:"пауза",to:"подмена"},
++    {cue:0,from:"пауза",to:"<script>"}, {cue:0,from:"пауз",to:"паузу"}, null,
++  ]) assert.equal(correctCaptions(edit,[cue],[row]).edit,edit);
++});
++
++test("Only full compound terms match; punctuation and literal metacharacters are respected",()=>{
++  const {edit,cue}=setup("C++ и telegram mini apps. Просто mini, не mini apps.");
++  const {cues}=correctCaptions(edit,[cue],[],["Telegram Mini Apps", "C++"]);
++  assert.equal(cues[0].text,"C++ и Telegram Mini Apps. Просто mini, не mini apps.");
++});
 diff --git a/frontend/tests/chat-launch.test.mjs b/frontend/tests/chat-launch.test.mjs
 new file mode 100644
 index 0000000..aa1fcd1
@@ -26901,10 +28165,10 @@ index 0000000..3d2c141
 +    assert target.get_attribute("aria-pressed") == "true"
 diff --git a/frontend/tests/material-placement.test.mjs b/frontend/tests/material-placement.test.mjs
 new file mode 100644
-index 0000000..1a21eeb
+index 0000000..831ffca
 --- /dev/null
 +++ b/frontend/tests/material-placement.test.mjs
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,255 @@
 +import { test, after } from 'node:test';
 +import { strict as assert } from 'node:assert';
 +import { createServer } from 'vite';
@@ -27047,10 +28311,118 @@ index 0000000..1a21eeb
 +
 +test("stock reaction and its own label stay paired when no assets are attached", async()=>{
 +  globalThis.assets=[];
-+  const {edit}=await run(project(),{},async cues=>({scores:scores(cues)}),"meme","Крупный текст");
++  const quiet=await run(project(),{},async cues=>({scores:scores(cues)}),"meme","Крупный текст");
++  assert.ok(quiet.edit.layers.every(l=>l.kind==="caption"));
++  const {edit}=await run(project(),{},async cues=>{
++    const values=scores(cues);
++    values[0].reaction=.94;
++    return {scores:values};
++  },"meme","Крупный текст");
 +  const pair=edit.layers.filter(l=>l.kind!=="caption");
 +  assert.deepEqual(pair.map(l=>l.name),["Реакция","Подпись реакции"]);
 +  assert.deepEqual(span(edit,pair[0]),span(edit,pair[1]));
++});
++
++test("one AI placement can anchor an ordered screenshot burst, without unrelated photos or video", async()=>{
++  globalThis.assets = [visual("Screenshot 3"),visual("Пляж"),visual("IMG_4750"),visual("Снимок экрана 1"),visual("Ролик","video")];
++  const result = await run(project(),{},async cues=>({scores:scores(cues), placements:[{asset:2,cue:2}]}),
++    "clean","Быстро покажи все скриншоты по очереди");
++  const shots=placed(result.edit);
++  assert.deepEqual(shots.map(s=>s.materialId),["Screenshot 3","IMG_4750","Снимок экрана 1"]);
++  assert.ok(Math.abs(shots[0].start-6.8)<.001);
++  for (const [i,shot] of shots.entries()) {
++    assert.equal(shot.screenInsert,true);
++    assert.deepEqual(shot.pos,shots[0].pos);
++    assert.ok(Math.abs(shot.end-shot.start-.8)<.001);
++    if (i) assert.equal(shot.start,shots[i-1].end);
++  }
++  const reassembled = await run({...project(),edit:result.edit}, {}, undefined, "clean","Покажи скрины подряд");
++  assert.equal(placed(reassembled.edit).length,3);
++});
++
++test("an explicit phrase wins over the plan, and a per-file time wins over both", async()=>{
++  globalThis.assets = [visual("Скрин 1"),visual("Скрин 2"),visual("Скрин 3")];
++  const planner = async cues=>({scores:scores(cues), placements:[{asset:2,cue:2}]});
++  const prompt = "На словах «цена» покажи скриншоты подряд";
++  const first = await run(project(),{},planner,"clean",prompt);
++  assert.equal(placed(first.edit)[0].start,3);
++  assert.equal(placed(first.edit).length,3);
++  const next = await run(project(),{"Скрин 1":"00:05"},planner,"clean",prompt);
++  const shots=placed(next.edit);
++  assert.equal(shots[0].start,5);
++  assert.ok(shots[0].end>6); // survives the video cut in edited time
++  assert.equal(shots[1].start,shots[0].end);
++  assert.ok(shots[2].end<12);
++});
++
++test("automatic sibling screens share one matched cue, user exclusions and model omissions still win",async()=>{
++  globalThis.assets = [visual("Screenshot 1"),visual("Screenshot 2"),visual("Подсолнух")];
++  const result = await run(project());
++  assert.deepEqual(result.usedMaterialIds, ["Screenshot 1","Screenshot 2"]);
++  const [a,b]=placed(result.edit);
++  assert.equal(a.end,b.start);
++  const omitted = await run(project(),{},async cues=>({scores:scores(cues),placements:[{asset:1,cue:2}]}));
++  assert.deepEqual(omitted.usedMaterialIds, ["Screenshot 2"]);
++  const no = await run(project(),{},undefined,"clean","Покажи скрины по очереди. Убери все вставки");
++  assert.equal(no.usedMaterialIds.length,0);
++});
++
++test("payment receipts follow the earnings phrase instead of a generic interface mention",async()=>{
++  globalThis.assets = [visual("IMG_0001"),visual("IMG_0002")];
++  const p = project();
++  p.edit.layers[1].text = "Я заработал 66 тысяч рублей";
++  const result = await run(p,{},undefined,"clean","Покажи скрины оплат по очереди, когда говорю о заработке");
++  const shots = placed(result.edit);
++  assert.equal(shots.length,2);
++  assert.equal(shots[0].start,3);
++  assert.equal(shots[1].start,shots[0].end);
++});
++
++test("the series stays out of existing overlays and never flashes sub-readable slides",async()=>{
++  globalThis.assets = [visual("Скрин 1"),visual("Скрин 2"),visual("Скрин 3")];
++  const p=project();
++  p.edit.layers.push({...makeLayer("image",6.4,11)});
++  const result = await run(p,{},undefined,"clean","На 00:05 покажи скриншоты подряд");
++  const shots = placed(result.edit);
++  assert.equal(shots.length,2);
++  assert.equal(shots[0].start,5);
++  assert.ok(shots.every(s=>s.end<=6.4 && s.end-s.start>=.6));
++});
++
++test("saved placement is honored for files and constrained by captions and source proportions",()=>{
++  const {edit}=project();
++  const wide=visual("Лого","image",{aspect:2});
++  const tall=visual("Скриншот","image",{aspect:.45});
++  const call = (media, style) => placeMaterials(edit,edit.layers,[],{},media,
++    Object.fromEntries(media.map(m=>[m.id,"00:01"])),undefined,new Set(),"",style).layers;
++  const [logo]=call([wide], {x:30,y:31,width:34});
++  assert.equal(logo.width,34);
++  assert.deepEqual(logo.pos,{x:30,y:31});
++  const [phone]=call([tall], {x:100,y:78,width:77});
++  assert.ok(phone.width<77);
++  assert.ok(phone.pos.x+phone.width/2<=95);
++  assert.ok(phone.pos.y+phone.width*9/16/tall.aspect/2<67);
++  const screens=call([tall,visual("Скриншот 2","image",{aspect:.45})], {x:37,y:30,width:28});
++  assert.equal(screens.length,2);
++  assert.ok(screens.every(l=>l.pos.x===37 && l.pos.y===30 && l.width===28));
++});
++
++test("stock stickers do not repeat or inherit file layout",()=>{
++  const {edit}=project();
++  const stock=placeMaterials(edit,edit.layers,[],{memes:5},[],{},undefined,new Set(),"",{x:50,y:50,width:86}).layers;
++  assert.equal(stock.length,2);
++  assert.notEqual(stock[0].src,stock[1].src);
++  assert.ok(stock.every(l=>l.width<=30));
++});
++
++test("an omitted profile screenshot stays out of an ordered payment montage",async()=>{
++  globalThis.assets = [visual("Скрин профиля"),visual("Платёж 1"),visual("Платёж 2")];
++  const planner=async cues=>({scores:scores(cues),placements:[{asset:1,cue:1}]});
++  const result = await run(project(),{},planner,"clean","На 00:01, покажи скриншоты оплат по очереди");
++  assert.deepEqual(result.usedMaterialIds, ["Платёж 1","Платёж 2"]);
++  assert.equal(placed(result.edit)[0].start,1);
++  const none = await run(project(),{},planner,"clean","Без вставок");
++  assert.equal(none.usedMaterialIds.length,0);
 +});
 diff --git a/frontend/tests/media-picker.py b/frontend/tests/media-picker.py
 new file mode 100644
@@ -28009,6 +29381,84 @@ index b85d64f..b1c0807 100644
 +    assert.ok(result.layers.slice(Math.max(0,i-2),i).every(prev=>prev.motif!==l.motif));
 +  }
 +});
+diff --git a/frontend/tests/motion-restraint.test.mjs b/frontend/tests/motion-restraint.test.mjs
+new file mode 100644
+index 0000000..74f5c4b
+--- /dev/null
++++ b/frontend/tests/motion-restraint.test.mjs
+@@ -0,0 +1,72 @@
++import assert from "node:assert/strict";
++import { after, test } from "node:test";
++import { createServer } from "vite";
++
++const server = await createServer({
++  configFile:false, optimizeDeps:{noDiscovery:true,entries:[]},
++  server:{middlewareMode:true,hmr:false},
++});
++after(() => server.close());
++const {direct, profilePreset} = await server.ssrLoadModule("/src/studio/motion-profiles.ts");
++const {motionScene} = await server.ssrLoadModule("/src/studio/motion-scene.ts");
++const {titleArt} = await server.ssrLoadModule("/src/studio/title-art.ts");
++const {textFrame} = await server.ssrLoadModule("/src/studio/caption-motion.ts");
++
++const score = {fact:1,point:0,question:0,reaction:0,previous:0,relevance:1};
++const clip = {id:"c",start:0,end:90};
++const cues = words => words.map((text,i)=>({
++  ...profilePreset("minimal",{}), text, id:"l"+i, anchor:"c", kind:"caption",
++  start:i*9, end:i*9+1.5,
++}));
++
++test("single date parts, units and fillers stay in the speech, outside of the visual beats", () => {
++  const layers = cues(["6", "декабря", "уже", "100", "тысяч", "Сохрани свой проект", "Я продолжаю"]);
++  const scores = layers.map((_,i)=>i===6 ? {...score,fact:0,relevance:0} : score);
++  for (const design of ["minimal","headline","neon"]) {
++    const result = direct({clips:[clip],layers}, design, layers, scores, {});
++    assert.deepEqual(result.layers.map(l => [l.start,l.end,l.text]),layers.map(l => [l.start,l.end,l.text]));
++    assert.deepEqual(result.layers.filter(l => l.treatment).map(l => l.text), ["Сохрани свой проект"]);
++    assert.deepEqual(result.clips[0].motion.accents.map(a=>a.start),[45]);
++  }
++});
++
++test("minimal type stays in the lower third, unless the author explicitly moves it", () => {
++  const layers = cues(["Мой первый проект","Настало время"]);
++  const edit = {clips:[clip],layers};
++  for (const ref of [{},{textY:19,textColor:"#afd0ff",animation:"Одно слово"}]) {
++    const result = direct(edit,"minimal",layers,[],ref);
++    for (const layer of result.layers) {
++      assert.equal(layer.pos.y,ref.textY ?? 72);
++      assert.equal(layer.style.color,ref.textColor ?? "#ffffff");
++      assert.equal(layer.animation,ref.animation ?? "Появление");
++    }
++  }
++});
++
++test("a minimal signature, including previously saved ones, never covers the camera with an iris", () => {
++  const motion = {design:"minimal",zoom:5,accents:[{start:0,end:2,index:0}]};
++  const title = {...cues(["декабря"])[0],treatment:"minimal",motif:"signature"};
++  let draws = 0;
++  const ctx = {
++    canvas:{width:360,height:640}, drawImage(){ draws++; }, save(){}, restore(){}, scale(){},
++    beginPath(){}, rect(){}, clip(){}, createLinearGradient:()=>({addColorStop(){}}),
++    fillRect(){ assert.notEqual(this.fillStyle,"#faf9f7"); },
++    arc:()=>assert.fail("Unexpected iris over source video"),
++  };
++  for (const t of [.1,1,1.9]) motionScene(ctx,{...clip,motion},t,{},360,640,1,{x:0,y:0},"",title);
++  assert.equal(draws,3);
++});
++
++test("title line wrapping keeps a day with its month and an amount with its units", () => {
++  for (const [phrase, expected] of [["Встреча 6 декабря","6 декабря"],["Доход 100 тысяч рублей","100 тысяч рублей"]]) {
++    const lines = [];
++    const ctx = {
++      canvas:{width:360,height:640}, font:"", globalAlpha:1, save(){}, restore(){}, translate(){},
++      rotate(){}, scale(){}, measureText:t=>({width:t.length*10}), fillText:t=>lines.push(t),
++    };
++    const title = {...cues([phrase])[0],treatment:"headline",motif:"signature"};
++    titleArt(ctx,title,300,textFrame(title,"Без анимации",.6),.5);
++    assert.ok(lines.includes(expected));
++    assert.equal(lines.join(" "),phrase);
++  }
++});
 diff --git a/frontend/tests/overlay-timing.test.mjs b/frontend/tests/overlay-timing.test.mjs
 new file mode 100644
 index 0000000..1ca7eb2
@@ -28123,6 +29573,106 @@ index 0000000..1ca7eb2
 +  }
 +  assert.equal(canSplitOverlay(edit, movie.id, 1 + frameDuration), true);
 +  assert.equal(canSplitOverlay(edit, movie.id, 5 - frameDuration), true);
++});
+diff --git a/frontend/tests/personal-montage.test.mjs b/frontend/tests/personal-montage.test.mjs
+new file mode 100644
+index 0000000..7627e89
+--- /dev/null
++++ b/frontend/tests/personal-montage.test.mjs
+@@ -0,0 +1,94 @@
++import { test, after } from 'node:test';
++import { strict as assert } from 'node:assert';
++import { createServer } from 'vite';
++const server = await createServer({configFile:false, optimizeDeps:{noDiscovery:true,entries:[]}, server:{middlewareMode:true,hmr:false}});
++after(()=>{delete globalThis.localStorage;return server.close();});
++const load=name=>server.ssrLoadModule('/src/studio/'+name+'.ts');
++const {captureLook,styleCaptions,readMemory,writeMemory,vocabulary}=await load('personal-style');
++const {makeLayer,applyAppearance}=await load('layers');
++const {makeEdit,defaults}=await load('model');
++const {finishMontage}=await load('montage-styles');
++const {metric,factCue}=await load('quantity');
++const {previewVersion,alternative}=await load('draft-version');
++function fixture() {
++  const edit=makeEdit(false,80,defaults,.5);
++  edit.layers=[[.4,'6'],[.93,'декабря'],[57.8,'100'],[58.3,'тысяч'],[58.79,'рублей.'],[64.5,'66'],[65,'тысяч'],[66,'ментерства']].map(([time,text])=>({
++    ...makeLayer("caption",time,time+.45),text,anchor:edit.clips[0].id}));
++  return edit;
++}
++test('Russian dates and receipts keep complete labels, never a day or detached unit', async()=>{
++  const edit=fixture();
++  assert.equal(metric("6 декабря"),undefined);
++  assert.equal(metric("в 2026 году"),undefined);
++  assert.equal(metric('на карте 11 040 ₽'),"11 040 ₽");
++  assert.equal(factCue(edit.layers,2).text,"100 тысяч рублей");
++  assert.equal(factCue(edit.layers,3),undefined);
++  const p={edit,rules:defaults,words:edit.layers.map(l=>({text:l.text}))};
++  const cloud=async cues=>({scores:cues.map(()=>({relevance:1,previous:0,fact:1,question:0,point:0,reaction:0})),
++    corrections:[{cue:7,from:"ментерства",to:"менторства"}]});
++  for (const style of ['clean','minimal','facts']) {
++    const {edit:fixed}=await finishMontage(p,style,new AbortController().signal,()=>{}, {},cloud,
++      {text:'Добавь инфографику',materialIds:[],chat:{turns:['Добавь инфографику']}});
++    const texts=fixed.layers.filter(l=>l.kind==="text").map(l=>l.text);
++    assert.deepEqual(texts,["100 тысяч рублей","66 тысяч"]);
++    assert.equal(fixed.layers.filter(l=>l.kind==="caption").at(-1).text,"менторства");
++  }
++});
++test('remember only shared appearance and first insert, isolate accounts, honor new prompts',()=>{
++  const db=new Map();
++  globalThis.localStorage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
++  const original=fixture();
++  original.layers.push({...makeLayer('image',10,11),materialId:"secretId",name:"secretName",pos:{x:39,y:24},width:40});
++  const edited=applyAppearance(original,original.layers[0],{style:{color:'#fedcba',size:7},pos:{y:71}},false);
++  const single=applyAppearance(edited,edited.layers[0],{style:{color:'#ff4444'}},true);
++  const look=captureLook(single);
++  assert.equal(look.caption.style.color,'#fedcba');
++  assert.deepEqual(look.insert,{x:39,y:24,width:40});
++  assert.ok(writeMemory(3,{look,enabled:true,vocabulary:'YAPme, Figma, YAPme'}));
++  assert.doesNotMatch([...db.values()].join(),/secret|декабря|ментерства/);
++  assert.equal(readMemory(4).look,undefined);
++  const memory=readMemory(3);
++  assert.deepEqual(vocabulary(memory.vocabulary),['YAPme','Figma']);
++  const next=styleCaptions(fixture(),memory.look,{textColor:'#ffffff',textScale:1.25});
++  assert.equal(next.layers[0].style.color,'#ffffff');
++  assert.equal(next.layers[0].style.size,8.75);
++  assert.equal(next.layers[0].pos.y,71);
++  assert.equal(memory.look.caption.style.color,'#fedcba');
++});
++test('variants use identical source intervals, retain corrections and media without mutating original',()=>{
++  const original=fixture();
++  original.layers.push({...makeLayer('image',0,1),materialId:'pic',name:'Реакция'});
++  original.layers.push({...makeLayer('text',0,1),name:'Инфографика 1',text:'6'});
++  const alt=previewVersion(original,alternative(original));
++  assert.deepEqual(alt.clips.map(c=>[c.start,c.end]),original.clips.map(c=>[c.start,c.end]));
++  assert.equal(alt.layers.at(-1).materialId,'pic');
++  assert.equal(original.layers.length,alt.layers.length+1);
++  assert.equal(alt.layers[0].text,original.layers[0].text);
++});
++test('chat corrections change whole words and persist only after explicit approval',async()=>{
++  const {wordRequest,replaceWords}=await load("word-memory");
++  const {replayPatches}=await load("board-patches");
++  const {substitutions,savePair}=await load("personal-style");
++  const db=new Map();
++  globalThis.localStorage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
++  const patch=wordRequest('Замени «ментерства» на «менторства»');
++  assert.equal(wordRequest('Замени фото на видео'),undefined);
++  assert.equal(wordRequest('Замени 100 на 200'),undefined);
++  assert.equal(replaceWords({kind:'caption',text:'Блок, блокнот и блок.'},[wordRequest('Замени блок на блог')]).text,'блог, блокнот и блог.');
++  const source=fixture();
++  const revised=replayPatches(source,[patch]).edit;
++  assert.equal(revised.layers.at(-1).text,'менторства');
++  assert.equal(source.layers.at(-1).text,'ментерства');
++  assert.equal(readMemory(4).vocabulary,'');
++  assert.ok(savePair(4,patch));
++  const next=fixture();
++  const project={edit:next,words:next.layers.map(l=>({text:l.text})),rules:defaults};
++  async function apply(owner) {
++    const {edit}=await finishMontage(project,'clean',new AbortController().signal,()=>{}, {},undefined,
++      {text:'Субтитры',chat:{turns:['Субтитры']},materialIds:[]},[],undefined,substitutions(vocabulary(readMemory(owner).vocabulary)));
++    return edit.layers.at(-1);
++  }
++  assert.equal((await apply(4)).text,'менторства');
++  assert.equal((await apply(4)).start,next.layers.at(-1).start);
++  assert.equal((await apply(5)).text,'ментерства');
 +});
 diff --git a/frontend/tests/pilot-flow.py b/frontend/tests/pilot-flow.py
 new file mode 100644
@@ -28301,7 +29851,7 @@ index 0000000..5f5a7e1
 +        verify(instance.new_page(), sys.argv[1])
 diff --git a/frontend/tests/polza-pilot.py b/frontend/tests/polza-pilot.py
 new file mode 100644
-index 0000000..109a70a
+index 0000000..87339d5
 --- /dev/null
 +++ b/frontend/tests/polza-pilot.py
 @@ -0,0 +1,145 @@
@@ -28409,7 +29959,7 @@ index 0000000..109a70a
 +    button("Загрузить ролик").tap()
 +    page.locator("input[type=file]").set_input_files(video)
 +    button("Инфографика").tap()
-+    switch = page.get_by_role("switch", name="Обработка через Polza.ai")
++    switch = page.get_by_role("switch", name="Облачная обработка")
 +    if mode == "disabled":
 +        assert not switch.count()
 +    else:
@@ -28437,7 +29987,7 @@ index 0000000..109a70a
 +    assert result["words"][0]["text"] == ("Пятнадцать" if mode in ("success", "plan_fail", "grade_fail") else "Пять"), result
 +    assert ("polza/google/gemini-3.8-flash" in result["engine"]) == (opted and mode != "plan_fail")
 +    if mode in ("fail", "plan_fail"):
-+        page.get_by_text("Polza.ai не вернула результат", exact=False).wait_for()
++        page.get_by_text("Облачный анализ недоступен", exact=False).wait_for()
 +    print(mode, result["engine"], flush=True)
 +    page.close()
 +
@@ -28450,6 +30000,40 @@ index 0000000..109a70a
 +        with pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH")) as browser:
 +            for scenario in ("success", "fail", "grade_fail", "plan_fail", "off", "disabled"):
 +                run(browser, sys.argv[1], source, scenario)
+diff --git a/frontend/tests/processing-time.test.mjs b/frontend/tests/processing-time.test.mjs
+new file mode 100644
+index 0000000..38ff718
+--- /dev/null
++++ b/frontend/tests/processing-time.test.mjs
+@@ -0,0 +1,28 @@
++import test,{after} from "node:test";
++import {strict as assert} from "node:assert";
++import {createServer} from "vite";
++
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const {remaining,asClock,readStage,approximate} = await server.ssrLoadModule("/src/studio/processing-time.ts");
++
++test("stage progress is worker-reported and limited to its current operation",()=>{
++  assert.deepEqual(readStage("Распознаём речь · 36%",false),{title:"Распознаём речь",stage:"speech",percent:36});
++  assert.deepEqual(readStage("Выбираем акценты в Polza.ai…",false),{title:"Выбираем акценты",stage:"plan",percent:undefined});
++  assert.equal(readStage("Цветокор · 100%",false).stage,"grade");
++  assert.deepEqual(readStage("Цветокор · 100%",true),{title:"Готовим просмотр",stage:"preview",percent:undefined});
++});
++
++test("ETA excludes startup and expires on a stall, reset or finalization",()=>{
++  const first={at:20,percent:10},last={at:40,percent:30};
++  assert.equal(remaining(10),undefined);
++  assert.equal(remaining(20,first,first),undefined);
++  assert.equal(remaining(40,first,last),70);
++  assert.equal(remaining(45,first,last),65);
++  assert.equal(remaining(80,first,last),undefined);
++  assert.equal(remaining(60,last,{at:60,percent:1}),undefined);
++  assert.equal(remaining(60,last,{at:60,percent:96}),undefined);
++  assert.equal(remaining(60,last,{at:60,percent:100}),undefined);
++  assert.equal(asClock(122.9),"2:02");
++  assert.equal(approximate(15.7),"около 20 с");
++});
 diff --git a/frontend/tests/profile.py b/frontend/tests/profile.py
 new file mode 100644
 index 0000000..6a97377
@@ -28565,10 +30149,10 @@ index 0000000..6a97377
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/project-materials.py b/frontend/tests/project-materials.py
 new file mode 100644
-index 0000000..52ec3b8
+index 0000000..59c42fb
 --- /dev/null
 +++ b/frontend/tests/project-materials.py
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +"""Check montage attachments, with direct media requests served entirely by the test.
 +CHROMIUM_PATH=/usr/bin/chromium python tests/project-materials.py <studio URL> [chromium|webkit] [--export]
 +"""
@@ -28703,6 +30287,7 @@ index 0000000..52ec3b8
 +    page.get_by_role("button",name="Собрать черновик",exact=True).tap()
 +    board = page.locator(".yb-board")
 +    expect(board).to_contain_text("Вставки 12/12", timeout=45000)
++    board.locator(".yd-cards summary").first.evaluate("el=>el.click()")
 +    expect(board.locator(".yb-thumbnail img")).to_have_count(12, timeout=30000)
 +    expect(board).not_to_contain_text("Часть кадров не открылась")
 +    if "--export" in sys.argv:
@@ -29149,10 +30734,10 @@ index 0000000..5ff8b02
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/storyboard-flow.py b/frontend/tests/storyboard-flow.py
 new file mode 100644
-index 0000000..07910f1
+index 0000000..4b1c3a8
 --- /dev/null
 +++ b/frontend/tests/storyboard-flow.py
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,144 @@
 +"""Local mobile smoke test. CHROMIUM_PATH=/usr/bin/chromium python tests/storyboard-flow.py <url> [chromium|webkit]"""
 +import base64
 +import os
@@ -29218,6 +30803,7 @@ index 0000000..07910f1
 +    board.wait_for(timeout=45000)
 +    fits()
 +    expect(board).to_contain_text("Вставки 1/1")
++    board.locator(".yd-cards summary").first.evaluate("el=>el.click()")
 +    expect(board.locator(".yb-thumbnail img")).to_have_count(board.locator("article").count(), timeout=16000)
 +    assert 2 <= board.locator("article").count() <= 7
 +    expect(board).not_to_contain_text("Часть кадров не открылась")
@@ -30907,7 +32493,7 @@ index 0000000..36afc18
 +    check(sys.argv[1], sys.argv[2] if len(sys.argv)>2 else "webkit")
 diff --git a/frontend/tests/voice-flow.py b/frontend/tests/voice-flow.py
 new file mode 100644
-index 0000000..19588b7
+index 0000000..4d7f5dc
 --- /dev/null
 +++ b/frontend/tests/voice-flow.py
 @@ -0,0 +1,141 @@
@@ -31008,7 +32594,7 @@ index 0000000..19588b7
 +    expect(text).to_have_value("Белые субтитры")
 +    assert not calls
 +    mic.tap()
-+    button("В Polza.ai").tap()
++    button("В облаке").tap()
 +    stop.wait_for()
 +    expect(start).to_be_disabled()
 +    expect(text).to_have_attribute("readonly","")

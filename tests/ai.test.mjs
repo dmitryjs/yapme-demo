@@ -432,3 +432,50 @@ test('Scribe and Whisper word formats, bounded synchronization and no repeat ASR
   assert.deepEqual((await state.asr(3401)).data,{error:'asr_invalid'});
   assert.equal(state.calls.length,3);
 });
+
+test('Proofreading uses the existing plan request, protects numbers and only accepts a grounded word',async t=>{
+  const state=fixture(t,806);
+  const cues=['Доход от ментерства,','про Япми.','Было 66 тысяч','Шесть декабря','Никогда','Привет привет','слово слово','Я ничего не платил','Обсуждение'];
+  const glossary=['YAPme','Продуктовый дизайн'];
+  const fixes=[{cue:0,from:'ментерства',to:'менторства'},{cue:1,from:'Япми',to:'YAPme'}];
+  state.response=()=>message({point:[0],question:[],reaction:[],fact:[],corrections:[
+    ...fixes,{cue:2,from:'66',to:'11'}, {cue:3,from:'Шесть',to:'Лесть'},
+    {cue:3,from:'декабря',to:'декабрь'}, {cue:4,from:'Никогда',to:'Некогда'},
+    {cue:5,from:'Привет',to:'Привет всем'}, {cue:6,from:'слово',to:'слава'},
+    {cue:7,from:'не',to:'он'}, {cue:8,from:'Обсуждение',to:'YAPme'},
+    {cue:8,from:'Обсуждения',to:'Обсуждению'}, {cue:8,from:'Обсуждение',to:'<b>привет</b>'},
+    {cue:9,from:'автор',to:'автора'}, null,
+  ]});
+  const first=await state.plan({cues,glossary});
+  assert.equal(first.code,200);
+  assert.deepEqual(first.data.corrections,fixes);
+  assert.deepEqual((await state.plan({cues,glossary})).data,first.data);
+  assert.equal(state.calls.length,1);
+  assert.deepEqual(JSON.parse(state.calls[0].messages[1].content).glossary,glossary);
+  assert.equal(state.calls[0].response_format.json_schema.schema.properties.corrections.type,'array');
+  assert.deepEqual((await state.plan({cues})).data.corrections,[fixes[0]]);
+  assert.equal(state.calls.length,2);
+  assert.doesNotMatch(JSON.stringify(state.diagnostics),/YAPme|ментерства/);
+  for (const bad of [null,2,[{}],['a'.repeat(49)],['test\n'],Array(25).fill('a')])
+    assert.equal((await state.plan({cues,glossary:bad})).code,400);
+  assert.equal(state.calls.length,2);
+});
+
+test('Higher speech bitrate still rejects malformed frames, mixed rates and excessive duration', async t=>{
+  const state=fixture(t,807);
+  state.response=()=>Response.json({words:[{text:'слово',start:.1,end:.5}]});
+  const bytes=Buffer.alloc(58*216);
+  for (let i=0;i<bytes.length;i+=216) bytes.writeUInt32BE(0xfff368c4,i);
+  bytes.write('Info',13);
+  const asr=(data,duration=2)=>call('asr',{duration,audio:data.toString('base64')},launch(807));
+  assert.equal((await asr(bytes)).code,200);
+  bytes[218]=0x48;
+  assert.equal((await asr(bytes)).code,400);
+  bytes[218]=0x68;
+  assert.equal((await asr(bytes.subarray(0,-1))).code,400);
+  assert.equal((await asr(bytes,3)).code,400);
+  const long=Buffer.alloc(11000*216);
+  for (let i=0;i<long.length;i+=216) long.writeUInt32BE(0xfff368c4,i);
+  assert.equal((await asr(long,396)).code,400);
+  assert.equal(state.calls.length,1);
+});
