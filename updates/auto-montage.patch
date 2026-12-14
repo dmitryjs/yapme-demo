@@ -10065,12 +10065,13 @@ index 3c2a9ca..f5a3493 100644
                style={{ height: visibleRows * 33 }}
 diff --git a/frontend/src/studio/PersonalStudio.tsx b/frontend/src/studio/PersonalStudio.tsx
 new file mode 100644
-index 0000000..23b8e98
+index 0000000..23d79ea
 --- /dev/null
 +++ b/frontend/src/studio/PersonalStudio.tsx
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,153 @@
 +import { useEffect, useRef, useState, type ReactNode } from "react";
-+import { ChevronLeft, ChevronRight, Document, Image as Picture, Play, Scan } from "react-iconly";
++import { ChevronLeft, ChevronRight, Document, Image as Picture, Play } from "react-iconly";
++import { Move } from "lucide-react";
 +import type { Material } from "../editor-kit/studio/components";
 +import { type Memory, vocabulary, vocabularyError } from "./personal-style";
 +import { StyleVocabulary } from "./StyleMemory";
@@ -10108,8 +10109,7 @@ index 0000000..23b8e98
 +    <span className="yl-swatch" aria-hidden="true" style={{
 +      fontFamily:s?.font ? JSON.stringify(s.font)+", sans-serif" : undefined,
 +      fontStyle:s?.italic?"italic":"normal",fontWeight:s?.bold===false?400:700,
-+      color:s?.color,background:s?.background!=="transparent"?s?.background:undefined,
-+    }}>A<span style={{color:s?.highlight ?? (s ? s.color : "var(--ms-action-text)")}}>a</span></span>
++    }}>Aa</span>
 +    <span>Мой стиль<small>{subtitle}</small></span>
 +    {c && memory.enabled && <Dots caption={c}/>}
 +    <ChevronRight size={18} label=""/>
@@ -10155,6 +10155,11 @@ index 0000000..23b8e98
 +  function update(patch:Appearance) {
 +    setDraft(old=>({...old,look:{...old.look,caption:withAppearance(old.look?.caption??standard,patch)}}));
 +  }
++  function adjustPosition(patch:Appearance) {
++    // A drag must respect a width the user has just picked, even before saving.
++    if (patch.width!==undefined) originalWidth.current=patch.width;
++    update(patch);
++  }
 +  function dragText(pos:{x:number;y:number}) {
 +    const x=clamp(pos.x,18,82);
 +    update({pos:{...pos,x},width:Math.min(originalWidth.current,2*x,2*(100-x))});
@@ -10199,7 +10204,7 @@ index 0000000..23b8e98
 +        <div className="yl-list">
 +          {row("fonts",<TextIcon name="font"/>,fontName(caption.style.font,fonts))}
 +          {row("colors",<TextIcon name="palette"/>,<Dots caption={caption}/>)}
-+          {row("position",<Scan label="" set="bold" size={20}/>,pos(caption.pos.y))}
++          {row("position",<Move aria-hidden="true" size={20}/>,pos(caption.pos.y))}
 +          {row("animation",<Play label="" set="bold" size={20}/>,caption.animation)}
 +          {row("insert",<Picture label="" set="bold" size={20}/>,insert?pos(insert.y):"Авто")}
 +          {row("words",<Document label="" set="bold" size={20}/>,vocabulary(memory.vocabulary).length||"Добавить")}
@@ -10209,7 +10214,7 @@ index 0000000..23b8e98
 +      {section==="fonts" && <ProfileFonts style={caption.style} change={update} library={fonts} added={added} loading={uploading} lock={lock}/>}
 +      {section==="colors" && <ProfileColors style={caption.style} change={update} invalid={invalidColor} palette={draft.palette??[]}
 +        savePalette={palette=>setDraft(old=>({...old,palette}))}/>}
-+      {(section==="position" || media) && <ProfilePosition caption={caption} change={update} media={media} insert={insert} setInsert={changeInsert}/>}
++      {(section==="position" || media) && <ProfilePosition caption={caption} change={adjustPosition} media={media} insert={insert} setInsert={changeInsert}/>}
 +      {section==="animation" && <MotionPicker style={caption.style} animation={caption.animation??"Без анимации"} change={update}/>}
 +      {section==="words" && <div className="ys-style"><StyleVocabulary value={draft.vocabulary}
 +        change={vocabulary=>setDraft({...draft,vocabulary})}/></div>}
@@ -11739,6 +11744,59 @@ index 3b313aa..34f13b0 100644
      </section>
    );
  }
+diff --git a/frontend/src/studio/StyleHorizon.tsx b/frontend/src/studio/StyleHorizon.tsx
+new file mode 100644
+index 0000000..64af7d5
+--- /dev/null
++++ b/frontend/src/studio/StyleHorizon.tsx
+@@ -0,0 +1,47 @@
++import { memo } from "react";
++
++// A wide continuation of the valley in UploadArt. The landscape can fill
++// the whole background independently of the portrait coordinates above it.
++export const StyleHorizon=memo(function StyleHorizon(){
++  return <div className="yl-horizon" aria-hidden="true">
++    <div className="yl-sun"/>
++    <svg viewBox="0 0 480 320" preserveAspectRatio="none" fill="none" focusable="false">
++      <defs>
++        <linearGradient id="yl-far" x2="0" y2="1">
++          <stop stopColor="#b93290"/><stop offset="1" stopColor="#ff8791"/>
++        </linearGradient>
++        <linearGradient id="yl-water" x2=".28" y2="1">
++          <stop stopColor="#ffcd91"/><stop offset=".27" stopColor="#ff779b"/>
++          <stop offset=".65" stopColor="#ae3a96"/><stop offset="1" stopColor="#5a237e"/>
++        </linearGradient>
++        <linearGradient id="yl-near" x2="0" y2="1">
++          <stop stopColor="#2b135c"/><stop offset="1" stopColor="#120d30"/>
++        </linearGradient>
++        <path id="yl-fir" d="M0 -63 -5 -44 -2 -46 -9 -32 -5 -33 -12 -18 -7 -20 -15 -3 -2 -6 -2 0 2 0 2 -6 15 -3 8 -20 12 -18 5 -34 9 -32 2 -46 5 -44Z"/>
++      </defs>
++      <g fill="#ffe5ff">
++        {[[24,49],[61,83],[84,27],[116,60],[132,13],[148,84],[172,40],[211,76],[243,18],[266,45],[310,23],[354,55],[377,8],[401,92],[428,37],[455,69],[336,79],[41,19],[186,8],[107,94],[231,57],[380,31]].map(([x,y],i)=>
++          <circle key={x} cx={x} cy={y} r={i%4===0?1.35:.85} opacity={i%3===0?.85:.52}/>)}
++        <path d="M75 48l1 5 4 1-4 1-1 5-1-5-4-1 4-1ZM388 63l.8 4 3.2.8-3.2.8-.8 4-.8-4-3.2-.8 3.2-.8Z"/>
++      </g>
++      <g className="yl-clouds" fill="#ffb5d3">
++        <path opacity=".24" d="M-25 91h51l18-6h36l9 3 26 1 32 6H-25ZM128 100h54l17 3h-58ZM318 111l23-6h36l13-5h26l14 5h72v7Z"/>
++        <path opacity=".38" d="M164 131h49l18 3h-94ZM272 145h47l31-5h41l13 6H272Z"/>
++      </g>
++      <path fill="url(#yl-far)" d="M0 148l45-17 42 17 20-5 28 8 28-15 17 5 26-9 24 11 19 3 20 9 24-4 13-9 13-1 30-16 20 7 28-19 22 17 41 3 20-15v110H0Z"/>
++      <path fill="#8d2988" d="M0 110l30 9 20 16 24 4 23 14 29 5 28-9 32 13 13-1 35 13 33-11 27-1 32-13 25 6 36-12 30-3 40-24 23 5v124H0Z"/>
++      <path fill="#592078" d="M0 130l33 12 23 16 39 5 39 18 42-11 36 7 35 6 49-10 48-5 37-19 22 2 26-17 27-6 24-11v144H0Z"/>
++      <path fill="url(#yl-water)" d="M129 180q81 8 134 6l103-10-25 21-70 11-27 4q-5 4 25 8c27 3 71 8 52 16-23 10-98 13-90 26 10 14 128 9 176 58H90c38-45 105-41 112-60 6-16 115-27 87-32l-58-10q-24-5 9-11l29-6-127-10Z"/>
++      <path fill="#ffe0a2" d="M227 187h44l-9 2h-31zm11 5h25l-4 2h-23zm14 5h17l-13 1z"/>
++      <path fill="url(#yl-near)" d="M0 150l43 16 24-2 43 15 31 5 27 9 88 8-53 8 22 9 56 10c-63 2-121 2-169 19L0 264ZM480 144l-33 10-23 14-50 7-20 11-32 4-63 10-22 13 60 8 48 10 135 7Z"/>
++      <path fill="#31175b" d="M0 196l80 7 92 19 83 7-35 9-93 15-127 36Zm480-14-87 14-43 13-84 5c108 13 83 22 5 36l209 35Z"/>
++      <path fill="#171035" fillRule="evenodd" d="M0 207l50 6 65 21 41 2 76 1c-51 9-109 13-110 21-3 13 141 21 159 62H0Zm480 1-49-2-29 10-58 6q35 13-15 22l-77 12q-23 6 35 12l193 15Z"/>
++      <g fill="#0c0922">
++        {[[9,247,1.42],[33,245,.87],[54,260,1.25],[76,252,.57],[94,266,.66],[124,274,.41],
++          [359,269,.55],[385,258,.41],[398,274,.83],[425,254,1.21],[444,248,.7],[470,255,1.68]].map(([x,y,k])=>
++          <use key={x} href="#yl-fir" transform={"translate("+x+" "+y+") scale("+k+")"}/>)}
++        <path d="M0 222l62 18 28 17 58 11 50 20 51 32H0Zm480 2-71 20-67 17-28 3-37-4 48 14 60 46h95Z"/>
++      </g>
++    </svg>
++  </div>;
++});
 diff --git a/frontend/src/studio/StyleMemory.tsx b/frontend/src/studio/StyleMemory.tsx
 new file mode 100644
 index 0000000..39154e9
@@ -11801,14 +11859,15 @@ index 0000000..39154e9
 +}
 diff --git a/frontend/src/studio/StyleOptions.tsx b/frontend/src/studio/StyleOptions.tsx
 new file mode 100644
-index 0000000..d106bc0
+index 0000000..6a2bae8
 --- /dev/null
 +++ b/frontend/src/studio/StyleOptions.tsx
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,152 @@
 +import { Spectrum,ToneSets } from "./Spectrum";
 +import { useEffect, useRef, useState } from "react";
 +import { Plus, Delete } from "react-iconly";
 +import { Range } from "./Range";
++import { builtins } from "./styles";
 +import { catalog } from "./FontPicker";
 +import { TextIcon } from "./TextIcons";
 +import { paintColor } from "./TextPaint";
@@ -11817,6 +11876,9 @@ index 0000000..d106bc0
 +import { type PersonalStyle } from "./personal-style";
 +
 +type TypeProps = {style: TextStyle; change:(patch:Appearance)=>void};
++function TextSize({style,change}:TypeProps) {
++  return <Range title="Размер текста" min={2} max={18} step={.1} value={style.size} set={size=>change({style:{size}})}/>;
++}
 +const builtIn=catalog.filter(font=>!font.local);
 +export function fontName(family:string, library:LibraryFont[]) {
 +  return [...library,...builtIn].find(f=>f.family===family)?.name ?? (family.startsWith("StudioFont")?"Мой шрифт":family);
@@ -11855,7 +11917,7 @@ index 0000000..d106bc0
 +      </button>
 +    </div>
 +    {notice && <p role="alert">{notice}</p>}
-+    <Range title="Размер текста" min={2} max={18} step={.1} value={style.size} set={size=>change({style:{size}})}/>
++    <TextSize style={style} change={change}/>
 +    <div className="me-font-grid" role="group" aria-label="Гарнитура">
 +      {options.map(f=><button key={f.family} aria-label={f.name} aria-pressed={style.font===f.family}
 +        disabled={loading} style={{fontFamily:JSON.stringify(f.family)+", sans-serif"}} onClick={()=>change({style:{font:f.family}})}>
@@ -11921,6 +11983,10 @@ index 0000000..d106bc0
 +  caption:CaptionAppearance;change:(patch:Appearance)=>void;media:boolean;insert?:Insert;setInsert:(next?:Insert)=>void;
 +}) {
 +  const {x,y,width}=media ? insert??sampleInsert : {...caption.pos,width:caption.width};
++  function resetPosition() {
++    const {pos,width,style:{align,size}}=builtins[0];
++    change({pos,width,style:{align,size}});
++  }
 +  const patch=(delta:Partial<Insert>)=>{
 +    const {width:next,...pos}={x,y,width,...delta};
 +    if (media) setInsert({...pos,width:next});
@@ -11937,26 +12003,26 @@ index 0000000..d106bc0
 +            .map(([align,icon,label])=><button key={align} aria-pressed={caption.style.align===align} aria-label={label}
 +              onClick={()=>change({style:{align}})}><TextIcon name={icon}/></button>)}
 +        </div>
-+        <button className="yl-action" onClick={()=>patch({x:50,y:79,width:84})}>Сбросить</button>
++        <button className="yl-action" onClick={resetPosition}>Сбросить</button>
 +      </>}
 +    </div>
 +    {(!media || insert) && <>
++      {!media && <TextSize style={caption.style} change={change}/>}
 +      <Range title="По горизонтали" min={media?5:18} max={media?95:82} value={x} set={x=>patch({x})}/>
 +      <Range title="По вертикали" min={7} max={media?80:93} value={y} set={y=>patch({y})}/>
 +      <Range title={media?"Ширина вставки":"Ширина текста"} min={media?8:28} max={media?90:100} value={width} set={width=>patch({width})}/>
 +    </>}
-+    <p>{media ? "Положение зависит от пропорций файла. Если вставка закроет субтитры, сдвинем её" : "Текст можно передвинуть пальцем на превью"}</p>
++    <p>{media ? "Положение зависит от пропорций файла. Если вставка закроет субтитры, сдвинем её" : "Перетащи текст пальцем"}</p>
 +  </>;
 +}
 diff --git a/frontend/src/studio/StylePreview.tsx b/frontend/src/studio/StylePreview.tsx
 new file mode 100644
-index 0000000..d476338
+index 0000000..bc20531
 --- /dev/null
 +++ b/frontend/src/studio/StylePreview.tsx
-@@ -0,0 +1,78 @@
-+import { useEffect, useMemo, useRef } from "react";
+@@ -0,0 +1,103 @@
++import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 +import { Play } from "react-iconly";
-+import portrait from "../editor-kit/studio/assets/portrait.jpg";
 +import example from "./assets/hero.webp";
 +import { makeLayer, type CaptionAppearance } from "./layers";
 +import { type PersonalStyle } from "./personal-style";
@@ -11965,68 +12031,94 @@ index 0000000..d476338
 +import { textFrame } from "./caption-motion";
 +import { subscribe, useSpecimenPlayback } from "./TextSpecimen";
 +import { clamp, type Position } from "./model";
++import { StyleHorizon } from "./StyleHorizon";
 +
-+export function StylePreview({caption,insert,showInsert,move}:{
-+  caption:CaptionAppearance;insert?:PersonalStyle["insert"];showInsert:boolean;move?:(pos:Position)=>void;
-+}) {
++const sample="Всё начинается\nс идеи";
++const duration=2.4;
++
++function CaptionSample({caption}:{caption:CaptionAppearance}) {
 +  const ref=useRef<HTMLCanvasElement>(null);
-+  const drag=useRef<{id:number;dx:number;dy:number} | undefined>(undefined);
-+  const {playing,toggle}=useSpecimenPlayback();
-+  const layer=useMemo(()=>({...makeLayer("caption",0,2.4),...caption,text:"Всё начинается\nс идеи"}),[caption]);
++  const {playing}=useSpecimenPlayback();
++  const base=useMemo(()=>({...makeLayer("caption",0,duration),text:sample}),[]);
 +  const animation=caption.animation ?? "Без анимации";
-+  const moving=animation!=="Без анимации" && !move;
-+  const placement=showInsert ? previewInsert(caption.pos.y,caption.style.size,insert) : undefined;
-+  const origin=placement?.pos ?? caption.pos;
 +  const clock=useRef(1.35);
-+  useEffect(()=>{
++  const render=useRef<(t:number)=>void>(()=>{});
++
++  // Only picking a different animation starts a new cycle. Changes in size,
++  // position and colour redraw the same frame, including a paused word.
++  useLayoutEffect(()=>{
++    clock.current=playing ? 0 : 1.35;
++  },[animation]);
++  useLayoutEffect(()=>{
 +    const canvas=ref.current, ctx=canvas?.getContext("2d");
 +    if (!canvas || !ctx) return;
-+    let active=true;
-+    function paint(t:number) {
-+      if (!active || !ctx || !canvas) return;
++    const layer={...base,...caption};
++    const {width:w,height:h}=canvas;
++    render.current=t=>{
 +      clock.current=t;
-+      const {width:w,height:h}=canvas;
 +      ctx.clearRect(0,0,w,h);
 +      ctx.save();
 +      ctx.translate(caption.pos.x*w/100,caption.pos.y*h/100);
 +      ctx.rotate(caption.angle*Math.PI/180);
 +      ctx.globalAlpha=caption.opacity;
-+      drawText(ctx,layer,w*caption.width/100,textFrame(layer,animation,t,undefined,!!move),t/layer.end);
++      drawText(ctx,layer,w*caption.width/100,textFrame(layer,animation,t),t/duration);
 +      ctx.restore();
-+    }
-+    const start=performance.now();
-+    paint(moving && playing ? 0 : 1.35);
-+    const font=caption.style;
-+    void document.fonts.load((font.italic?"italic ":"")+(font.bold?"700 ":"400 ")+"24px "+JSON.stringify(font.font),layer.text)
-+      .then(()=>paint(clock.current)).catch(()=>{});
++    };
++    render.current(clock.current);
++  },[base,caption,animation]);
++
++  const {font,italic,bold}=caption.style;
++  useEffect(()=>{
++    let active=true;
++    function refresh(){if(active) render.current(clock.current);}
++    void document.fonts.load((italic?"italic ":"")+(bold?"700 ":"400 ")+"24px "+JSON.stringify(font),sample)
++      .then(refresh).catch(()=>{});
 +    document.fonts.addEventListener("loadingdone",refresh);
-+    function refresh(){paint(clock.current);}
-+    const stop=moving && playing ? subscribe(now=>paint(((now-start)/1000)%layer.end)) : undefined;
-+    return ()=>{active=false;stop?.();document.fonts.removeEventListener("loadingdone",refresh);};
-+  },[caption,layer,animation,moving,playing,move]);
-+  return <div className="yl-screen">
-+    <div className="yl-film" data-touch={!!move}
++    return ()=>{active=false;document.fonts.removeEventListener("loadingdone",refresh);};
++  },[font,italic,bold]);
++  useEffect(()=>{
++    if (animation==="Без анимации" || !playing) return;
++    const start=performance.now()-clock.current*1000;
++    return subscribe(now=>render.current(((now-start)/1000)%duration));
++  },[playing,animation]);
++  return <canvas ref={ref} width={540} height={960} aria-label="Пример субтитров «Всё начинается с идеи»"/>;
++}
++
++export function StylePreview({caption,insert,showInsert,move}:{
++  caption:CaptionAppearance;insert?:PersonalStyle["insert"];showInsert:boolean;move?:(pos:Position)=>void;
++}) {
++  const frame=useRef<HTMLDivElement>(null);
++  const drag=useRef<{id:number;dx:number;dy:number} | undefined>(undefined);
++  const {playing,toggle}=useSpecimenPlayback();
++  const animated=caption.animation && caption.animation!=="Без анимации";
++  const placement=showInsert ? previewInsert(caption.pos.y,caption.style.size,insert) : undefined;
++  const origin=placement?.pos ?? caption.pos;
++  return <div className="yl-screen" data-running={playing}>
++    <StyleHorizon/>
++    <div className="yl-stage" data-touch={!!move}
 +      onPointerDown={e=>{
-+        if (!move || !e.isPrimary || e.button!==0) return;
-+        const r=e.currentTarget.getBoundingClientRect();
++        if (!move || !frame.current || !e.isPrimary || e.button!==0) return;
++        const r=frame.current.getBoundingClientRect();
 +        drag.current={id:e.pointerId,dx:origin.x-100*(e.clientX-r.left)/r.width,dy:origin.y-100*(e.clientY-r.top)/r.height};
 +        e.currentTarget.setPointerCapture(e.pointerId);
++        e.currentTarget.dataset.dragging="true";
 +      }}
 +      onPointerMove={e=>{
 +        const d=drag.current;
-+        if (!move || d?.id!==e.pointerId) return;
-+        const r=e.currentTarget.getBoundingClientRect();
++        if (!move || !frame.current || d?.id!==e.pointerId) return;
++        const r=frame.current.getBoundingClientRect();
 +        const x=100*(e.clientX-r.left)/r.width+d.dx;
 +        const y=100*(e.clientY-r.top)/r.height+d.dy;
 +        move({x:Math.abs(x-50)<2?50:clamp(Math.round(x),5,95),y:clamp(Math.round(y),7,showInsert?80:93)});
 +      }}
-+      onLostPointerCapture={()=>{drag.current=undefined;}}>
-+      <img className="yl-portrait" src={portrait} draggable="false" alt=""/>
-+      {placement && <img className="yl-example" src={example} alt="Пример вставки" draggable="false"
-+        style={{left:placement.pos.x+"%",top:placement.pos.y+"%",width:placement.width+"%"}}/>}
-+      <canvas ref={ref} width={540} height={960} aria-label="Пример субтитров «Всё начинается с идеи»"/>
++      onLostPointerCapture={e=>{drag.current=undefined;delete e.currentTarget.dataset.dragging;}}>
++      <div className="yl-film" ref={frame}>
++        {placement && <img className="yl-example" src={example} alt="Пример вставки" draggable="false"
++          style={{left:placement.pos.x+"%",top:placement.pos.y+"%",width:placement.width+"%"}}/>}
++        <CaptionSample caption={caption}/>
++      </div>
 +    </div>
-+    {moving && <button className="yl-pause" type="button" onClick={toggle}
++    {animated && <button className="yl-pause" type="button" onClick={toggle}
 +      aria-label={playing?"Остановить анимацию":"Воспроизвести анимацию"}>
 +      {playing?<i className="mp-pause"/>:<Play set="bold" label="" size={18}/>}
 +    </button>}
@@ -22534,10 +22626,10 @@ index 0000000..4ad5c32
 +}
 diff --git a/frontend/src/studio/personal-studio.css b/frontend/src/studio/personal-studio.css
 new file mode 100644
-index 0000000..2e5a57a
+index 0000000..128d7eb
 --- /dev/null
 +++ b/frontend/src/studio/personal-studio.css
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,199 @@
 +.yl-entry {
 +  display:flex; align-items:center; gap:12px; text-align:left; width:100%;
 +  margin-top:8px; padding:10px 15px 10px 12px; min-height:64px;
@@ -22547,7 +22639,12 @@ index 0000000..2e5a57a
 +.yl-entry .yl-swatch {
 +  flex:none; width:44px; height:44px; display:block; text-align:center;
 +  letter-spacing:-1.3px; font-size:23px; line-height:44px;
-+  border-radius:13px; background:#101010; overflow:hidden; text-shadow:0 1px 3px #0007;
++  border-radius:14px; color:white; overflow:hidden; text-shadow:0 1px 4px #300c4a99;
++  background:
++    radial-gradient(95% 55% at 63% 113%,#ffe4c5 0%,#ffb2eb 24%,#ff55ce99 58%,transparent 100%),
++    radial-gradient(130% 120% at 95% 0%,#633bd4 0%,transparent 77%),
++    linear-gradient(160deg,#150c29 8%,#60145f 55%,#e536af 89%);
++  box-shadow:inset 1px 1px 1px #ffdbff80,inset -1px -1px 1px #ffafff9c,0 3px 14px #c333a62b;
 +}
 +.yl-entry>span:nth-child(2) { flex:1; min-width:0; }
 +.yl-entry small,.yl-row small {
@@ -22584,27 +22681,41 @@ index 0000000..2e5a57a
 +}
 +.yl-page .yl-action { color:var(--ms-action-text); }
 +.yl-page>header .yl-action { font-size:15px; font-weight:600; }
++.yl-page:not([data-section=words])>header { background:linear-gradient(#000,#130c32); }
 +.yl-screen {
-+  isolation:isolate; display:grid; place-items:center; position:relative; flex:none; overflow:hidden;
-+  margin:0 var(--ms-gutter) 14px; border-radius:24px;
-+  height:clamp(110px,39%,352px); background:#171717;
++  isolation:isolate; position:relative; flex:none;
++  height:clamp(110px,40%,352px); margin-bottom:8px;
 +}
-+.yl-screen::before {
-+  content:""; position:absolute; z-index:-1; inset:-16%;
-+  background:center 43%/cover url("../editor-kit/studio/assets/portrait.jpg");
-+  filter:blur(26px) brightness(.42) saturate(.72);
++.yl-horizon {
++  position:absolute; inset:0 0 -36px; overflow:hidden; pointer-events:none;
++  background:
++    radial-gradient(ellipse 52% 38% at 56% 51%, #ffd49a 0%, #ff927799 40%,transparent 100%),
++    linear-gradient(#130c32,#452088 16%,#ab36b8 31%,#fc518d 44%,#ffab80 55%,#8c328c 75%,#21153d);
 +}
-+.yl-film { height:100%; min-height:0; aspect-ratio:9/16; position:relative; overflow:hidden; user-select:none; }
-+.yl-film[data-touch=true] { touch-action:none; cursor:move; }
++.yl-horizon svg { position:absolute; inset:0; width:100%; height:100%; }
++.yl-sun {
++  position:absolute; left:56%; top:41%; height:31%; aspect-ratio:1; border-radius:50%;
++  transform:translate(-50%,-50%); background:linear-gradient(#fff5c3,#ffb673);
++  box-shadow:0 0 34px #ffb38980;
++}
++@media (prefers-reduced-motion:no-preference) {
++  .yl-screen[data-running=true] .yl-clouds { animation:yl-drift 19s ease-in-out infinite alternate; }
++  .yl-screen[data-running=false] .yl-clouds { animation:yl-drift 19s ease-in-out infinite alternate paused; }
++}
++@keyframes yl-drift { from {transform:translateX(-16px)} to {transform:translateX(15px)} }
++.yl-stage { position:absolute; inset:0; display:grid; place-items:center; user-select:none; }
++.yl-film { height:100%; min-height:0; aspect-ratio:9/16; position:relative; overflow:hidden; }
++.yl-stage[data-touch=true] { touch-action:none; cursor:move; }
++.yl-stage[data-dragging=true] .yl-film { outline:1px dashed #ffffff70; outline-offset:-1px; }
 +.yl-film>* { position:absolute; width:100%; height:100%; inset:0; object-fit:cover; pointer-events:none; }
 +.yl-film .yl-example { inset:auto; height:auto; aspect-ratio:1.55; transform:translate(-50%,-50%); }
-+.yl-film[data-touch=true] .yl-example { outline:1px solid white; }
++.yl-stage[data-touch=true] .yl-example { outline:1px solid white; }
 +.yl-pause {
-+  display:grid; place-items:center; position:absolute; right:6px; bottom:6px;
++  display:grid; place-items:center; position:absolute; right:var(--ms-gutter); bottom:8px;
 +  height:44px; width:44px; color:white; border-radius:50%; background:#0005;
 +}
 +.yl-content {
-+  flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:none;
++  position:relative; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:none;
 +  border-radius:28px 28px 0 0; background:var(--text-panel);
 +  padding:16px var(--ms-gutter) calc(18px + var(--ms-bottom)); scroll-padding-block:18px;
 +}
@@ -22703,6 +22814,20 @@ index 0000000..2e5a57a
 +  .yl-swatches { gap:3px; }
 +  .yl-swatches button { width:calc((100% - 21px)/8); }
 +  .yl-swatches i,.yl-swatches img { width:27px; height:27px; }
++}
++
++.yl-page[data-section=position] .yl-screen {
++  height:clamp(160px,min(43%,100% - 457px - var(--ms-bottom)),370px);
++}
++.yl-page[data-section=position] .yl-inline {margin-bottom:10px}
++.yl-page[data-section=position] .me-range {margin:4px 0 0}
++.yl-page[data-section=position] .yl-content>p {margin-top:4px}
++
++@media (max-height:740px) {
++  .yl-page[data-section=position] .yl-screen { height:clamp(160px,min(43%,100% - 424px - var(--ms-bottom)),370px); }
++  .yl-page[data-section=position] .yl-content { padding-block:12px calc(10px + var(--ms-bottom)); }
++  .yl-page[data-section=position] .yl-inline { margin-bottom:5px; }
++  .yl-page[data-section=position] .me-range { margin-top:0; }
 +}
 diff --git a/frontend/src/studio/personal-style.ts b/frontend/src/studio/personal-style.ts
 new file mode 100644
@@ -33148,6 +33273,111 @@ index 0000000..197037e
 +        browser=getattr(pw,engine).launch(**({"executable_path":os.environ["CHROMIUM_PATH"]} if engine=="chromium" else {}))
 +        for native in (False,True): verify(browser,sys.argv[1],native)
 +        browser.close()
+diff --git a/frontend/tests/style-position.py b/frontend/tests/style-position.py
+new file mode 100644
+index 0000000..2f856f1
+--- /dev/null
++++ b/frontend/tests/style-position.py
+@@ -0,0 +1,99 @@
++"""One-word playback on a moving, resizable style preview. Serve dist-pages locally.
++CHROMIUM_PATH=/usr/bin/chromium python tests/style-position.py http://127.0.0.1:8236/ chromium
++"""
++import os
++import sys
++from urllib.parse import urlsplit
++from playwright.sync_api import expect, sync_playwright
++
++
++def verify(browser, url):
++    origin = urlsplit(url)
++    assert origin.hostname in ("localhost", "127.0.0.1")
++    page = browser.new_page(viewport={"width": 375, "height": 720}, is_mobile=True,
++                            has_touch=True, reduced_motion="no-preference", service_workers="block")
++    page.set_default_timeout(7000)
++    page.route("**/*", lambda r: r.continue_() if urlsplit(r.request.url).netloc == origin.netloc
++               or r.request.url.startswith(("blob:", "data:")) else r.abort())
++    # Inspect rendered frames. Several fillText calls can belong to one wrapped word.
++    page.add_init_script("""{
++      const ctx = CanvasRenderingContext2D.prototype, clear = ctx.clearRect, fill = ctx.fillText;
++      const preview = el => el.matches('.yl-page[data-section="position"] .yl-film canvas');
++      window.framesDrawn = [];
++      ctx.clearRect = function(...args) {
++        if (preview(this.canvas)) framesDrawn.push({word:""});
++        return clear.apply(this,args);
++      };
++      ctx.fillText = function(text,...args) {
++        if (preview(this.canvas)) {
++          const f = framesDrawn.at(-1), m = this.getTransform();
++          f.word += text; f.x = m.e/this.canvas.width; f.y = m.f/this.canvas.height;
++          f.size = parseFloat(this.font.match(/[\\d.]+px/)[0])/this.canvas.width*100;
++        }
++        return fill.call(this,text,...args);
++      };
++    }""")
++
++    def tap(name):
++        page.get_by_role("button", name=name, exact=True).tap()
++
++    def slider(name):
++        return page.get_by_role("slider", name=name, exact=True)
++
++    def words():
++        return page.evaluate("Array.from(new Set(framesDrawn.map(f=>f.word).filter(Boolean)))")
++
++    page.goto(url)
++    page.locator("#yapme-launch").wait_for(state="detached")
++    tap("Мой стиль")
++    tap("Анимация")
++    tap("Одно слово")
++    tap("Сохранить")
++    tap("Положение текста")
++    page.wait_for_function("framesDrawn.some(f=>f.word)")
++    # A full phrase must never be shown, even on the first frame or a pointer event.
++    assert all(len(w.split()) == 1 for w in words()), words()
++    page.wait_for_function("new Set(framesDrawn.map(f=>f.word).filter(Boolean)).size >= 2")
++    tap("Остановить анимацию")
++    paused = page.evaluate("framesDrawn.at(-1).word")
++    assert paused
++    page.evaluate("framesDrawn.length=0")
++    slider("Размер текста").fill("9")
++    tap("Сбросить")
++    expect(slider("Размер текста")).to_have_value("6.1")
++    slider("Ширина текста").fill("64")
++    slider("Размер текста").fill("7.5")
++    page.wait_for_function("Math.abs(framesDrawn.at(-1)?.size-7.5)<.05")
++    frame = page.evaluate("framesDrawn.at(-1)")
++    box = page.locator(".yl-film").bounding_box()
++    x, y = box["x"]+frame["x"]*box["width"], box["y"]+frame["y"]*box["height"]
++    page.mouse.move(x, y)
++    page.mouse.down()
++    page.mouse.move(x-box["width"]*.08, y-box["height"]*.18, steps=6)
++    page.mouse.up()
++    page.wait_for_function("p=>framesDrawn.at(-1).y<p.y-.12 && framesDrawn.at(-1).x<p.x-.05", arg=frame)
++    assert words() == [paused], (paused, words())
++    expect(slider("Ширина текста")).to_have_value("64")
++    settings = {key:slider(key).input_value() for key in ("По горизонтали","По вертикали","Размер текста","Ширина текста")}
++    tap("Воспроизвести анимацию")
++    page.wait_for_function("word=>framesDrawn.some(f=>f.word && f.word!==word)", arg=paused)
++    tap("Сохранить")
++    page.reload()
++    page.locator("#yapme-launch").wait_for(state="detached")
++    tap("Мой стиль")
++    expect(page.get_by_role("button", name="Анимация")).to_contain_text("Одно слово")
++    tap("Положение текста")
++    for key, value in settings.items():
++        expect(slider(key)).to_have_value(value)
++    page.wait_for_function("new Set(framesDrawn.map(f=>f.word).filter(Boolean)).size >= 2")
++    assert all(len(w.split()) == 1 for w in words()), words()
++    print("OK one-word preview, pause, resize, drag and reload", settings)
++    page.close()
++
++
++if __name__ == "__main__":
++    with sync_playwright() as pw:
++        engine = sys.argv[2] if len(sys.argv)>2 else "chromium"
++        options = {"executable_path":os.environ["CHROMIUM_PATH"]} if engine=="chromium" else {}
++        with getattr(pw, engine).launch(**options) as browser:
++            verify(browser, sys.argv[1])
 diff --git a/frontend/tests/text-templates.py b/frontend/tests/text-templates.py
 new file mode 100644
 index 0000000..7d0efbd
