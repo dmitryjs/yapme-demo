@@ -1,3 +1,7 @@
 [functions.yapme-sync]
 verify_jwt = false
 entrypoint = "./functions/yapme-sync/index.mjs"
+
+[functions.yapme-funnel]
+verify_jwt = false
+entrypoint = "./functions/yapme-funnel/index.mjs"

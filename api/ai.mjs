@@ -17,6 +17,10 @@ const categories = ['fact', 'question', 'reaction', 'point'];
 const gradeBounds = { exposure:.15, warmth:.025, contrast:.08, saturation:.08 };
 const numericDirection = { textScale:[.7,1.4], cameraZoom:[0,35], memes:[0,6], interval:[1,60] };
 const attempts = new Map();
+// Keep only validated numeric scores, grade and style controls for recent
+// revisions. No provider payloads, user briefs, audio or transcripts.
+const revisions = new Map();
+const planDefaults = {max:'openai/gpt-6.3-astra', plus:'google/gemini-3.8-flash'};
 
 function valid(ok) {
   if (!ok) throw Error('Invalid data');
@@ -39,15 +43,29 @@ function tierFor(uid) {
 
 function models(tier) {
   if (tier === 'free') return {};
-  const fallback = tier === 'max' ? 'openai/gpt-6.3-astra' : 'google/gemini-3.8-flash';
+  const fallback = planDefaults[tier];
   const pick = (stage, defaultModel) =>
     (process.env['POLZA_'+tier.toUpperCase()+'_'+stage+'_MODEL']
       ?? process.env['POLZA_'+stage+'_MODEL'] ?? defaultModel).trim();
   const asr = pick('ASR','elevenlabs/scribe-v2');
   const grade = pick('GRADE',fallback);
-  const plan = pick('PLAN',fallback);
+  // A legacy custom planning model was configured for the original Max
+  // pilot. Do not silently grant Plus access to it when tiers are enabled.
+  const plan = tier === 'plus'
+    ? (process.env.POLZA_PLUS_PLAN_MODEL ?? (process.env.POLZA_PLAN_MODEL?.trim() === '' ? '' : fallback)).trim()
+    : pick('PLAN',fallback);
   const chat = m => /^[A-Za-z0-9_.-]{1,24}\/[A-Za-z0-9_.-]{1,65}$/.test(m) ? m : '';
   return { asr:['elevenlabs/scribe-v2','openai/whisper-1'].includes(asr) ? asr : '', grade:chat(grade), plan:chat(plan) };
+}
+
+function planOptions(tier, supported) {
+  if (!supported.plan) return [];
+  const allowed = [supported.plan];
+  if (tier === 'max') {
+    const plus = models('plus').plan;
+    if (plus && plus !== supported.plan) allowed.push(plus);
+  }
+  return allowed;
 }
 
 function objectSchema(properties) {
@@ -135,7 +153,12 @@ function decode(action, model, input, result) {
     valid(words.length);
     return {words,model};
   }
-  const data = JSON.parse(result.choices[0].message.content);
+  const raw = result.choices[0].message.content;
+  // Some OpenAI-compatible endpoints wrap even a schema result in one
+  // Markdown fence. Accept that wrapper only, then validate each value.
+  const content = typeof raw === 'string' ? raw.trim() : '';
+  const fenced = /^`{3}(?:json)?\s*([\s\S]*?)\s*`{3}$/i.exec(content);
+  const data = JSON.parse(fenced ? fenced[1] : content);
   if (action === 'grade') {
     const adjustments = {};
     for (const [name,n] of Object.entries(gradeBounds)) {
@@ -149,7 +172,9 @@ function decode(action, model, input, result) {
   for (const name of categories) {
     valid(Array.isArray(data[name]));
     for (const i of data[name]) {
-      valid(Number.isInteger(i) && input.cues[i]?.trim() && !scores[i].relevance && ++count<=80);
+      valid(Number.isInteger(i) && input.cues[i]?.trim());
+      // A fact may also be a key point. Limit distinct cues, not labels.
+      if (!scores[i].relevance) valid(++count<=80);
       scores[i][name] = scores[i].relevance = 1;
     }
   }
@@ -193,7 +218,7 @@ export default async function handler(req,res) {
     res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');
     if (req.method === 'OPTIONS') return res.status(204).end();
   }
-  const fail = status => res.status(status).json({error:'unavailable'});
+  const fail = (status,error='unavailable') => res.status(status).json({error});
   if (req.method !== 'POST') return fail(405);
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') return fail(415);
   if (Number(req.headers['content-length'])>3500000) return fail(413);
@@ -211,10 +236,24 @@ export default async function handler(req,res) {
   const enabled = !!key && Number.isSafeInteger(uid) && uid>0 && tier !== 'free'
     && /^[1-9]\d{0,2}$/.test(limit);
   const supported = models(tier);
-  if (action==='status') return res.status(200).json(Object.fromEntries(stages.map(s => [s,enabled && !!supported[s]])));
+  const allowed = enabled ? planOptions(tier,supported) : [];
+  if (action==='status') {
+    const status = Object.fromEntries(stages.map(s => [s,enabled && !!supported[s]]));
+    if (input.includePlanModels === true) {
+      status.planModels = allowed;
+      if (tier === 'max' && allowed.length && supported.plan !== models('plus').plan)
+        status.maxPlanModel = supported.plan;
+    }
+    return res.status(200).json(status);
+  }
   if (!enabled || !stages.includes(action) || !supported[action]) return fail(403);
+  let model = supported[action];
+  if (action === 'plan' && Object.hasOwn(input,'model')) {
+    if (!allowed.includes(input.model)) return fail(403);
+    model = input.model;
+  }
   let request;
-  try { request = prepare(action,supported[action],input); }
+  try { request = prepare(action,model,input); }
   catch { return fail(400); }
 
   // Best effort within a warm Vercel instance. Multiple instances do not
@@ -222,13 +261,26 @@ export default async function handler(req,res) {
   const body = JSON.stringify(request.body);
   const hash = createHash('sha256').update(uid+'\0'+action+'\0'+body).digest('hex');
   const now = Date.now();
-  for (const [k,at] of attempts) if (now-at>=86400000) attempts.delete(k);
+  for (const [k,at] of attempts) if (now-at>=86400000) {
+    attempts.delete(k);
+    revisions.delete(k);
+  }
   const requestId = uid + ":" + hash;
   const used = [...attempts.keys()].filter(k => k.startsWith(uid + ":")).length;
-  if (attempts.has(requestId) || used>=Number(limit)) return fail(429);
+  // The key covers the verified owner and the complete generated request,
+  // including model, prompt, style, text and brief. Any revision gets its
+  // own request. Reopening a recent edit reuses its result without charging.
+  if (revisions.has(requestId)) return res.status(200).json(revisions.get(requestId));
+  if (attempts.has(requestId)) return fail(429, 'repeat');
+  if (used>=Number(limit)) return fail(429, 'limit');
   attempts.set(requestId,now);
   try {
     const result = await invoke(request.path,body,key);
-    return res.status(200).json(decode(action,supported[action],input,result));
+    const output = decode(action,model,input,result);
+    if (action === 'plan' || action === 'grade') {
+      if (revisions.size>=32) revisions.delete(revisions.keys().next().value);
+      revisions.set(requestId,output);
+    }
+    return res.status(200).json(output);
   } catch { return fail(502); }
 }

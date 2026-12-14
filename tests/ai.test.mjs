@@ -122,3 +122,71 @@ test('Solo Max by default, explicit server-side tiers, no client upgrade', async
   assert.equal((await run(102)).code,403);
   assert.deepEqual(seen,['openai/gpt-6.3-astra','google/gemini-3.8-flash','openai/custom-test']);
 });
+
+test('Plan selector is opt-in and follows server tier configuration',async t=>{
+  const orig=process.env;
+  t.after(()=>{process.env=orig;});
+  process.env={TELEGRAM_BOT_ID:bot,POLZA_API_KEY:'fixture',POLZA_MODE:'tiers',
+    POLZA_TIERS_JSON:'{"302":"plus","303":"max"}'};
+  const noCalls=t.mock.method(globalThis,'fetch',async()=>{throw Error('Network disabled');});
+  const plus='google/gemini-3.8-flash', max='openai/gpt-6.3-astra';
+  const base={asr:true,grade:true,plan:true};
+  const status=async id=>(await call('status',{includePlanModels:true,tier:'max',planModels:['injected']},launch(id))).data;
+  assert.deepEqual((await call('status',{},launch(303))).data,base);
+  assert.deepEqual(await status(301),{asr:false,grade:false,plan:false,planModels:[]});
+  assert.deepEqual(await status(302),{...base,planModels:[plus]});
+  assert.deepEqual(await status(303),{...base,planModels:[max,plus],maxPlanModel:max});
+  process.env.POLZA_PLAN_MODEL='openai/legacy';
+  assert.deepEqual(await status(302),{...base,planModels:[plus]});
+  assert.deepEqual(await status(303),{...base,planModels:['openai/legacy',plus],maxPlanModel:'openai/legacy'});
+  process.env.POLZA_MAX_PLAN_MODEL=plus;
+  assert.deepEqual(await status(303),{...base,planModels:[plus]});
+  process.env.POLZA_PLUS_PLAN_MODEL='google/custom';
+  assert.deepEqual(await status(302),{...base,planModels:['google/custom']});
+  assert.deepEqual(await status(303),{...base,planModels:[plus,'google/custom'],maxPlanModel:plus});
+  process.env.POLZA_MAX_PLAN_MODEL='';
+  assert.deepEqual(await status(303),{...base,plan:false,planModels:[]});
+  process.env.POLZA_API_KEY='';
+  assert.deepEqual(await status(302),{asr:false,grade:false,plan:false,planModels:[]});
+  assert.equal(noCalls.mock.callCount(),0);
+});
+
+test('Model, brief and user isolate plan revisions, exact cached retries do not charge',async t=>{
+  const orig=process.env;
+  t.after(()=>{process.env=orig;});
+  process.env={TELEGRAM_BOT_ID:bot,POLZA_API_KEY:'fixture',POLZA_MODE:'tiers',POLZA_DAILY_CALLS:'3',
+    POLZA_TIERS_JSON:'{"402":"plus","403":"max","404":"plus"}'};
+  const plus='google/gemini-3.8-flash', max='openai/gpt-6.3-astra';
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    const payload=JSON.parse(options.body);
+    calls.push({model:payload.model,brief:JSON.parse(payload.messages[1].content).brief});
+    const result={fact:[0],question:[],reaction:[],point:[0],direction:{textColor:'#ffffff',facts:true}};
+    const content='\x60\x60\x60json\n'+JSON.stringify(result)+'\n\x60\x60\x60';
+    return Response.json({choices:[{message:{content}}]});
+  });
+  const plan=(id,model,brief='Белые буквы')=>call('plan',{style:'facts',cues:['Привет'],brief,tier:'max',
+    ...(model===undefined?{}:{model})},launch(id));
+  assert.equal((await plan(401,plus)).code,403);
+  assert.equal((await plan(402,max)).code,403);
+  for (const model of ['unknown/model','',null,[plus],{model:plus},'__proto__',plus+' '])
+    assert.equal((await plan(403,model)).code,403);
+  assert.equal(calls.length,0);
+  const automatic=await plan(403);
+  assert.equal(automatic.data.model,max);
+  assert.equal(automatic.data.scores[0].point,1);
+  assert.equal(automatic.data.scores[0].fact,1);
+  assert.deepEqual((await plan(403,max)).data,automatic.data);
+  assert.equal((await plan(403,plus)).data.model,plus);
+  assert.equal((await plan(403,plus,'Синие буквы')).code,200);
+  assert.equal((await plan(403,plus,'Золотые буквы')).code,429);
+  assert.equal((await plan(403,plus,'Синие буквы')).code,200);
+  assert.equal((await plan(402,plus)).code,200);
+  assert.equal((await plan(404)).code,200);
+  assert.deepEqual(calls,[
+    {model:max,brief:'Белые буквы'},{model:plus,brief:'Белые буквы'},
+    {model:plus,brief:'Синие буквы'},{model:plus,brief:'Белые буквы'},{model:plus,brief:'Белые буквы'},
+  ]);
+  process.env.POLZA_TIERS_JSON='{"403":"plus"}';
+  assert.equal((await plan(403,max)).code,403);
+});

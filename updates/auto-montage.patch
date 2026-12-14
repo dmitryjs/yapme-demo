@@ -3638,14 +3638,16 @@ index a288949..6c2da7a 100644
    (await readdir("licenses")).map(
      async (f) => f + "\n" + (await readFile(resolve("licenses", f), "utf8")),
 diff --git a/frontend/src/editor-kit/studio/assets/heading.svg b/frontend/src/editor-kit/studio/assets/heading.svg
-index 903092c..c67ef65 100644
+index 903092c..7362cd5 100644
 --- a/frontend/src/editor-kit/studio/assets/heading.svg
 +++ b/frontend/src/editor-kit/studio/assets/heading.svg
-@@ -1 +1,19 @@
+@@ -1 +1,21 @@
 -<svg xmlns="http://www.w3.org/2000/svg" width="309" height="60" viewBox="0 0 309 60"><path fill="white" transform="translate(0.000 53) scale(0.05 -0.05)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/><path fill="white" transform="translate(16.656 53) scale(0.05 -0.05)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/><path fill="white" transform="translate(40.109 53) scale(0.05 -0.05)" d="M201 131C201 99 188 83 163 83C137 83 124 99 124 131V692C124 723 137 739 163 739C191 739 201 724 201 692V546H285V692C285 785 244 832 163 832C74 832 30 785 30 690V130C30 37 74 -9 163 -9C248 -9 285 36 285 132V302H201Z"/><path fill="white" transform="translate(55.609 53) scale(0.05 -0.05)" d="M421 0V823H295C255 453 238 330 225 215C212 332 196 451 156 823H33V0H118V240C118 348 117 454 114 562L186 0H266C303 291 321 427 340 562C337 454 336 348 336 240V0Z"/><path fill="white" transform="translate(78.312 53) scale(0.05 -0.05)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/><path fill="white" transform="translate(94.406 53) scale(0.05 -0.05)" d="M298 0V823H206V465H128V823H36V0H128V373H206V0Z"/><path fill="white" transform="translate(111.062 53) scale(0.05 -0.05)" d="M188 0V730H274V823H10V730H96V0Z"/><path fill="white" transform="translate(125.219 53) scale(0.05 -0.05)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/><path fill="white" transform="translate(141.875 53) scale(0.05 -0.05)" d="M218 536C218 499 201 481 167 481H128V730H166C203 730 218 712 218 675ZM128 0V391H167C264 391 309 435 309 539V674C309 778 266 823 166 823H36V0Z"/><path fill="white" transform="translate(157.625 53) scale(0.05 -0.05)" d="M328 823H238L175 441L109 823H8L135 256L115 152C105 99 74 92 23 92H13V0H23C147 0 179 24 199 132Z"/><path fill="white" transform="translate(174.422 53) scale(0.05 -0.05)" d="M263 0V92H128V373H215V466H128V730H258V823H36V0Z"/><path fill="white" transform="translate(188.469 53) scale(0.05 -0.05)" d="M188 0V730H274V823H10V730H96V0Z"/><path fill="white" transform="translate(209.422 53) scale(0.05 -0.05)" d="M196 131C196 100 185 83 156 83C131 83 118 99 118 131V292H25V130C25 46 68 -9 156 -9C245 -9 286 47 286 131V330C286 382 266 408 231 419C267 435 284 460 284 507V689C284 790 245 832 156 832C68 832 27 790 27 690V545H118V691C118 724 128 739 156 739C185 739 195 724 195 691V511C195 480 188 463 160 463H115V376H156C187 376 196 360 196 328Z"/><path fill="white" transform="translate(224.312 53) scale(0.05 -0.05)" d="M325 0 224 823H117L10 0H100C105 43 109 84 116 127H217L232 0ZM125 212C141 333 155 458 167 586C179 458 192 337 207 212Z"/><path fill="white" transform="translate(247.953 53) scale(0.05 -0.05)" d="M188 0V730H274V823H10V730H96V0Z"/><path fill="white" transform="translate(262.109 53) scale(0.05 -0.05)" d="M263 0V92H128V373H215V466H128V730H258V823H36V0Z"/><path fill="white" transform="translate(276.156 53) scale(0.05 -0.05)" d="M35 823V0H166C264 0 309 45 309 149V317C309 421 265 465 167 465H128V730H262V823ZM218 148C218 110 201 92 166 92H128V375H167C201 375 218 357 218 321Z"/><path fill="white" transform="translate(291.656 53) scale(0.05 -0.05)" d="M117 0 165 370H204V0H296V823H169C71 823 24 783 24 675V508C24 445 40 410 77 389L16 0ZM117 675C117 714 132 730 169 730H204V454H168C125 454 117 481 117 526Z"/></svg>
 \ No newline at end of file
-+<svg xmlns="http://www.w3.org/2000/svg" width="325" height="68" viewBox="0 0 5384 1140" fill="white" fill-rule="evenodd">
++<svg xmlns="http://www.w3.org/2000/svg" width="325" height="60" viewBox="-814 0 6198 1140" fill="white" fill-rule="evenodd">
 +<g transform="translate(0 975) scale(1 -1)">
++  <path transform="translate(-814 0)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/>
++  <path transform="translate(-480 0)" d="M124 0 213 528V0H298V823H191L119 304V823H35V0Z"/>
 +  <path transform="translate(0 0)" d="M421 0V823H295C255 453 238 330 225 215C212 332 196 451 156 823H33V0H118V240C118 348 117 454 114 562L186 0H266C303 291 321 427 340 562C337 454 336 348 336 240V0Z"/>
 +  <path transform="translate(454 0)" d="M30 131C30 38 74 -9 161 -9C249 -9 293 38 293 131V692C293 785 249 832 161 832C74 832 30 785 30 692ZM201 131C201 99 188 83 161 83C135 83 122 99 122 131V692C122 723 135 739 161 739C188 739 201 723 201 692Z"/>
 +  <path transform="translate(777 0)" d="M298 0V823H206V465H128V823H36V0H128V373H206V0Z"/>
@@ -3664,7 +3666,7 @@ index 903092c..c67ef65 100644
 +</g>
 +</svg>
 diff --git a/frontend/src/editor-kit/studio/components.tsx b/frontend/src/editor-kit/studio/components.tsx
-index 0a96413..08aa7eb 100644
+index 0a96413..274cb36 100644
 --- a/frontend/src/editor-kit/studio/components.tsx
 +++ b/frontend/src/editor-kit/studio/components.tsx
 @@ -21,7 +21,10 @@ export type StudioTab = "Студия" | "Библиотека" | "Профил
@@ -3689,7 +3691,7 @@ index 0a96413..08aa7eb 100644
 -            width="309"
 -            height="60"
 -          />
-+          <img src={heading} alt="Монтаж и цветокор" width="325" height="68" />
++          <img src={heading} alt="ИИ монтаж и цветокор" width="325" height="60" />
          </h1>
 -        <p>
 -          Загрузи запись. ИИ уберёт паузы и дубли,
@@ -3819,6 +3821,79 @@ index 25865b0..afb5f08 100644
    font-family: var(--ms-font);
    color: var(--ms-text);
    color-scheme: dark;
+diff --git a/frontend/src/studio/ChatComposer.tsx b/frontend/src/studio/ChatComposer.tsx
+new file mode 100644
+index 0000000..ffd4c1c
+--- /dev/null
++++ b/frontend/src/studio/ChatComposer.tsx
+@@ -0,0 +1,67 @@
++import { useRef } from "react";
++import { ChevronDown } from "react-iconly";
++import { ReferenceInput, type ReferenceSample } from "./ReferenceInput";
++import { describeModel, instructions, summary, supportedLocally } from "./chat-plan";
++import type { Brief } from "./montage-brief";
++import type { Rules } from "./model";
++import "./chat.css";
++
++type Props = {
++  draft: string; setDraft:(text:string)=>void;
++  turns: string[]; editHistory:()=>void;
++  sample?: ReferenceSample; setSample:(sample?:ReferenceSample)=>void;
++  selected:string; select:(id:string)=>void; models:string[];
++  busy:boolean; reading:(busy:boolean)=>void; rules: Rules; brief: Brief;
++  reply?:string; sharing: string; refining: boolean;
++};
++
++const examples = [
++  ["По слову", "Крупные белые субтитры по одному слову, плавные приближения"],
++  ["Динамично", "Динамичный монтаж, выдели цифры"],
++  ["Спокойно", "Спокойный монтаж без зумов, субтитры снизу, без мемов"],
++];
++
++export function ChatComposer(p:Props) {
++  const box = useRef<HTMLTextAreaElement>(null);
++  const remaining = 600 - (p.turns.length ? p.turns.join(".\n").length + 2 : 0);
++  const d = instructions(p.brief);
++  const incomplete = p.draft.trim() && !p.selected && !supportedLocally(p.draft);
++  return <section className="yc-compose">
++    {p.turns.length > 0 && <div className="yc-history">
++      {p.turns.map((turn,i)=><p key={i}>{turn}</p>)}
++      {p.reply && <div>{p.reply}</div>}
++      <button disabled={p.busy} onClick={() => {p.editHistory(); box.current?.focus();}}>Изменить задание</button>
++    </div>}
++    <label htmlFor="yc-request">{p.refining ? "Что изменить в ролике?" : "Как смонтировать ролик?"}</label>
++    <div className="yc-field">
++      <textarea id="yc-request" ref={box} rows={3} value={p.draft} maxLength={Math.max(0,remaining)}
++        disabled={p.busy || remaining <= 0}
++        placeholder={remaining <= 0 ? "Измени предыдущее задание" : p.refining ? "Например, убери зумы и сделай текст крупнее" : "Опиши темп, зумы и стиль субтитров"}
++        onChange={e=>p.setDraft(e.target.value)}/>
++      <div className="yc-tools">
++        {p.models.length > 0 ? <label className="yc-model">
++          <span>{p.selected ? describeModel(p.selected) : "Модель · На устройстве"}</span><ChevronDown set="bold" label="" size={16}/>
++          <select aria-label="Модель монтажа" disabled={p.busy} value={p.selected} onChange={e=>p.select(e.target.value)}>
++            <option value="">На устройстве</option>
++            {p.models.map(id=><option key={id} value={id}>{describeModel(id)}</option>)}
++          </select>
++        </label> : <span>На устройстве</span>}
++        <span>{p.draft.length} / {Math.max(0,remaining)}</span>
++      </div>
++    </div>
++    {!p.draft && !p.refining && <div className="yc-examples">
++      {examples.map(([name,text])=><button key={name} disabled={p.busy} onClick={()=>p.setDraft(text)}>{name}</button>)}
++    </div>}
++    <ReferenceInput busy={p.busy} value={p.sample} change={p.setSample} onBusy={p.reading}/>
++    {p.sample && <p className="yc-hint">Берём выбранное из первых 30 секунд референса</p>}
++    {p.selected && <p className="yc-hint">В Polza.ai отправим {p.sharing}</p>}
++    {(p.brief.text || p.sample) && <div className="yc-plan" aria-live="polite">
++      <b>{incomplete ? "Уточни запрос" : p.selected ? "Предварительный план" : "План монтажа"}</b>
++      <p>{incomplete ? "Попробуй «убери паузы, добавь зум 10% и жёлтые субтитры»" : summary(d,p.rules)}</p>
++      {!incomplete && (p.rules.captions && d.textColor || d.accentColor) && <div className="yc-colors">
++        {p.rules.captions && d.textColor && <span><i style={{background:d.textColor}}/>Текст</span>}
++        {d.accentColor && <span><i style={{background:d.accentColor}}/>Акценты</span>}
++      </div>}
++    </div>}
++  </section>;
++}
 diff --git a/frontend/src/studio/DeviceImport.tsx b/frontend/src/studio/DeviceImport.tsx
 new file mode 100644
 index 0000000..9e41016
@@ -3901,11 +3976,12 @@ index 0000000..9e41016
 +  </div>;
 +}
 diff --git a/frontend/src/studio/Editor.tsx b/frontend/src/studio/Editor.tsx
-index e3563c9..44c9464 100644
+index e3563c9..b23a515 100644
 --- a/frontend/src/studio/Editor.tsx
 +++ b/frontend/src/studio/Editor.tsx
-@@ -1,23 +1,20 @@
+@@ -1,23 +1,21 @@
 -import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
++import { track } from "./analytics";
 +import { titleFonts } from "./title-art";
 +import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
  import {
@@ -3934,7 +4010,7 @@ index e3563c9..44c9464 100644
    time,
    total,
    uid,
-@@ -25,6 +22,8 @@ import {
+@@ -25,6 +23,8 @@ import {
    type Project,
  } from "./model";
  import {
@@ -3943,7 +4019,7 @@ index e3563c9..44c9464 100644
    duplicateClip,
    importCaptions,
    layerRange,
-@@ -33,24 +32,36 @@ import {
+@@ -33,24 +33,36 @@ import {
    removeClip,
    sequence,
    splitCaption,
@@ -3982,7 +4058,7 @@ index e3563c9..44c9464 100644
  import { renderFile } from "./render";
  import demoURL from "./assets/demo.mp4";
  import sampleURL from "./assets/studio-sample.mp4";
-@@ -61,41 +72,48 @@ import expandIcon from "./assets/editor/expand.svg";
+@@ -61,41 +73,48 @@ import expandIcon from "./assets/editor/expand.svg";
  import clipIcon from "./assets/editor/clip.svg";
  import captionsIcon from "./assets/editor/captions.svg";
  import "./montage.css";
@@ -4042,7 +4118,7 @@ index e3563c9..44c9464 100644
    base: Edit;
    id: string | null;
    pointer: number;
-@@ -105,35 +123,48 @@ type Gesture = {
+@@ -105,35 +124,48 @@ type Gesture = {
  export function Editor({
    p,
    update,
@@ -4104,7 +4180,7 @@ index e3563c9..44c9464 100644
      [expanded, setExpanded] = useState(false);
    const [draft, setDraft] = useState<Edit | null>(null),
      [past, setPast] = useState<Edit[]>([]),
-@@ -143,9 +174,18 @@ export function Editor({
+@@ -143,9 +175,18 @@ export function Editor({
      ),
      [ready, setReady] = useState(0),
      [error, setError] = useState("");
@@ -4124,7 +4200,7 @@ index e3563c9..44c9464 100644
    const [serverJob, setServerJob] = useState<api.Job | null>(runningJob);
    const [speechStart, setSpeechStart] = useState(
      initial === "text" && !p.demo && !p.engine && p.rules.captions,
-@@ -155,21 +195,46 @@ export function Editor({
+@@ -155,21 +196,46 @@ export function Editor({
      canvas = useRef<HTMLCanvasElement>(null),
      bed = useRef<HTMLAudioElement>(null);
    const overlayInput = useRef<HTMLInputElement>(null),
@@ -4174,7 +4250,7 @@ index e3563c9..44c9464 100644
    const nextCue =
      layer?.kind === "caption"
        ? layers
-@@ -183,13 +248,142 @@ export function Editor({
+@@ -183,13 +249,142 @@ export function Editor({
            .sort((a, b) => a.start - b.start)[0]
        : undefined;
    const [assetVersion, assetsReady] = useState(0);
@@ -4207,8 +4283,7 @@ index e3563c9..44c9464 100644
    }
    function seek(t: number) {
 +    const target = clamp(t, 0, limit);
-     pause();
--    setPos(clamp(t, 0, limit));
++    pause();
 +    setPos(target);
 +    positionVideo(pausedSource(target));
 +  }
@@ -4281,7 +4356,8 @@ index e3563c9..44c9464 100644
 +  }
 +  async function repairPreview() {
 +    if (!p.file || conversion.current) return;
-+    pause();
+     pause();
+-    setPos(clamp(t, 0, limit));
 +    const ctrl = new AbortController();
 +    conversion.current = ctrl;
 +    setMediaIssue("");
@@ -4319,7 +4395,7 @@ index e3563c9..44c9464 100644
    }
    function commit(next: Edit) {
      setDraft(null);
-@@ -202,6 +396,7 @@ export function Editor({
+@@ -202,6 +397,7 @@ export function Editor({
      setPos((t) => Math.min(t, total(next.clips)));
    }
    function undo() {
@@ -4327,7 +4403,7 @@ index e3563c9..44c9464 100644
      if (!past.length) return;
      setFuture((a) => [p.edit, ...a]);
      setPast(past.slice(0, -1));
-@@ -211,6 +406,7 @@ export function Editor({
+@@ -211,6 +407,7 @@ export function Editor({
      pause();
    }
    function redo() {
@@ -4335,7 +4411,7 @@ index e3563c9..44c9464 100644
      if (!future.length) return;
      setPast((a) => [...a, p.edit]);
      setFuture(future.slice(1));
-@@ -219,18 +415,82 @@ export function Editor({
+@@ -219,18 +416,82 @@ export function Editor({
      setOutput(null);
      pause();
    }
@@ -4418,7 +4494,7 @@ index e3563c9..44c9464 100644
      if (panel) {
        closePanel();
        return;
-@@ -239,54 +499,43 @@ export function Editor({
+@@ -239,54 +500,43 @@ export function Editor({
        setExpanded(false);
        return;
      }
@@ -4494,7 +4570,7 @@ index e3563c9..44c9464 100644
        })
        .catch(() => {
          if (on) setError("Не удалось открыть один из слоёв.");
-@@ -336,29 +585,70 @@ export function Editor({
+@@ -336,29 +586,70 @@ export function Editor({
    useEffect(() => {
      setPos((v) => Math.min(v, limit));
    }, [limit]);
@@ -4579,7 +4655,7 @@ index e3563c9..44c9464 100644
    // Draw the decoded overlay frame after a paused seek completes.
    useEffect(() => {
      const nodes = layers
-@@ -369,81 +659,58 @@ export function Editor({
+@@ -369,81 +660,58 @@ export function Editor({
      return () => nodes.forEach((n) => n.removeEventListener("seeked", paint));
    }, [layers, assetVersion, assets]);
    useEffect(() => {
@@ -4702,7 +4778,7 @@ index e3563c9..44c9464 100644
    }
    function addText(caption: boolean) {
      const start = Math.min(pos, Math.max(0, limit - 0.15)),
-@@ -451,6 +718,7 @@ export function Editor({
+@@ -451,6 +719,7 @@ export function Editor({
      const l = caption
        ? {
            ...makeLayer("caption", a.source, Math.min(a.clip.end, a.source + 3)),
@@ -4710,7 +4786,7 @@ index e3563c9..44c9464 100644
            anchor: a.clip.id,
            text: "Новая реплика",
          }
-@@ -467,6 +735,65 @@ export function Editor({
+@@ -467,6 +736,65 @@ export function Editor({
          layers.map((l) => (l.id === layer.id ? { ...l, ...patch } : l)),
        );
    }
@@ -4776,7 +4852,7 @@ index e3563c9..44c9464 100644
    function copyLayer() {
      if (!layer) return;
      const l = {
-@@ -483,64 +810,60 @@ export function Editor({
+@@ -483,64 +811,60 @@ export function Editor({
    function removeLayer() {
      if (!layer) return;
      changeLayers(layers.filter((x) => x.id !== layer.id));
@@ -4887,7 +4963,7 @@ index e3563c9..44c9464 100644
      if (file.size > 35e6) {
        setError("Аудиофайл должен быть меньше 35 МБ.");
        return;
-@@ -556,95 +879,123 @@ export function Editor({
+@@ -556,95 +880,123 @@ export function Editor({
          },
          new AbortController().signal,
        );
@@ -5080,16 +5156,22 @@ index e3563c9..44c9464 100644
    }
    function recordCase(n: Correction, next?: Edit) {
      if (next) {
-@@ -675,7 +1026,7 @@ export function Editor({
+@@ -675,11 +1027,11 @@ export function Editor({
        )
        .then(async () => {
          if (!alive) return;
 -        const blob = await api.output(serverJob.id);
+-        if (alive) setOutput({ blob, ext: "mp4" });
 +        const blob = await api.output(serverJob.id, ctrl.signal);
-         if (alive) setOutput({ blob, ext: "mp4" });
++        if (alive) { track("export_done"); setOutput({ blob, ext: "mp4" }); }
        })
        .catch((e) => {
-@@ -689,7 +1040,7 @@ export function Editor({
+-        if (alive) setError(e.message);
++        if (alive) { track("export_error"); setError(e.message); }
+       })
+       .finally(() => {
+         if (alive) setProgress(null);
+@@ -689,7 +1041,7 @@ export function Editor({
        ctrl.abort();
      };
    }, [serverJob?.id, panel]);
@@ -5098,27 +5180,37 @@ index e3563c9..44c9464 100644
      if (!source || controller.current) return;
      const ctrl = new AbortController();
      controller.current = ctrl;
-@@ -697,7 +1048,8 @@ export function Editor({
+@@ -697,7 +1049,9 @@ export function Editor({
      setProgress(0);
      setError("");
      setOutput(null);
 -    const next = { ...p.edit, look: "Оригинал" as const, gradePlan: plan };
++    track("export_start");
 +    const next = { ...p.edit, exportSettings: format };
 +    setServerJob(null);
      try {
        if (p.remote) {
          const revised = { ...p, edit: next, updated: Date.now() };
-@@ -723,8 +1075,7 @@ export function Editor({
+@@ -723,13 +1077,15 @@ export function Editor({
          ctrl.signal,
        );
        if (!ctrl.signal.aborted && active.current) {
 -        if (plan || p.edit.gradePlan || p.edit.look !== "Оригинал")
 -          commit(next);
 +        if (p.edit.exportSettings !== format) commit(next);
++        track("export_done");
          setOutput(result);
        }
      } catch (e) {
-@@ -738,6 +1089,11 @@ export function Editor({
+-      if (!ctrl.signal.aborted && active.current)
++      if (!ctrl.signal.aborted && active.current) {
++        track("export_error");
+         setError((e as Error).message);
++      }
+       setProgress(null);
+     } finally {
+       controller.current = null;
+@@ -738,6 +1094,11 @@ export function Editor({
    }
    useEffect(() => {
      function keyboard(e: KeyboardEvent) {
@@ -5130,7 +5222,7 @@ index e3563c9..44c9464 100644
        if (
          panel ||
          /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(
-@@ -751,104 +1107,294 @@ export function Editor({
+@@ -751,104 +1112,294 @@ export function Editor({
          else undo();
        } else if (e.code === "Space") {
          e.preventDefault();
@@ -5465,7 +5557,7 @@ index e3563c9..44c9464 100644
              poster={p.poster}
              duration={p.duration}
              select={choose}
-@@ -861,7 +1407,9 @@ export function Editor({
+@@ -861,7 +1412,9 @@ export function Editor({
              audio={() => open("audio")}
              selectLayer={(id) => {
                const l = layers.find((x) => x.id === id);
@@ -5476,7 +5568,7 @@ index e3563c9..44c9464 100644
              }}
              begin={pause}
              draft={(e, cursor) => {
-@@ -873,29 +1421,59 @@ export function Editor({
+@@ -873,29 +1426,59 @@ export function Editor({
                else setDraft(null);
              }}
            />
@@ -5546,7 +5638,7 @@ index e3563c9..44c9464 100644
          </div>
        )}
        {!panel && errors}
-@@ -904,11 +1482,11 @@ export function Editor({
+@@ -904,11 +1487,11 @@ export function Editor({
          ref={overlayInput}
          type="file"
          aria-label="Файл наложения"
@@ -5560,7 +5652,7 @@ index e3563c9..44c9464 100644
          }}
        />
        <input
-@@ -920,11 +1498,19 @@ export function Editor({
+@@ -920,11 +1503,19 @@ export function Editor({
          onChange={(e) => {
            const f = e.target.files?.[0];
            e.target.value = "";
@@ -5583,7 +5675,7 @@ index e3563c9..44c9464 100644
            title={
              panel === "layer" && layer
                ? {
-@@ -937,137 +1523,8 @@ export function Editor({
+@@ -937,137 +1528,8 @@ export function Editor({
            }
            close={closePanel}
          >
@@ -5721,7 +5813,7 @@ index e3563c9..44c9464 100644
                {p.words?.length && !layers.some((l) => l.kind === "caption") ? (
                  <button
                    className="me-secondary"
-@@ -1077,6 +1534,7 @@ export function Editor({
+@@ -1077,6 +1539,7 @@ export function Editor({
                  </button>
                ) : null}
                <CaptionsPanel
@@ -5729,7 +5821,7 @@ index e3563c9..44c9464 100644
                  layers={layers}
                  pick={showLayer}
                  add={() => addText(true)}
-@@ -1097,98 +1555,68 @@ export function Editor({
+@@ -1097,98 +1560,68 @@ export function Editor({
                />
              </>
            )}
@@ -5861,7 +5953,7 @@ index e3563c9..44c9464 100644
                    <Range
                      title="Начать с позиции файла, с"
                      min={0}
-@@ -1196,7 +1624,7 @@ export function Editor({
+@@ -1196,7 +1629,7 @@ export function Editor({
                      step={0.1}
                      value={edit.sound.offset ?? 0}
                      set={(offset) =>
@@ -5870,7 +5962,7 @@ index e3563c9..44c9464 100644
                      }
                    />
                    <Range
-@@ -1206,7 +1634,7 @@ export function Editor({
+@@ -1206,7 +1639,7 @@ export function Editor({
                      step={0.1}
                      value={Math.min(limit, edit.sound.length ?? limit)}
                      set={(length) =>
@@ -5879,7 +5971,7 @@ index e3563c9..44c9464 100644
                      }
                    />
                    <Range
-@@ -1215,7 +1643,7 @@ export function Editor({
+@@ -1215,7 +1648,7 @@ export function Editor({
                      max={100}
                      value={Math.round(edit.sound.volume * 100)}
                      set={(v) =>
@@ -5888,7 +5980,7 @@ index e3563c9..44c9464 100644
                          ...edit,
                          sound: { ...edit.sound!, volume: v / 100 },
                        })
-@@ -1228,15 +1656,9 @@ export function Editor({
+@@ -1228,15 +1661,9 @@ export function Editor({
                      step={0.05}
                      value={edit.sound.start}
                      set={(start) =>
@@ -5905,7 +5997,7 @@ index e3563c9..44c9464 100644
                  </>
                )}
              </>
-@@ -1302,20 +1724,31 @@ export function Editor({
+@@ -1302,20 +1729,32 @@ export function Editor({
                listen={() => {
                  const s = sequence(clips).find((x) => x.clip.id === chosen.id)!;
                  closePanel();
@@ -5918,6 +6010,7 @@ index e3563c9..44c9464 100644
            )}
 -          {panel === "look" && (
 +          {panel === "format" && <ExportOptions value={format} change={setFormat} disabled={!source || converting}
++            selection={{style:p.edit.montageStyle, cloud:p.edit.processing, reference:!!p.edit.brief?.chat?.reference}}
 +            grade={p.edit.gradePlan} tune={() => editColor(true)}
 +            duration={p.mode === "trial" ? Math.min(limit, 30) : limit}
 +            render={() => void exportVideo()}/>}
@@ -5942,7 +6035,7 @@ index e3563c9..44c9464 100644
              />
            )}
            {panel === "export" && (
-@@ -1323,7 +1756,7 @@ export function Editor({
+@@ -1323,7 +1762,7 @@ export function Editor({
                <p className="me-note">
                  {p.name} ·{" "}
                  {time(p.mode === "trial" ? Math.min(limit, 30) : limit, true)} ·
@@ -5951,7 +6044,7 @@ index e3563c9..44c9464 100644
                  {p.remote && serverJob ? " · версия " + serverJob.revision : ""}
                </p>
                {progress !== null ? (
-@@ -1341,7 +1774,7 @@ export function Editor({
+@@ -1341,7 +1780,7 @@ export function Editor({
                        controller.current?.abort();
                        if (p.remote) {
                          exit();
@@ -5960,7 +6053,7 @@ index e3563c9..44c9464 100644
                      }}
                    >
                      {p.remote ? "В студию" : "Отменить экспорт"}
-@@ -1358,22 +1791,24 @@ export function Editor({
+@@ -1358,22 +1797,24 @@ export function Editor({
                    Скачать {output.ext.toUpperCase()}
                  </button>
                ) : (
@@ -5997,10 +6090,12 @@ index e3563c9..44c9464 100644
                    Сохранить кадр для обложки
 diff --git a/frontend/src/studio/ExportOptions.tsx b/frontend/src/studio/ExportOptions.tsx
 new file mode 100644
-index 0000000..200b969
+index 0000000..1a009eb
 --- /dev/null
 +++ b/frontend/src/studio/ExportOptions.tsx
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
++import { QuoteLine } from "./QuoteLine";
++import type { Selection } from "./quote";
 +import { useState } from "react";
 +import { ChevronDown, ChevronRight } from "lucide-react";
 +import { exportSpec, type ExportSettings } from "./export-settings";
@@ -6062,7 +6157,8 @@ index 0000000..200b969
 +  </div>;
 +}
 +
-+export function ExportOptions({ grade, tune, render, ...props }: Fields & {
++export function ExportOptions({ grade, tune, render, selection, ...props }: Fields & {
++  selection: Omit<Selection,"format"|"grade">;
 +  grade?: GradePlan; tune: () => void; render: () => void;
 +}) {
 +  return <section className="yp-export">
@@ -6071,6 +6167,7 @@ index 0000000..200b969
 +      <ChevronRight size={17} aria-hidden="true"/>
 +    </button>
 +    <FormatFields {...props}/>
++    <QuoteLine selection={{...selection, format:props.value, grade:!!grade?.strength}}/>
 +    <button className="me-primary" disabled={props.disabled} onClick={render}>Экспортировать</button>
 +  </section>;
 +}
@@ -6169,10 +6266,10 @@ index 0000000..b7f8ad3
 +  </>;
 +}
 diff --git a/frontend/src/studio/GradeSheet.tsx b/frontend/src/studio/GradeSheet.tsx
-index a2c3491..9b2127c 100644
+index a2c3491..9e1a486 100644
 --- a/frontend/src/studio/GradeSheet.tsx
 +++ b/frontend/src/studio/GradeSheet.tsx
-@@ -1,397 +1,256 @@
+@@ -1,397 +1,260 @@
 -import policy from "./montage-policy.json";
 -import { useEffect, useRef, useState } from "react";
 -import { ArrowRight, Check, ImagePlus } from "lucide-react";
@@ -6188,6 +6285,7 @@ index a2c3491..9b2127c 100644
 -} from "./grade-profile";
 -import { serverColor } from "./service";
 -import { time, total, type Project } from "./model";
++import { track } from "./analytics";
 +import { useEffect, useRef, useState, type CSSProperties } from "react";
 +import { Image as Photo, CloseSquare } from "react-iconly";
 +import { readReference } from "./color-analysis";
@@ -6370,10 +6468,12 @@ index a2c3491..9b2127c 100644
 -      }
 +      const result = await measureGrade(project, src, setProgress, ctrl.signal);
 +      if (ctrl.signal.aborted) return;
++      track("ready","grade");
 +      setSample(result);
 +      latest.current.remember(result);
 +      setPlan(gradeForCut(result, old));
      } catch (e) {
++      if (!ctrl.signal.aborted) track("edit_error","grade");
        if (!ctrl.signal.aborted)
 -        setError(
 -          e instanceof Error ? e.message : "Не удалось проанализировать видео.",
@@ -6708,6 +6808,7 @@ index a2c3491..9b2127c 100644
 +      if (ctrl.signal.aborted) return;
 +      if (!ai) throw Error();
 +      const result = { ...measured, ai };
++      track("ready","grade");
 +      setSample(result);
 +      latest.current.remember(result);
 +      change({ analysis: result.analysis, ai });
@@ -6735,7 +6836,7 @@ index a2c3491..9b2127c 100644
 +        <Slider title="Сила коррекции" value={100 * plan.strength} min={0} onChange={n => change({ strength: n / 100 })}/>
 +        {canRefine && <button className="me-option-row gc-ai"
 +          disabled={working} role="switch" aria-checked={!!plan.ai} onClick={toggleCloud}>
-+          <span>Уточнить через Polza.ai<small>Передадим замеры света и цвета</small></span>
++          <span>Уточнить через Polza.ai<small>Тестовый доступ · 0 ₽. Передадим замеры света и цвета</small></span>
 +          <i className="me-audio-switch" aria-hidden="true"/>
 +        </button>}
 +        <div className="gc-ref">
@@ -7808,10 +7909,10 @@ index 0000000..883bde6
 +}
 diff --git a/frontend/src/studio/MontageResult.tsx b/frontend/src/studio/MontageResult.tsx
 new file mode 100644
-index 0000000..abe35d8
+index 0000000..ccde9c1
 --- /dev/null
 +++ b/frontend/src/studio/MontageResult.tsx
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +import { useEffect, useState } from "react";
 +import { Download } from "react-iconly";
 +import { download } from "./media";
@@ -7826,9 +7927,9 @@ index 0000000..abe35d8
 +  return n + " " + (form === "one" ? "фрагмент" : form === "few" ? "фрагмента" : "фрагментов");
 +}
 +
-+export function MontageResult({ project, movie, progress, message, edit, home, refine, saved = true }: {
++export function MontageResult({ project, movie, progress, message, edit, home, refine, undo, saved = true }: {
 +  project: Project; movie: Movie | null; progress: number | null;
-+  message: string; refine: () => void; edit: () => void; home: () => void; saved?: boolean;
++  message: string; undo?: () => void; refine: () => void; edit: () => void; home: () => void; saved?: boolean;
 +}) {
 +  const [url,setUrl] = useState("");
 +  const { nativeBack } = useTelegram(home);
@@ -7866,6 +7967,7 @@ index 0000000..abe35d8
 +      </>}
 +    </div>
 +    <div className="mp-actions">
++      {undo && !working && <button className="yc-undo" onClick={undo}>Вернуть предыдущую версию</button>}
 +      {!saved && <p role="alert">Проект доступен только в этом окне.</p>}
 +      {message && <p role="status">{message}</p>}
 +      {movieStatus && <p role="status">{movieStatus}</p>}
@@ -8645,6 +8747,27 @@ index 546fd6a..431ad09 100644
        {removed.map((d) => (
          <div key={d.id} className="me-decision">
            <span>
+diff --git a/frontend/src/studio/QuoteLine.tsx b/frontend/src/studio/QuoteLine.tsx
+new file mode 100644
+index 0000000..5f66bb0
+--- /dev/null
++++ b/frontend/src/studio/QuoteLine.tsx
+@@ -0,0 +1,15 @@
++import { quote, type Selection } from "./quote";
++
++export function QuoteLine({ selection }: { selection: Selection }) {
++  const { tier, items, total } = quote(selection);
++  return <details className="yp-quote">
++    <summary>
++      <span>{tier === "free" ? "Базовый монтаж" : "Включено в тест"}</span>
++      <strong aria-live="polite">{total} ₽ за ролик</strong>
++      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.6"/></svg>
++    </summary>
++    <div>{tier !== "free" && <b>{tier === "max" ? "Max · " : "Plus · "}</b>}{items.length ? items.join(" · ") : "Монтаж на устройстве"}<br/>
++      Монтаж, правки и экспорт включены. Списаний нет
++    </div>
++  </details>;
++}
 diff --git a/frontend/src/studio/Range.tsx b/frontend/src/studio/Range.tsx
 new file mode 100644
 index 0000000..68a9fd7
@@ -8684,6 +8807,100 @@ index 0000000..68a9fd7
 +      />
 +    </label>
 +  );
++}
+diff --git a/frontend/src/studio/ReferenceInput.tsx b/frontend/src/studio/ReferenceInput.tsx
+new file mode 100644
+index 0000000..b751e1b
+--- /dev/null
++++ b/frontend/src/studio/ReferenceInput.tsx
+@@ -0,0 +1,88 @@
++import { useEffect, useRef, useState } from "react";
++import { Plus, Video, CloseSquare } from "react-iconly";
++import { inspectReference, type ReferenceSample } from "./reference-video";
++import "./reference-input.css";
++
++export type { ReferenceSample } from "./reference-video";
++
++export function ReferenceInput({ value, change, busy, onBusy }: {
++  value?: ReferenceSample;
++  change: (next?: ReferenceSample) => void;
++  busy: boolean;
++  onBusy: (value: boolean) => void;
++}) {
++  const file = useRef<HTMLInputElement>(null);
++  const job = useRef<AbortController | null>(null);
++  const [pending,setPending] = useState(false);
++  const [error,setError] = useState("");
++  useEffect(() => () => {
++    if (job.current) {
++      job.current.abort();
++      job.current = null;
++      onBusy(false);
++    }
++  }, []);
++
++  async function pick(source: File) {
++    if (busy || job.current) return;
++    const controller = job.current = new AbortController();
++    const timer = setTimeout(() => controller.abort("timeout"), 25000);
++    setError("");
++    setPending(true);
++    onBusy(true);
++    try {
++      const sample = await inspectReference(source,controller.signal);
++      controller.signal.throwIfAborted();
++      if (sample.interval || sample.accentColor) change(sample);
++      else setError("В первых 30 секундах нет заметных склеек или яркого цвета. Попробуй другое видео");
++    } catch {
++      if (job.current === controller) {
++        if (!controller.signal.aborted) setError("Не удалось прочитать видео. Попробуй другой файл");
++        else if (controller.signal.reason === "timeout") setError("Анализ занял слишком много времени. Выбери короткий фрагмент");
++      }
++    } finally {
++      clearTimeout(timer);
++      if (job.current === controller) {
++        job.current = null;
++        setPending(false);
++        onBusy(false);
++      }
++    }
++  }
++
++  const measured = value?.measured;
++  return <div className="mp-reference">
++    <input ref={file} type="file" accept="video/*" disabled={busy || pending} hidden
++      onChange={event => {
++        const source = event.target.files?.[0];
++        event.target.value = "";
++        if (source) void pick(source);
++      }}/>
++    <div className="mp-ref-row">
++      {pending ? <>
++        <span role="status">Анализируем первые 30 с…</span>
++        <button type="button" aria-label="Отменить анализ" onClick={()=>job.current?.abort()}>
++          <CloseSquare label="" size={19} set="bold"/>
++        </button>
++      </> : value && measured ? <>
++        <button type="button" title={value.name} aria-label="Заменить референс" disabled={busy} onClick={()=>file.current?.click()}>
++          <Video label="" size={19} set="bold"/>
++        </button>
++        {measured.interval && <button type="button" className="mp-ref-choice" aria-pressed={!!value.interval}
++          disabled={busy || !value.accentColor} onClick={()=>change({...value, interval:value.interval ? undefined : measured.interval})}>
++          {measured.accentColor ? "Темп" : "Только темп"} {String(measured.interval).replace(".",",")} с
++        </button>}
++        {measured.accentColor && <button type="button" className="mp-ref-choice" aria-pressed={!!value.accentColor}
++          disabled={busy || !value.interval} onClick={()=>change({...value, accentColor:value.accentColor ? undefined : measured.accentColor})}>
++          <i style={{background:measured.accentColor}}/>{measured.interval ? "Цвет" : "Только цвет"}
++        </button>}
++        <button type="button" aria-label="Убрать референс" disabled={busy} onClick={()=>{ change(); setError(""); }}>
++          <CloseSquare label="" size={19} set="bold"/>
++        </button>
++      </> : <button className="mp-ref-add" type="button" aria-label="Видео-референс" disabled={busy} onClick={()=>file.current?.click()}>
++        <Plus label="" size={19} set="bold"/>Видео-референс<span>Темп и цвет</span>
++      </button>}
++    </div>
++    {error && <small role="alert">{error}</small>}
++  </div>;
 +}
 diff --git a/frontend/src/studio/StudioHome.tsx b/frontend/src/studio/StudioHome.tsx
 index 8829538..417c302 100644
@@ -9165,12 +9382,13 @@ index 8829538..417c302 100644
  }
 diff --git a/frontend/src/studio/StudioProfile.tsx b/frontend/src/studio/StudioProfile.tsx
 new file mode 100644
-index 0000000..ffd2a51
+index 0000000..13066cb
 --- /dev/null
 +++ b/frontend/src/studio/StudioProfile.tsx
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,236 @@
++import { analyticsEnabled, setAnalyticsEnabled } from "./analytics";
 +import { useEffect, useRef, useState, type FormEvent } from "react";
-+import { Bag, Edit, Message, TicketStar, Upload, User, Video } from "react-iconly";
++import { Activity, Edit, Message, TicketStar, Upload, User, Video } from "react-iconly";
 +import right from "../editor-kit/studio/assets/right.svg";
 +import "./studio-profile.css";
 +
@@ -9244,6 +9462,7 @@ index 0000000..ffd2a51
 +
 +function Profile({ user, sync, storageKey, projects, openProjects }: ProfileProps & { storageKey: string }) {
 +  const [saved, setSaved] = useState(() => readDetails(storageKey));
++  const [metrics, setMetrics] = useState(analyticsEnabled);
 +  const [syncIssue, setSyncIssue] = useState("");
 +  const [restoring, setRestoring] = useState(false);
 +  useEffect(() => {
@@ -9390,11 +9609,16 @@ index 0000000..ffd2a51
 +        Подписка
 +        <span>Тестовый доступ</span>
 +      </div>
-+      <div className="ms-profile-row">
-+        <Bag set="bold" label="" size={21} />
-+        Купленные ролики
-+        <span>Пока нет</span>
-+      </div>
++      {sync && <>
++        <button type="button" className="ms-profile-row ms-sync" role="switch"
++          aria-checked={metrics} aria-label="Статистика использования" aria-describedby="ms-analytics-info"
++          onClick={() => { setAnalyticsEnabled(!metrics); setMetrics(analyticsEnabled()); }}>
++          <Activity set="bold" label="" size={21} />
++          Статистика использования
++          <i className="st-switch" aria-hidden="true"><i /></i>
++        </button>
++        <p id="ms-analytics-info">Считаем шаги и ошибки монтажа без видео, имён файлов и текста запросов</p>
++      </>}
 +    </>}
 +  </div>;
 +}
@@ -9938,6 +10162,100 @@ index 0000000..3e7f800
 +  stack: "По словам", focus: "По словам", italic: "Подъём",
 +  warning: "Из центра", number: "Пружина", underline: "Появление", brackets: "Проявка",
 +};
+diff --git a/frontend/src/studio/analytics.ts b/frontend/src/studio/analytics.ts
+new file mode 100644
+index 0000000..ffac1b9
+--- /dev/null
++++ b/frontend/src/studio/analytics.ts
+@@ -0,0 +1,88 @@
++// One cumulative snapshot per verified Telegram launch. A dropped or reordered
++// request can be recovered by the next snapshot. No project data is accepted.
++const path = ["open", "upload", "selected", "setup", "start", "ready", "export_start", "export_done"] as const;
++const extra = ["upload_error", "edit_error", "export_error", "chat_revision", "revision_error", "ai_fallback"] as const;
++type Step = typeof path[number] | typeof extra[number];
++type Mode = "template" | "chat" | "grade";
++const key = "yapme.usage.v1";
++const url = "https://ejgrmglpklmihmuqouxn.supabase.co/functions/v1/yapme-funnel";
++let proof = "";
++let mode: Mode | undefined;
++let reached = 0;
++let optIn: boolean | undefined;
++let timer: ReturnType<typeof setTimeout> | undefined;
++let generation = 0;
++let request: AbortController | undefined;
++const seen = new Set<Step>();
++
++export function analyticsEnabled(): boolean {
++  if (optIn !== undefined) return optIn;
++  try {
++    const saved = localStorage.getItem(key);
++    if (saved != null) return saved === "1";
++    return navigator.doNotTrack !== "1" &&
++      !(navigator as Navigator & {globalPrivacyControl?:boolean}).globalPrivacyControl;
++  } catch { return false; }
++}
++
++export function setAnalyticsEnabled(value: boolean) {
++  optIn = value;
++  try { localStorage.setItem(key, value ? "1" : "0"); } catch { /* this launch only */ }
++  clearTimeout(timer);
++  request?.abort();
++  seen.clear();
++  reached = 0;
++  mode = undefined;
++  if (value) track("open");
++}
++
++export function startAnalytics(token: string) {
++  if (!/^[a-f0-9]{64}$/.test(token) || typeof crypto === "undefined" || !crypto.subtle) return;
++  const id = ++generation;
++  // Only a one-way digest leaves this module. It cannot authorize sync calls.
++  void crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)).then(hash => {
++    if (id !== generation) return;
++    const next = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
++    if (proof !== next) {
++      request?.abort();
++      clearTimeout(timer);
++      proof = next;
++      reached = 0;
++      mode = undefined;
++      seen.clear();
++    }
++    track("open");
++  }).catch(() => {});
++}
++
++export function track(event: Step, via?: Mode) {
++  if (!proof || !analyticsEnabled() || ![...path, ...extra].includes(event)) return;
++  const advances = path[reached] === event;
++  if (!advances && seen.has(event)) return;
++  if (advances) reached++;
++  if (event === "start" && !mode) mode = via;
++  seen.add(event);
++  clearTimeout(timer);
++  timer = setTimeout(() => void send(true), event === "export_done" ? 0 : 100);
++}
++
++async function send(retry: boolean) {
++  if (!proof || !analyticsEnabled() || !seen.size) return;
++  request?.abort();
++  const controller = new AbortController();
++  request = controller;
++  const timeout = setTimeout(() => controller.abort(), 5000);
++  try {
++    const res = await fetch(url, {
++      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
++      headers: {"content-type": "application/json"}, signal: controller.signal, keepalive: true,
++      body: JSON.stringify({proof, events:[...seen], reached, mode:mode ?? null}),
++    });
++    if (res.status < 500) return;
++  } catch { /* Optional, never block playback or export */ }
++  finally { clearTimeout(timeout); }
++  if (retry && !controller.signal.aborted && analyticsEnabled()) {
++    clearTimeout(timer);
++    timer = setTimeout(() => void send(false), 1200);
++  }
++}
 diff --git a/frontend/src/studio/assets/fonts/nauryz-red-keds.woff b/frontend/src/studio/assets/fonts/nauryz-red-keds.woff
 new file mode 100644
 index 0000000000000000000000000000000000000000..868dff53329c9efe29533c35e6c4e44016d1f71d
@@ -11251,10 +11569,10 @@ index 0000000..33f94a2
 +</svg>
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
 new file mode 100644
-index 0000000..9461d90
+index 0000000..daf73bd
 --- /dev/null
 +++ b/frontend/src/studio/audio-worker.js
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,242 @@
 +// The read-only mount lets FFmpeg seek in the original File without copying the
 +// movie into the WASM heap. Output buffers are transferred to the UI.
 +// Fixed-rate exports supply short batches of already composited
@@ -11414,6 +11732,15 @@ index 0000000..9461d90
 +      return;
 +    }
 +    const input = ["-v", "error", "-protocol_whitelist", "file", "-i", "/input/video"];
++    if (data.mode === "reference") {
++      const code = core.exec(...input, "-map", "0:V:0", "-an", "-sn", "-dn", "-t", "30",
++        "-vf", "fps=3,scale=48:48:flags=fast_bilinear,setsar=1", "-frames:v", "90",
++        "-pix_fmt", "rgba", "-f", "rawvideo", "-threads", "1", "/frames.rgba");
++      if (code !== 0) throw Error("No reference frames");
++      const pixels = fs.readFile("/frames.rgba");
++      self.postMessage({pixels},[pixels.buffer]);
++      return;
++    }
 +    if (data.mode === "filmstrip") {
 +      for (const time of data.times) {
 +        core.reset();
@@ -11489,7 +11816,7 @@ index 0000000..9461d90
 +  }
 +};
 diff --git a/frontend/src/studio/auto-edit.ts b/frontend/src/studio/auto-edit.ts
-index 9267a47..93a6ce6 100644
+index 9267a47..a682fcc 100644
 --- a/frontend/src/studio/auto-edit.ts
 +++ b/frontend/src/studio/auto-edit.ts
 @@ -1,5 +1,6 @@
@@ -11639,7 +11966,7 @@ index 9267a47..93a6ce6 100644
 +      if (reaction(next) && next!.start - b < 0.85) continue;
 +      if (!words.some(w => Math.min(Math.abs(w.end-a),Math.abs(w.start-b)) < 2)) continue;
 +      add("filler", a - 0.016, b + 0.018, "cut", "Протяжная запинка");
-+    }
+     }
 +  }
 +  if (rules.takes) {
 +    for (const take of abandonedTakes(data)) {
@@ -11650,7 +11977,7 @@ index 9267a47..93a6ce6 100644
 +      else if (data.voice?.[0][0] === start && start < 0.3) start = 0;
 +      if (following) end = following.start;
 +      add("repeat", start, end, "cut", take.text);
-     }
++    }
 +  }
    if (rules.takes)
      for (let i = 0; i < words.length; i++) {
@@ -11744,10 +12071,19 @@ index 9267a47..93a6ce6 100644
            /[.!?…]$/.test(current[current.length - 1].text))
        ) {
          groups.push(current);
-@@ -184,6 +296,17 @@ function captions(words: Word[], clips: Clip[]) {
+@@ -184,20 +296,39 @@ function captions(words: Word[], clips: Clip[]) {
        current.push(w);
      }
      if (current.length) groups.push(current);
+-    return groups.map((g) => ({
+-      ...makeLayer(
+-        "caption",
+-        Math.max(c.start, g[0].start),
+-        Math.min(c.end, g[g.length - 1].end),
+-      ),
+-      anchor: c.id,
+-      text: g.map((w) => w.text).join(" "),
+-    }));
 +    for (let i = 1; i < groups.length; i++) {
 +      const prev = groups[i - 1], next = groups[i];
 +      if (next.length !== 1 || prev.length < 4 || /[.!?…]$/u.test(prev.at(-1)!.text) ||
@@ -11759,10 +12095,23 @@ index 9267a47..93a6ce6 100644
 +      if (next[0].end - prev[from].start > seconds || prev.length - from + 1 > count) continue;
 +      next.unshift(...prev.splice(from));
 +    }
-     return groups.map((g) => ({
-       ...makeLayer(
-         "caption",
-@@ -196,8 +319,8 @@ function captions(words: Word[], clips: Clip[]) {
++    return groups.flatMap((g) => {
++      const start = Math.max(c.start, g[0].start);
++      const end = Math.min(c.end, g.at(-1)!.end);
++      const text = g.map(w => w.text).join(" ");
++      // Whisper occasionally returns a short phrase with a single timestamp.
++      // Interpolate display time only. Never feed estimated times back into cuts.
++      const pieces = count === 1 ? text.trim().split(/\s+/u) : [text];
++      const weights = pieces.map(word => Math.max(2,word.length));
++      const size = weights.reduce((n,w) => n+w,0);
++      let offset = 0;
++      return pieces.map((piece,i) => {
++        const from = start + (end-start)*offset/size;
++        offset += weights[i];
++        const to = i === pieces.length-1 ? end : start + (end-start)*offset/size;
++        return { ...makeLayer("caption",from,to), anchor:c.id, text:piece };
++      });
++    });
    });
  }
  
@@ -11773,7 +12122,7 @@ index 9267a47..93a6ce6 100644
      clips: Clip[] = [];
    function append(a: number, b: number, flag?: string) {
      if (b - a > 0.025)
-@@ -237,7 +360,7 @@ export function assemble(p: Project, data: Recognition, trial = false): Edit {
+@@ -237,7 +368,7 @@ export function assemble(p: Project, data: Recognition, trial = false): Edit {
    return {
      ...p.edit,
      clips: kept,
@@ -11782,7 +12131,7 @@ index 9267a47..93a6ce6 100644
      decisions: decisions.filter((d) => d.end <= visibleEnd || !trial),
      look: "Оригинал",
    };
-@@ -269,18 +392,9 @@ export function restoreCut(
+@@ -269,18 +400,9 @@ export function restoreCut(
      next.splice(index < 0 ? next.length : index, 0, c);
    }
    const old = readLayers(edit),
@@ -11803,7 +12152,7 @@ index 9267a47..93a6ce6 100644
      : [];
    return {
      ...edit,
-@@ -291,26 +405,3 @@ export function restoreCut(
+@@ -291,26 +413,3 @@ export function restoreCut(
      ),
    };
  }
@@ -11987,12 +12336,154 @@ index 0000000..1dba731
 +}
 +
 +export const inkLength = glyphs;
+diff --git a/frontend/src/studio/chat-plan.ts b/frontend/src/studio/chat-plan.ts
+new file mode 100644
+index 0000000..a731490
+--- /dev/null
++++ b/frontend/src/studio/chat-plan.ts
+@@ -0,0 +1,85 @@
++import { direction, type Brief, type BriefDirection, type Intent } from "./montage-brief";
++import type { Rules } from "./model";
++
++export type Sample = { interval?: number; accentColor?: string };
++export type ChatPlan = {
++  turns: string[];
++  reference?: Sample;
++  model?: string;
++};
++
++export function describeModel(id: string) {
++  if (id === "openai/gpt-6.3-astra") return "GPT-6.3 Astra";
++  if (id === "google/gemini-3.8-flash") return "Gemini 3.8 Flash";
++  return id.split("/").pop() || "На устройстве";
++}
++
++// Keep the file and filename out of the project, telemetry and AI requests.
++export function makeChat(turns: string[], input: string, model: string, sample?: Sample): Brief {
++  const messages = [...turns, input.trim()].filter(Boolean);
++  const reference = sample && (sample.interval || sample.accentColor)
++    ? { interval: sample.interval, accentColor: sample.accentColor } : undefined;
++  return { text:messages.join(".\n"), materialIds:[], chat:{turns:messages, reference, model:model || undefined} };
++}
++
++export function instructions(brief: Brief, cloud?: BriefDirection): Intent {
++  if (!brief.chat) return direction(brief.text, cloud);
++  const d: Intent = direction("", cloud);
++  const ref = brief.chat.reference;
++  // Evaluate each message separately so a later correction wins.
++  for (const turn of brief.chat.turns) {
++    const next = direction(turn);
++    if (next.animation && next.animation !== "Одно слово") delete d.wordsPerCue;
++    if (next.memes != null) delete d.skipMeme;
++    Object.assign(d, next);
++  }
++  // RulePanel is the final authority on captions. Do not remove its layers
++  // a second time when the author has switched captions back on.
++  delete d.captions;
++  // Explicitly selected reference attributes have priority. Deselect one
++  // in the composer to take that attribute from the brief instead.
++  if (ref?.interval && ref.interval >= 1 && ref.interval <= 60) d.interval = ref.interval;
++  if (ref?.accentColor && /^#[0-9a-f]{6}$/i.test(ref.accentColor)) d.accentColor = ref.accentColor;
++  if (d.interval && d.cameraZoom === undefined) d.cameraZoom = 9;
++  return d;
++}
++
++export function chatRules(rules: Rules, brief: Brief) {
++  if (!brief.chat) return rules;
++  const parsed = {...rules};
++  for (const turn of brief.chat.turns) {
++    for (const line of turn.toLowerCase().replace(/ё/g,"е").split(/[.,;!?\n]| и (?=остав|убер|верн|без|сдел|добав|включ|выключ|не )/)) {
++      const off = /без |не (?:делай|надо|нуж|добав|включ)|убер|отключ|выключ|удал/.test(line) && !/не (?:убир|удал|отключ|выключ)/.test(line);
++      const on = /верн|добав|включ|сделай|остав|покаж/.test(line);
++      if (/цветокор|автоцвет|коррекци[ияю] цвета/.test(line) && (on || off)) parsed.grade = !off;
++      if (/субтитр|титр|без текста/.test(line) && (on || off)) parsed.captions = !off;
++      if (/в конце|финал|под призыв/.test(line)) continue;
++      const keep = /остав|сохран|не (?:трог|удал|убир|вырез|сокращ)|верн/.test(line);
++      const cut = /убер|удал|выреж|без |сократ/.test(line);
++      if (!keep && !cut) continue;
++      if (/пауз/.test(line)) parsed.pauses = !keep;
++      if (/дубл|повтор/.test(line)) parsed.takes = !keep;
++      if (/запин|междомет|э-э|м-м/.test(line)) parsed.fillers = !keep;
++    }
++  }
++  return parsed;
++}
++
++export function supportedLocally(text:string) {
++  return Object.keys(direction(text)).length > 0 ||
++    /пауз|дубл|цветокор|субтитр|запин|междомет|автоцвет|повтор|э-э|м-м/i.test(text);
++}
++
++export function summary(d: Intent, rules: Rules) {
++  return [
++    rules.pauses && "Сократить паузы",
++    (rules.takes || rules.fillers) && ("Убрать " + [rules.takes && "дубли",rules.fillers && "запинки"].filter(Boolean).join(" и ")),
++    rules.captions ? (d.animation || "Субтитры") : "Без субтитров",
++    rules.captions && d.textScale && (Math.round(d.textScale*100) + "%"),
++    rules.captions && d.textY && (d.textY < 50 ? "Текст сверху" : "Текст снизу"),
++    d.cameraZoom !== undefined && (d.cameraZoom ? "Зум " + d.cameraZoom + "%" : "Без зума"),
++    d.interval && ("Акценты раз в " + String(d.interval).replace(".",",") + " с"),
++    d.facts && "Инфографика", !!d.memes && ("Реакции × " + d.memes),
++    rules.grade && "Автоцветокор",
++  ].filter(Boolean).join(" · ") || "Сохранить исходную длину";
++}
+diff --git a/frontend/src/studio/chat.css b/frontend/src/studio/chat.css
+new file mode 100644
+index 0000000..9c58448
+--- /dev/null
++++ b/frontend/src/studio/chat.css
+@@ -0,0 +1,45 @@
++.yc-tabs {
++  display:flex; background:#181818; padding:3px; border-radius:16px; gap:3px;
++  margin:4px 0 16px;
++}
++.yc-tabs button { flex:1; min-height:42px; font-size:14px; color:#aaaab1; font-weight:500; border-radius:13px; }
++.yc-tabs button[aria-pressed=true] { color:#fff; background:#343438; }
++.yc-compose { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; padding:4px 0 12px; }
++.yc-compose > label { font-size:17px; font-weight:600; letter-spacing:-.02em; }
++.yc-field { background:#191919; border-radius:20px; overflow:hidden; }
++.yc-field:focus-within { box-shadow:inset 0 0 0 1px var(--ms-action-text); }
++.yc-field textarea {
++  display:block; font:400 16px/1.4 var(--ms-font);
++  color:white; background:none; padding:14px 15px 0; resize:none; box-sizing:content-box;
++  width:calc(100% - 30px); outline:none; border:none; scroll-margin-block:85px 150px;
++}
++.yc-field textarea::placeholder { color:#99999f; }
++.yc-tools { display:flex; gap:8px; align-items:center; justify-content:space-between; color:var(--sub); padding:3px 15px; font-size:12px; min-height:46px; }
++.yc-model { position:relative; display:flex; align-items:center; gap:6px; min-height:44px; font-size:14px; font-weight:500; color:var(--ms-action-text); min-width:0; }
++.yc-model span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
++.yc-model select { position:absolute; inset:0; width:100%; height:100%; opacity:0; font-size:16px; }
++.yc-examples { display:flex; gap:7px; flex-wrap:wrap; }
++.yc-examples button { font-size:clamp(12px,3.35vw,14px); padding:0 clamp(8px,2.4vw,14px); min-height:38px; background:#1b1b1d; color:#eee; border-radius:14px; }
++.yc-compose .yc-hint { color:var(--sub); font-size:12px; line-height:1.45; }
++.yc-plan { font:400 13px/1.5 var(--ms-font); color:#c1c1c7; margin-bottom:4px; }
++.yc-plan b { color:#fff; display:block; margin-bottom:4px; font-weight:550; }
++.yc-colors, .yc-colors span { display:flex; align-items:center; gap:6px; }
++.yc-colors { gap:16px; margin-top:6px; }
++.yc-colors i { width:13px; height:13px; border-radius:50%; box-shadow:0 0 0 1px #ffffff42; }
++.yc-history { display:grid; justify-items:end; gap:5px; }
++.yc-history p { max-width:90%; background:#232333; padding:10px 14px; border-radius:16px 16px 3px 16px; overflow-wrap:anywhere; font-size:14px; line-height:1.45; }
++.yc-history button { color:var(--ms-action-text); font-size:13px; min-height:36px; }
++.yc-rules { border-top:1px solid #222; }
++.yc-rules > summary { cursor:pointer; display:flex; gap:6px; list-style:none; align-items:center; min-height:52px; font-size:15px; font-weight:500; }
++.yc-rules summary::-webkit-details-marker { display:none; }
++.yc-rules summary span { color:var(--sub); font-size:13px; font-weight:400; margin-left:auto; }
++.yc-rules summary svg { color:var(--sub); }
++.yc-rules[open] summary svg { transform:rotate(180deg); }
++.mp-flow .mp-actions:has(.yp-quote) { padding-top:0; gap:2px; }
++.mp-result .yc-undo { color:var(--ms-action-text); min-height:40px; font-size:14px; }
++
++.ms-studio .yc-field textarea:focus { outline:none; box-shadow:none; }
++.yc-tabs button:not([aria-pressed=true]) { background:transparent; }
++.mp-flow:has(.yc-tabs) { scroll-padding-bottom:130px; }
++
++.yc-history > div { justify-self:start; max-width:94%; color:#c6c6ce; font-size:13px; line-height:1.45; margin-top:6px; }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..9361783
+index 0000000..f37a214
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,170 @@
 +import type { Account, planMontage } from "./service";
 +import type { Recognition, Word } from "./auto-edit";
 +import type { GradeAdjustments, GradePlan, Stats } from "./grade-profile";
@@ -12004,6 +12495,23 @@ index 0000000..9361783
 +function launchData() {
 +  const app = (window as Window & { Telegram?: { WebApp?: { initData?: string } } }).Telegram?.WebApp;
 +  return app?.initData || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
++}
++
++class PlanError extends Error {}
++
++async function planError(reply:Response) {
++  switch (reply.status) {
++    case 400: case 413: return new PlanError("Проверь длину пожеланий и расшифровки");
++    case 401: return new PlanError("Открой YAPme заново из Telegram для подтверждения входа");
++    case 403: return new PlanError("Выбранная модель недоступна для твоего профиля");
++    case 429: {
++      const code = await reply.json().then(data=>data?.error).catch(()=>null);
++      return new PlanError(code === "repeat"
++        ? "Такой запрос уже отправлен. Измени пожелания для нового плана"
++        : "Лимит запросов на сегодня исчерпан");
++    }
++    default: return new PlanError("Модель не вернула подходящий план монтажа");
++  }
 +}
 +
 +async function request<T>(action: string, data: object, signal: AbortSignal): Promise<T> {
@@ -12020,10 +12528,17 @@ index 0000000..9361783
 +      method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal,
 +      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ initData, action, ...data }),
 +    });
++    if (!reply.ok && action === "plan") throw await planError(reply);
 +    if (!reply.ok) throw Error("Облачный анализ недоступен");
 +    const result = await reply.json();
 +    signal.throwIfAborted();
 +    return result;
++  } catch (error) {
++    signal.throwIfAborted();
++    if (action !== "plan" || error instanceof PlanError) throw error;
++    if (ctrl.signal.aborted) throw new PlanError("Модель не успела подготовить план монтажа");
++    if (error instanceof SyntaxError) throw new PlanError("Не удалось прочитать ответ модели");
++    throw new PlanError("Не удалось связаться с сервером монтажа");
 +  } finally {
 +    clearTimeout(timer);
 +    signal.removeEventListener("abort", cancel);
@@ -12031,7 +12546,7 @@ index 0000000..9361783
 +}
 +
 +export function aiStatus(signal: AbortSignal) {
-+  return request<Account["polza"]>("status", {}, signal).catch(() => undefined);
++  return request<Account["polza"]>("status", {includePlanModels:true}, signal).catch(() => undefined);
 +}
 +
 +// Use the bundled decoder in a short-lived worker. A ten-minute recording
@@ -12108,10 +12623,15 @@ index 0000000..9361783
 +  }
 +}
 +
-+export function aiPlan(style:string, cues:{text?:string}[], brief:string, signal:AbortSignal) {
-+  return request<Awaited<ReturnType<typeof planMontage>>>("plan", {
-+    style, brief, cues:cues.map(c => (c.text || "").trim()),
++export async function aiPlan(style:string, cues:{text?:string}[], brief:string, signal:AbortSignal, model?:string) {
++  const result = await request<Awaited<ReturnType<typeof planMontage>>>("plan", {
++    style, brief, model, cues:cues.map(c => (c.text || "").trim()),
 +  },signal);
++  if (!Array.isArray(result?.scores) || result.scores.length !== cues.length)
++    throw new PlanError("План монтажа не соответствует расшифровке");
++  if (model && result.model !== model)
++    throw new PlanError("Выбранная модель недоступна. Обнови список моделей");
++  return result;
 +}
 +
 +export async function aiGrade(plan: GradePlan, signal:AbortSignal): Promise<GradePlan> {
@@ -12136,10 +12656,10 @@ index 0000000..9361783
 +}
 diff --git a/frontend/src/studio/cloud-media.tsx b/frontend/src/studio/cloud-media.tsx
 new file mode 100644
-index 0000000..9dbcba3
+index 0000000..4867a84
 --- /dev/null
 +++ b/frontend/src/studio/cloud-media.tsx
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,102 @@
 +import { useEffect, useRef, useState } from "react";
 +import { cloudEnabled, cloudGet, cloudIndex, cloudPut } from "./cloud";
 +import { defaultExport, type ExportSettings } from "./export-settings";
@@ -12174,7 +12694,11 @@ index 0000000..9dbcba3
 +    setStatus("Сохраняем MP4 в облаке…");
 +    void request.then(
 +      () => { if (active) setStatus("MP4 сохранён в облаке"); },
-+      () => { if (active) setStatus("Не удалось сохранить MP4 в облаке. Скачай файл на устройство"); },
++      error => {
++        if (active) setStatus(error?.name === "CloudLimitError"
++          ? error.message + ". Скачай MP4 на устройство"
++          : "Не удалось сохранить MP4 в облаке. Скачай файл на устройство");
++      },
 +    );
 +    return () => { active = false; };
 +  }, [project.id, project.updated, project.edit.exportSettings, movie]);
@@ -12240,10 +12764,11 @@ index 0000000..9dbcba3
 +}
 diff --git a/frontend/src/studio/cloud.ts b/frontend/src/studio/cloud.ts
 new file mode 100644
-index 0000000..6ff41af
+index 0000000..63881cb
 --- /dev/null
 +++ b/frontend/src/studio/cloud.ts
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,239 @@
++import { startAnalytics } from "./analytics";
 +import { defaults, makeEdit, type Project } from "./model";
 +
 +type Kind = "project" | "export" | "material" | "profile";
@@ -12251,6 +12776,12 @@ index 0000000..6ff41af
 +type Session = { uid: number; token: string };
 +type Piece = { $yapmeFile: string[]; size: number; type: string; name?: string; lastModified?: number };
 +const size = 5 * 1024 * 1024;
++const maxChunks = 256;
++function limitError(message: string) {
++  const error = Error(message);
++  error.name = "CloudLimitError";
++  return error;
++}
 +const flag = document.querySelector<HTMLMetaElement>('meta[name="yapme-cloud"]');
 +// The old bot URL can move selected browser drafts into the same verified account.
 +const legacy = typeof location !== "undefined" && location.origin === "https://dmitryjs.github.io" && location.pathname.startsWith("/yapme-demo/");
@@ -12306,6 +12837,7 @@ index 0000000..6ff41af
 +    : await api({action:"login",initData}, lifecycle.signal, undefined, true);
 +  if (!Number.isSafeInteger(login.uid) || login.uid <= 0 || !/^[0-9a-f]{64}$/.test(login.token)) throw Error("Нет доступа");
 +  session = login;
++  startAnalytics(login.token);
 +  try { sessionStorage.setItem(marker, login.token); } catch { /* storage disabled */ }
 +  try { enabled = localStorage.getItem("yapme.sync.v1."+login.uid)==="1"; } catch { enabled = false; }
 +  return login.uid;
@@ -12354,23 +12886,29 @@ index 0000000..6ff41af
 +  try { await upload; } finally { pendingChunks.delete(hash); }
 +}
 +
-+async function transfer(blob:Blob, signal:AbortSignal) {
++async function prepare(blob: Blob, signal: AbortSignal, uploads: Map<Blob, Piece>) {
++  if (blob.size > size * maxChunks)
++    throw limitError("Файл больше 1,25 ГиБ. Облачная копия недоступна");
++  signal.throwIfAborted();
 +  if (!fileCache.has(blob)) {
 +    const info = describe(blob);
 +    fileCache.set(blob,info);
 +    void info.catch(()=>fileCache.delete(blob));
 +  }
 +  const part = await fileCache.get(blob)!;
++  uploads.set(blob,part);
++  return part;
++}
++async function transfer(blob:Blob, part:Piece, signal:AbortSignal) {
 +  const hashes = part.$yapmeFile;
 +  for (let i=0;i<hashes.length;i+=3) {
 +    signal.throwIfAborted();
 +    await Promise.all(hashes.slice(i,i+3).map((hash,j)=>send(hash,blob.slice((i+j)*size,(i+j+1)*size),signal)));
 +  }
-+  return part;
 +}
 +async function receive(part:Piece, signal:AbortSignal) {
 +  const hashes = part.$yapmeFile;
-+  if (!Array.isArray(hashes) || hashes.length !== Math.ceil(part.size/size) || hashes.length>256) throw Error("Файл повреждён");
++  if (!Array.isArray(hashes) || hashes.length !== Math.ceil(part.size/size) || hashes.length>maxChunks) throw Error("Файл повреждён");
 +  const chunks: Blob[] = [];
 +  for (let i=0;i<hashes.length;i+=3) {
 +    const batch = hashes.slice(i,i+3);
@@ -12388,17 +12926,17 @@ index 0000000..6ff41af
 +  fileCache.set(blob,Promise.resolve(part));
 +  return blob;
 +}
-+async function convert(value:any, signal:AbortSignal, decode:boolean): Promise<any> {
++async function convert(value:any, signal:AbortSignal, uploads?:Map<Blob,Piece>): Promise<any> {
 +  if (value==null || typeof value!=="object") return value;
-+  if (!decode && value instanceof Blob) return transfer(value,signal);
-+  if (decode && Object.hasOwn(value,"$yapmeFile")) return receive(value,signal);
++  if (uploads && value instanceof Blob) return prepare(value,signal,uploads);
++  if (!uploads && Object.hasOwn(value,"$yapmeFile")) return receive(value,signal);
 +  if (Array.isArray(value)) {
 +    const out = [];
-+    for (const item of value) out.push(await convert(item,signal,decode));
++    for (const item of value) out.push(await convert(item,signal,uploads));
 +    return out;
 +  }
 +  const out = Object.create(null);
-+  for (const [k,v] of Object.entries(value)) out[k]=await convert(v,signal,decode);
++  for (const [k,v] of Object.entries(value)) out[k]=await convert(v,signal,uploads);
 +  return out;
 +}
 +
@@ -12414,7 +12952,7 @@ index 0000000..6ff41af
 +export async function cloudGet(kind:Kind,id:string) {
 +  const signal = lifecycle.signal;
 +  const item = await api({action:"read",kind,id}, signal);
-+  return item ? convert(item.payload, signal, true) : null;
++  return item ? convert(item.payload, signal) : null;
 +}
 +export async function cloudPut(kind:Kind,id:string,updated:number,data:object) {
 +  const signal = lifecycle.signal;
@@ -12423,11 +12961,19 @@ index 0000000..6ff41af
 +  const write = async () => {
 +    signal.throwIfAborted();
 +    if (!cloudEnabled()) throw Error("Синхронизация отключена");
-+    const payload = await convert(data,signal,false);
++    // Validate the entire manifest before uploading the first immutable chunk.
++    const uploads = new Map<Blob,Piece>();
++    const payload = await convert(data,signal,uploads);
 +    const meta = kind==="project" ? {
 +      name:payload.name, duration:payload.duration, poster:payload.poster?.length < 90000 ? payload.poster : ""
 +    } : payload.meta ?? {};
-+    await api({action:"write",kind,id,updated,payload,meta},signal);
++    const record = {action:"write",kind,id,updated,payload,meta};
++    // yapme-sync limits JSON string lengths, then the whole request in bytes.
++    if (JSON.stringify(meta).length > 95000 || JSON.stringify(payload).length > 3200000 ||
++        new TextEncoder().encode(JSON.stringify(record)).byteLength > 3600000)
++      throw limitError("Слишком много данных для облачной копии");
++    for (const [blob,part] of uploads) await transfer(blob,part,signal);
++    await api(record,signal);
 +  };
 +  const task = prev ? prev.then(write,write) : write();
 +  saving.set(key,task);
@@ -12970,10 +13516,10 @@ index 0000000..808e7f7
 +}
 diff --git a/frontend/src/studio/export-options.css b/frontend/src/studio/export-options.css
 new file mode 100644
-index 0000000..d4067e0
+index 0000000..fd79dd8
 --- /dev/null
 +++ b/frontend/src/studio/export-options.css
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,62 @@
 +.yp-setup-export, .yp-export {
 +  --format-rule: #ffffff19;
 +  --format-quiet: #a7a7ac;
@@ -13029,6 +13575,13 @@ index 0000000..d4067e0
 +  .yp-format .yp-label { margin-bottom: 5px; }
 +  .yp-option-row { min-height: 46px; }
 +}
++
++.yp-quote { font: 400 13px/1.45 var(--ms-font, Inter, sans-serif); text-align:left; color:#bcbcc2; }
++.yp-quote summary { min-height:40px; list-style:none; display:flex; align-items:center; gap:5px; cursor:pointer; }
++.yp-quote summary::-webkit-details-marker { display:none; }
++.yp-quote strong { margin-left:auto; color:white; white-space:nowrap; font-weight:550; }
++.yp-quote[open] svg { transform:rotate(180deg); }
++.yp-quote div { margin:0 0 8px; max-height:20dvh; overflow:auto; }
 diff --git a/frontend/src/studio/export-settings.ts b/frontend/src/studio/export-settings.ts
 new file mode 100644
 index 0000000..2f6e8c3
@@ -13067,6 +13620,48 @@ index 0000000..2f6e8c3
 +    fps,
 +    bitrate: Math.round(profile[width] * 1000 * fps / 24),
 +    crf: profile.crf,
++  };
++}
+diff --git a/frontend/src/studio/frame-jpeg.ts b/frontend/src/studio/frame-jpeg.ts
+new file mode 100644
+index 0000000..347938a
+--- /dev/null
++++ b/frontend/src/studio/frame-jpeg.ts
+@@ -0,0 +1,36 @@
++// Some WebViews schedule HTMLCanvasElement.toBlob only in idle time. If one
++// frame stalls, encode that same canvas synchronously for the rest of this
++// export. There is at most one late callback and no frame can be appended twice.
++export function jpegEncoder(canvas: HTMLCanvasElement, quality: number, signal: AbortSignal) {
++  let direct = false;
++  function snapshot() {
++    signal.throwIfAborted();
++    const prefix = "data:image/jpeg;base64,";
++    const url = canvas.toDataURL("image/jpeg",quality);
++    if (!url.startsWith(prefix)) throw Error("Не удалось записать кадр");
++    const binary = atob(url.slice(prefix.length));
++    const bytes = new Uint8Array(binary.length);
++    for (let i=0;i<binary.length;i++) bytes[i] = binary.charCodeAt(i);
++    return new Blob([bytes],{type:"image/jpeg"});
++  }
++  return async function encode() {
++    signal.throwIfAborted();
++    if (direct) return snapshot();
++    const frame = await new Promise<Blob | null>((resolve,reject) => {
++      const finish = (blob: Blob | null) => {
++        clearTimeout(timer);
++        signal.removeEventListener("abort",cancel);
++        resolve(blob);
++      };
++      const cancel = () => finish(null);
++      const timer = setTimeout(cancel,200);
++      signal.addEventListener("abort",cancel,{once:true});
++      try { canvas.toBlob(finish,"image/jpeg",quality); }
++      catch (error) { reject(error); finish(null); }
++    });
++    signal.throwIfAborted();
++    if (frame?.size) return frame;
++    direct = true;
++    return snapshot();
 +  };
 +}
 diff --git a/frontend/src/studio/gif-overlay.ts b/frontend/src/studio/gif-overlay.ts
@@ -14278,11 +14873,17 @@ index 897144b..7b248ee 100644
    next.splice(
      index,
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..d541421 100644
+index 7d7b963..cd21ae1 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,24 @@
+@@ -1,13 +1,30 @@
 -import { useEffect, useRef, useState } from "react";
++import { ChatComposer } from "./ChatComposer";
++import { makeChat, chatRules, instructions, supportedLocally, describeModel } from "./chat-plan";
++import type { ReferenceSample } from "./ReferenceInput";
++import { QuoteLine } from "./QuoteLine";
++import { track } from "./analytics";
++import { ChevronDown } from "react-iconly";
 +import { readPreferences, storePreferences, tunedBook } from "./template-tuning";
 +import { loadBook, type Rulebook } from "./reference-rules";
 +import { useEffect, useMemo, useRef, useState } from "react";
@@ -14297,7 +14898,7 @@ index 7d7b963..d541421 100644
  } from "lucide-react";
 +import { ArrowLeft } from "react-iconly";
 +import { MontageBrief } from "./MontageBrief";
-+import { briefBook, briefRules, emptyBrief, type Brief } from "./montage-brief";
++import { briefBook, briefRules, directedRules, emptyBrief, type Brief } from "./montage-brief";
 +import { defaultExport } from "./export-settings";
 +import { ExportRow } from "./ExportOptions";
 +import { autoGrade } from "./grade-flow";
@@ -14310,7 +14911,7 @@ index 7d7b963..d541421 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +26,16 @@ import {
+@@ -15,13 +32,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -14327,7 +14928,7 @@ index 7d7b963..d541421 100644
  import {
    defaults,
    length,
-@@ -33,18 +47,25 @@ import {
+@@ -33,18 +53,25 @@ import {
    type Rules,
    type Look,
  } from "./model";
@@ -14357,7 +14958,7 @@ index 7d7b963..d541421 100644
  function demo(): Project {
    return {
      id: "demo",
-@@ -149,7 +170,7 @@ function Kit({
+@@ -149,7 +176,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -14366,7 +14967,7 @@ index 7d7b963..d541421 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +282,22 @@ function Kit({
+@@ -261,8 +288,36 @@ function Kit({
      </div>
    );
  }
@@ -14384,13 +14985,27 @@ index 7d7b963..d541421 100644
 +  </button>;
 +}
 +
++function chatResult(project:Project) {
++  const {edit} = project;
++  const removed = Math.max(0, project.duration-total(edit.clips));
++  const captions = edit.layers?.filter(l=>l.kind==="caption").length ?? 0;
++  const model = edit.brief?.chat?.model;
++  const cloud = model && project.engine?.includes("polza/" + model);
++  return [
++    cloud ? describeModel(model) : "На устройстве",
++    removed > .08 ? "Убрано " + removed.toFixed(1).replace(".",",") + " с" : "Без обрезки",
++    captions ? "Субтитры × " + captions : "Без субтитров",
++    edit.gradePlan?.strength && "Цвет скорректирован",
++  ].filter(Boolean).join(" · ");
++}
++
  function App() {
 +  const [book, setBook] = useState<Rulebook>({});
 +  useEffect(() => { void profiles.then(setBook); }, []);
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +306,7 @@ function App() {
+@@ -271,7 +326,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -14399,7 +15014,12 @@ index 7d7b963..d541421 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -284,27 +319,150 @@ function App() {
+@@ -280,31 +335,191 @@ function App() {
+     ),
+     [active, setActive] = useState("demo");
+   const [pending, setPending] = useState<Project | null>(null),
+-    [rules, setRules] = useState<Rules>(defaults),
++    [baseRules, setRules] = useState<Rules>(defaults),
      [busy, setBusy] = useState(false),
      [message, say] = useState(""),
      [initial, setInitial] = useState<
@@ -14429,8 +15049,8 @@ index 7d7b963..d541421 100644
    const [entries, setEntries] = useState<api.Entry[]>([]),
      [step, setStep] = useState("");
    const [remoteJob, setRemoteJob] = useState<api.Job | null>(null);
-+  const [montageStyle, setMontageStyle] = useState<MontageStyle>("clean");
-+  const [usePolza, setUsePolza] = useState(false);
++  const [template, setMontageStyle] = useState<MontageStyle>("clean");
++  const [templateCloud, setUsePolza] = useState(false);
 +  const [vercelModels, setVercelModels] = useState<api.Account["polza"]>();
 +  useEffect(() => {
 +    if (api.hosted || stage !== "settings") return;
@@ -14441,10 +15061,44 @@ index 7d7b963..d541421 100644
 +    return () => controller.abort();
 +  }, [stage]);
 +  const availableModels = api.hosted ? account?.polza : vercelModels;
-+  const [brief, setBrief] = useState<Brief>(emptyBrief);
++  const [templateBrief, setBrief] = useState<Brief>(emptyBrief);
++  const [chat, setChat] = useState(false);
++  const [draft, setDraft] = useState("");
++  const [turns, setTurns] = useState<string[]>([]);
++  const [planModel, setPlanModel] = useState("");
++  const [sample, setSample] = useState<ReferenceSample>();
++  const [sampling, setSampling] = useState(false);
++  const [overrides, setOverrides] = useState<Partial<Rules>>({});
++  const [previous, setPrevious] = useState<{project:Project; movie:Movie|null; note:string}>();
++  const planModels = availableModels?.planModels ?? [];
++  const model = chat && planModels.includes(planModel) ? planModel : "";
++  const usePolza = chat ? !!model : templateCloud;
++  const montageStyle = chat ? "clean" : template;
++  const brief = chat ? makeChat(turns, draft, model, sample) : templateBrief;
++  const rules = chat ? { ...chatRules(baseRules,brief), ...overrides } : baseRules;
++  const mode = chat ? "chat" : "template";
++  function resetChat() {
++    setChat(false);
++    setTurns([]);
++    setDraft("");
++    setSample(undefined);
++    setPlanModel("");
++    setOverrides({});
++    setPrevious(undefined);
++  }
++  function changeRules(next: Rules) {
++    if (!chat) { setRules(next); return; }
++    const diff: Partial<Rules> = {};
++    for (const key of Object.keys(next) as (keyof Rules)[])
++      if (next[key] !== rules[key]) diff[key] = next[key];
++    setOverrides({...overrides,...diff});
++  }
 +  const [refining, setRefining] = useState(false);
 +  const [format, setFormat] = useState(defaultExport);
-+  const hasBrief = !!brief.text.trim();
++  const hasBrief = !!brief.text.trim() || !!brief.chat?.reference;
++  const canStart = !sampling && (!chat || (hasBrief && brief.text.length <= 600 &&
++    (!!model || !draft.trim() || supportedLocally(draft))));
++  const paidModel = model || planModels[0];
 +  const needsText = rules.captions || rules.takes || rules.fillers || montageStyle !== "clean" || hasBrief;
 +  const allowPlan = !!availableModels?.plan && (hasBrief ||
 +    (montageStyle !== "clean" && (montageStyle !== "pulse" || rules.captions)));
@@ -14454,10 +15108,13 @@ index 7d7b963..d541421 100644
 +    allowAsr && "аудио", allowPlan && "текст реплик", allowPlan && hasBrief && "пожелания",
 +    allowGrade && "замеры цвета",
 +  ].filter(Boolean).join(", ");
++  const cloudLevel = !usePolza || !sharedData ? undefined :
++    availableModels?.maxPlanModel && paidModel === availableModels.maxPlanModel ? "max" : "plus";
 +  const [tuning, setTuning] = useState(() => readPreferences());
 +  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
 +  const previews = useMemo(() => briefBook(personal, brief.text), [personal, brief.text]);
 +  const [savedResult, setSavedResult] = useState(true);
++  const resultNote = useRef("");
 +  const [movie, setMovie] = useState<Movie | null>(null);
 +  const [progress, setProgress] = useState<number | null>(null);
 +  const projectOrigin = useRef<StudioPage>("Студия");
@@ -14486,13 +15143,13 @@ index 7d7b963..d541421 100644
        if (value.remote) void api.saveRemote(value).catch((e) => say(e.message));
 +      else if (value.file && !value.demo && cloudEnabled()) {
 +        // Do not block playback, local persistence or export on a network call.
-+        void cloudSave(value).catch(() => {
-+          if (cloudEnabled()) setCloudWarning("Не удалось обновить проект в облаке. Проверь связь и повтори правку.");
++        void cloudSave(value).catch(error => {
++          if (cloudEnabled()) setCloudWarning(error?.name === "CloudLimitError" ? error.message : "Не удалось обновить проект в облаке. Проверь связь и повтори правку.");
 +        });
 +      }
-     }
++    }
 +    return localWrite.current;
-   }
++  }
 +  useEffect(() => {
 +    if (api.hosted || guest) return;
 +    let live = true;
@@ -14519,8 +15176,8 @@ index 7d7b963..d541421 100644
 +      if (sync) setCloudProjects([]);
 +    } catch {
 +      setCloudWarning("Не удалось сохранить настройку. Проверь доступ к хранилищу устройства.");
-+    }
-+  }
+     }
+   }
 +
 +  useEffect(() => {
 +    if (!sync) return;
@@ -14555,7 +15212,7 @@ index 7d7b963..d541421 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +470,18 @@ function App() {
+@@ -312,16 +527,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -14576,7 +15233,7 @@ index 7d7b963..d541421 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +491,12 @@ function App() {
+@@ -331,11 +548,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -14590,7 +15247,7 @@ index 7d7b963..d541421 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +511,10 @@ function App() {
+@@ -350,9 +568,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -14604,7 +15261,7 @@ index 7d7b963..d541421 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +531,22 @@ function App() {
+@@ -369,8 +588,24 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -14618,6 +15275,8 @@ index 7d7b963..d541421 100644
    function start(mode: "upload" | "grade" = "upload") {
 +    stopTask();
 +    lastSpeech.current = null;
++    track("upload");
++    resetChat();
      setIntent(mode);
 +    setMontageStyle("clean");
 +    setFormat(defaultExport);
@@ -14627,7 +15286,7 @@ index 7d7b963..d541421 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +568,30 @@ function App() {
+@@ -392,35 +627,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -14650,6 +15309,7 @@ index 7d7b963..d541421 100644
 -  }
    async function upload(f: File) {
 +    if (busy) return;
++    track("selected");
 +    const controller = new AbortController();
 +    const { signal } = controller;
 +    localRun.current = controller;
@@ -14679,7 +15339,7 @@ index 7d7b963..d541421 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +607,188 @@ function App() {
+@@ -436,102 +667,214 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -14693,11 +15353,14 @@ index 7d7b963..d541421 100644
 +        p.mode = (await api.details(p.id, signal)).mode;
 +        signal.throwIfAborted();
        }
++      track("setup");
        if (intent === "grade") {
++        track("start","grade");
          persist(p);
          open(p, "grade");
          return;
        }
++      resetChat();
 +      setUsePolza(false);
 +      setRefining(false);
 +      setBrief(emptyBrief);
@@ -14707,14 +15370,18 @@ index 7d7b963..d541421 100644
        setStage("settings");
      } catch (e) {
 -      say((e as Error).message);
-+      if (!signal.aborted) say((e as Error).message);
++      if (!signal.aborted) { track("upload_error"); say((e as Error).message); }
      } finally {
 -      setBusy(false);
 +      if (localRun.current === controller) { localRun.current = null; setBusy(false); }
      }
    }
    async function apply() {
-     if (!pending || busy) return;
+-    if (!pending || busy) return;
++    if (!pending || busy || !canStart || localRun.current) return;
++    track("start", mode);
++    if (refining && chat) track("chat_revision",mode);
++    setStep("Готовим монтаж…");
      setBusy(true);
      say("");
 +    const controller = new AbortController();
@@ -14724,7 +15391,7 @@ index 7d7b963..d541421 100644
 +      const current = await profiles;
 +      controller.signal.throwIfAborted();
 +      const base = tunedBook(current,tuning)[montageStyle];
-+      const ref = briefRules(base, brief.text);
++      const ref = chat ? directedRules(base ?? {}, instructions(brief)) : briefRules(base, brief.text);
 +      const p: Project = {
          ...pending,
 +        engine: undefined, words: undefined, quiet: undefined,
@@ -14816,14 +15483,14 @@ index 7d7b963..d541421 100644
 +          if (textUnavailable) say("Распознавание текста недоступно. Монтаж собран по голосу и паузам.");
 +          else if (!data.words.length && (rules.captions || rules.takes || rules.fillers))
 +            say("Разборчивой речи для субтитров не найдено. Проверь монтаж в редакторе.");
-         }
-       }
--      p.edit = applyStyle(p.edit, builtins[0]);
--      if (p.remote) await api.saveRemote(p);
++        }
++      }
++      let planError = "";
 +      const { edit, analysis } = await finishMontage(p, montageStyle, controller.signal, setStep, base,
 +        usePolza && allowPlan
 +          ? cues => p.remote ? api.planMontage(p.id, montageStyle, cues, controller.signal, brief.text)
-+            : aiPlan(montageStyle, cues, brief.text, controller.signal)
++            : aiPlan(montageStyle, cues, brief.text, controller.signal, model || undefined)
++                .catch(error => { planError = error.message; throw error; })
 +          : undefined, brief);
 +      controller.signal.throwIfAborted();
 +      p.edit = { ...edit, exportSettings: format };
@@ -14831,10 +15498,12 @@ index 7d7b963..d541421 100644
 +      if (analysis) p.engine = ((p.engine ?? "manual") + "/" + analysis).slice(0, 100);
 +      const planFallback = usePolza && allowPlan && analysis && !analysis.startsWith("polza/");
 +      if (asrFallback || planFallback) {
++        track("ai_fallback",mode);
 +        const part = asrFallback && planFallback ? "речи и акцентов" : asrFallback ? "речи" : "акцентов";
-+        say("Polza.ai не вернула результат. Для " + part + " использовали встроенный анализ");
++        say((planError || "Polza.ai не вернула результат") + ". Для " + part + " использовали встроенный анализ");
 +      } else if (analysis === "fallback") say("Не удалось загрузить модель для анализа смысла. Акценты выбраны по тексту и длительности фраз.");
-+      const previousColor = refining && !p.remote ? pending.edit.gradePlan : undefined;
++      const previousColor = refining && !p.remote && (usePolza || !pending.edit.gradePlan?.ai)
++        ? pending.edit.gradePlan : undefined;
 +      if (rules.grade && (p.remote || p.file)) {
 +        const src = p.remote ? "" : URL.createObjectURL(p.file!);
 +        try {
@@ -14847,16 +15516,31 @@ index 7d7b963..d541421 100644
 +            grade = await aiGrade(grade, controller.signal);
 +          }
 +          p.edit = { ...p.edit, gradePlan: grade };
-+          if (usePolza && allowGrade && !grade.ai)
++          if (usePolza && allowGrade && !grade.ai) {
++            track("ai_fallback",mode);
 +            say(prev => [prev, "Для цветокора использовали встроенный анализ"].filter(Boolean).join(" · "));
++          }
 +        } catch {
 +          controller.signal.throwIfAborted();
 +          say(prev => [prev, "Цветокор не применился. Его можно повторить в редакторе"].filter(Boolean).join(" · "));
 +        } finally {
 +          if (src) URL.revokeObjectURL(src);
-+        }
-+      }
+         }
+       }
+-      p.edit = applyStyle(p.edit, builtins[0]);
+-      if (p.remote) await api.saveRemote(p);
 +      controller.signal.throwIfAborted();
++      if (!p.remote) {
++        const usedPlan = analysis?.startsWith("polza/");
++        const usedAny = usedPlan || p.engine?.startsWith("polza/") || p.edit.gradePlan?.ai;
++        p.edit.processing = usedAny ? (usedPlan ? cloudLevel : "plus") : undefined;
++        if (refining) setPrevious({project:pending, movie, note:resultNote.current});
++      }
++      if (chat && usePolza && p.words?.length && !analysis)
++        say(old => old || "Нет реплик для плана. Использовали настройки на устройстве");
++      if (chat && !p.words?.length)
++        say(old => old || "Речь не найдена. Текстовые акценты недоступны");
++      track("ready",mode);
 +      setSavedResult(true);
        persist(p);
 -      open(p);
@@ -14872,6 +15556,7 @@ index 7d7b963..d541421 100644
 +      setProgress(0);
 +      setPending(null);
 +      setStage("result");
++      track("export_start",mode);
 +      try {
 +        const { signal } = controller;
 +        const report = (n: number) => { if (!signal.aborted) setProgress(Math.round(n)); };
@@ -14889,16 +15574,18 @@ index 7d7b963..d541421 100644
 +            if (p.file) URL.revokeObjectURL(src);
 +          }
 +        }
-+        if (!signal.aborted) setMovie(result);
++        if (!signal.aborted) { setMovie(result); track("export_done",mode); }
 +      } catch (e) {
-+        if (!controller.signal.aborted) console.warn("MP4 export failed", e);
++        if (!controller.signal.aborted) track("export_error",mode);
 +      }
      } catch (e) {
 -      say(
 -        (e as Error).message || "Не удалось собрать монтаж. Исходник сохранён.",
 -      );
-+      if (!controller.signal.aborted)
++      if (!controller.signal.aborted) {
++        track(refining && chat ? "revision_error" : "edit_error",mode);
 +        say((e as Error).message || "Не удалось собрать монтаж. Можно повторить с тем же файлом.");
++      }
      } finally {
 -      setBusy(false);
 +      if (localRun.current === controller) {
@@ -14918,7 +15605,7 @@ index 7d7b963..d541421 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +804,30 @@ function App() {
+@@ -547,14 +890,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -14951,7 +15638,7 @@ index 7d7b963..d541421 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +835,11 @@ function App() {
+@@ -562,10 +921,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -14964,7 +15651,7 @@ index 7d7b963..d541421 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +849,29 @@ function App() {
+@@ -575,21 +935,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -14997,7 +15684,7 @@ index 7d7b963..d541421 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +880,64 @@ function App() {
+@@ -598,29 +966,83 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -15052,17 +15739,36 @@ index 7d7b963..d541421 100644
 +      localRun.current = null;
 +      setBusy(false);
 +      setMovie(null);
++      setPrevious(undefined);
 +      setProgress(null);
 +      say("");
 +      if (edit) open(project);
 +      else setStage("home");
 +    }
 +    return <MontageResult project={project} saved={savedResult} movie={movie} progress={progress} message={message}
++      undo={previous ? () => {
++        const restored = {...previous.project, updated:Date.now()};
++        setPrevious(undefined);
++        setMovie(previous.movie ? {...previous.movie} : null);
++        setSavedResult(true);
++        persist(restored);
++        void flush(restored.id);
++        say(previous.note);
++      } : undefined}
 +      refine={() => {
++        resultNote.current = message;
++        const prior = project.edit.brief?.chat;
++        setChat(!!prior);
++        setTurns(prior?.turns ?? []);
++        setDraft("");
++        setPlanModel(prior?.model ?? "");
++        const saved = prior?.reference;
++        setSample(saved ? { ...saved, name:"Референс", measured:saved } : undefined);
++        setOverrides({});
 +        setPending(project);
 +        setRefining(true);
 +        setMontageStyle(project.edit.montageStyle ?? "clean");
-+        setBrief(project.edit.brief ?? emptyBrief);
++        setBrief(prior ? emptyBrief : project.edit.brief ?? emptyBrief);
 +        setFormat(project.edit.exportSettings ?? defaultExport);
 +        setRules(project.rules);
 +        setUsePolza(false);
@@ -15075,7 +15781,7 @@ index 7d7b963..d541421 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +957,15 @@ function App() {
+@@ -640,13 +1062,15 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -15092,7 +15798,7 @@ index 7d7b963..d541421 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +976,22 @@ function App() {
+@@ -657,13 +1081,22 @@ function App() {
              {message} ×
            </button>
          )}
@@ -15117,7 +15823,7 @@ index 7d7b963..d541421 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1025,50 @@ function App() {
+@@ -697,94 +1130,67 @@ function App() {
              </button>
            ))}
          start={start}
@@ -15212,7 +15918,7 @@ index 7d7b963..d541421 100644
 +        if (refining) setStage("result");
 +        else setStage(stage === "settings" ? "upload" : "home");
 +        setPending(null);
-+        say("");
++        say(refining ? resultNote.current : "");
 +        setStep("");
 +      }}/>
 +      {stage === "upload" ? <>
@@ -15221,6 +15927,18 @@ index 7d7b963..d541421 100644
 +      </> : pending && <>
 +        <h1>{refining ? "Уточнить монтаж" : "Настройки монтажа"}</h1>
 +        <div className="mp-source"><span>{pending.name}</span><span>{time(pending.duration)}</span></div>
++        {!pending.remote && <div className="yc-tabs" role="group" aria-label="Режим монтажа">
++          {["По шаблону","По запросу"].map((item,i)=><button key={item}
++            aria-pressed={chat === (i===1)} disabled={busy}
++            onClick={()=>{ setChat(i===1); say(""); }}>{item}</button>)}
++        </div>}
++        {chat ? <ChatComposer draft={draft} setDraft={setDraft} turns={turns}
++          editHistory={()=>{ setDraft(brief.text); setTurns([]); }}
++          sample={sample} setSample={setSample} busy={busy} reading={setSampling}
++          selected={model} select={setPlanModel} models={planModels} rules={rules} brief={brief}
++          sharing={sharedData} refining={refining}
++          reply={refining ? chatResult(pending) : undefined}/>
++        : <>
 +        <MontagePicker book={previews} captions={rules.captions}
 +          change={(id, patch) => {
 +            const next = {...tuning};
@@ -15232,8 +15950,12 @@ index 7d7b963..d541421 100644
 +          project={pending} value={montageStyle} choose={setMontageStyle} busy={busy}/>
 +        <MontageBrief value={brief} change={setBrief} mode={montageStyle} choose={setMontageStyle}
 +          uid={owner} busy={busy} remote={pending.remote} expandedOnMount={refining}/>
-+        <RulePanel rules={rules} set={setRules} disabled={busy}/>
-+        {sharedData && <ToggleRow
++        </>}
++        {chat ? <details className="yc-rules">
++          <summary>Обработка<span>{rules.captions ? "С субтитрами" : "Без субтитров"}</span><ChevronDown label="" size={16}/></summary>
++          <RulePanel rules={rules} set={changeRules} disabled={busy}/>
++        </details> : <RulePanel rules={rules} set={changeRules} disabled={busy}/>}
++        {!chat && sharedData && <ToggleRow
 +          label="Обработка через Polza.ai" hint={"Отправим в Polza.ai " + sharedData}
 +          disabled={busy} on={usePolza} change={() => setUsePolza(v => !v)}/>}
 +        <ExportRow value={format} change={setFormat} duration={pending.duration} disabled={busy}/>
@@ -15242,9 +15964,10 @@ index 7d7b963..d541421 100644
 +      {stage === "settings" && <div className="mp-actions">
 +        {message && <p className="mp-message st-error" role="status">{message}</p>}
 +        {busy && <p role="status">{step}</p>}
++        {!busy && <QuoteLine selection={{format,grade:rules.grade,style:montageStyle,cloud:cloudLevel,reference:chat && !!sample}}/>}
 +        {busy
 +          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
-+          : <button className="mp-primary" disabled={busy} onClick={apply}>{refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
++          : <button className="mp-primary" disabled={busy || !canStart} onClick={apply}>{refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
 +      </div>}
 +    </main>
    );
@@ -15273,7 +15996,7 @@ index 0000000..d4d81e2
 +  return video;
 +}
 diff --git a/frontend/src/studio/media.ts b/frontend/src/studio/media.ts
-index bf10d8e..031dc18 100644
+index bf10d8e..ba13f7b 100644
 --- a/frontend/src/studio/media.ts
 +++ b/frontend/src/studio/media.ts
 @@ -1,73 +1,106 @@
@@ -15418,7 +16141,7 @@ index bf10d8e..031dc18 100644
      if (video.readyState >= 2) {
        try {
          const canvas = document.createElement("canvas");
-@@ -77,8 +110,9 @@ export async function inspectVideo(file: File) {
+@@ -77,66 +110,44 @@ export async function inspectVideo(file: File) {
          poster = canvas.toDataURL("image/jpeg", 0.76);
        } catch { /* The thumbnail is optional for import. */ }
      }
@@ -15429,10 +16152,36 @@ index bf10d8e..031dc18 100644
      video.removeAttribute("src");
      video.load();
      URL.revokeObjectURL(url);
-@@ -92,51 +126,3 @@ export function download(blob: Blob, name: string) {
-   a.click();
-   setTimeout(() => URL.revokeObjectURL(url), 20000);
+   }
  }
+ export function download(blob: Blob, name: string) {
++  // Keep the tap's user activation. A mobile WebView can expose the native
++  // Save Video / Save to Files sheet even when blob: downloads are ignored.
++  if (blob.type.startsWith("video/") && navigator.maxTouchPoints > 0 &&
++      typeof navigator.share === "function" && typeof navigator.canShare === "function") {
++    try {
++      const file = new File([blob], name, { type: blob.type.split(";")[0] });
++      const data = { files: [file] };
++      if (navigator.canShare(data)) {
++        void navigator.share(data).catch(error => {
++          if (error?.name !== "AbortError") downloadLink(blob, name);
++        });
++        return;
++      }
++    } catch (error) {
++      if ((error as Error)?.name === "AbortError") return;
++    }
++  }
++  downloadLink(blob, name);
++}
++function downloadLink(blob: Blob, name: string) {
+   const url = URL.createObjectURL(blob);
+   const a = document.createElement("a");
+   a.href = url;
+   a.download = name;
+-  a.click();
+-  setTimeout(() => URL.revokeObjectURL(url), 20000);
+-}
 -
 -export async function speechRanges(
 -  file: Blob,
@@ -15479,10 +16228,16 @@ index bf10d8e..031dc18 100644
 -    return null;
 -  } finally {
 -    if (audio) await audio.close();
--  }
--}
++  a.hidden = true;
++  document.body.append(a);
++  try { a.click(); }
++  finally {
++    a.remove();
++    setTimeout(() => URL.revokeObjectURL(url), 20000);
+   }
+ }
 diff --git a/frontend/src/studio/model.ts b/frontend/src/studio/model.ts
-index b619ed9..eee2536 100644
+index b619ed9..33100d5 100644
 --- a/frontend/src/studio/model.ts
 +++ b/frontend/src/studio/model.ts
 @@ -1,6 +1,7 @@
@@ -15494,7 +16249,7 @@ index b619ed9..eee2536 100644
  import type { GradePlan } from "./grade-profile";
  export type Rules = {
    pauses: boolean;
-@@ -12,26 +13,33 @@ export type Rules = {
+@@ -12,26 +13,34 @@ export type Rules = {
  };
  export const defaults: Rules = {
    pauses: true,
@@ -15518,6 +16273,7 @@ index b619ed9..eee2536 100644
  export type Position = { x: number; y: number };
  export type Look = "Оригинал" | "Нейтральный" | "Светлее" | "Теплее";
  export type Edit = {
++  processing?: "plus" | "max";
 +  brief?: import("./montage-brief").Brief;
 +  montageStyle?: import("./montage-styles").MontageStyle;
 +  exportSettings?: import("./export-settings").ExportSettings;
@@ -15529,7 +16285,7 @@ index b619ed9..eee2536 100644
    voiceVolume?: number;
    gradePlan?: GradePlan;
    sound?: Sound;
-@@ -41,7 +49,7 @@ export type Edit = {
+@@ -41,7 +50,7 @@ export type Edit = {
    pan: Position;
    look: Look;
    overlay?: { url: string; pos: Position };
@@ -15538,7 +16294,7 @@ index b619ed9..eee2536 100644
  };
  export type Project = {
    id: string;
-@@ -67,6 +75,15 @@ export const uid = () =>
+@@ -67,6 +76,15 @@ export const uid = () =>
  export const clamp = (v: number, lo: number, hi: number) =>
    Math.max(lo, Math.min(v, hi));
  export const length = (c: Clip) => c.end - c.start;
@@ -15592,16 +16348,16 @@ index 0000000..3930775
 +.mp-brief-body > small { display: block; margin: 0 0 8px; }
 diff --git a/frontend/src/studio/montage-brief.ts b/frontend/src/studio/montage-brief.ts
 new file mode 100644
-index 0000000..32abecb
+index 0000000..02a067f
 --- /dev/null
 +++ b/frontend/src/studio/montage-brief.ts
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,136 @@
 +import type { MontageStyle } from "./montage-styles";
 +import type { ReferenceRules, Rulebook } from "./reference-rules";
 +import type { VisualMaterial } from "./studio-materials";
 +import { clamp } from "./model";
 +
-+export type Brief = { text: string; materialIds: string[] };
++export type Brief = { chat?: import("./chat-plan").ChatPlan; text: string; materialIds: string[] };
 +export const emptyBrief: Brief = { text: "", materialIds: [] };
 +export type BriefDirection = {
 +  textColor?: string; accentColor?: string; textScale?: number;
@@ -15664,6 +16420,7 @@ index 0000000..32abecb
 +    }
 +    if (/инфографик|цифр|статистик/.test(line)) d.facts = !off;
 +    if (/субтитр|текст|шрифт|титр/.test(line)) {
++      if (/верни (?:суб)?титр|добавь (?:суб)?титр/.test(line)) d.captions = true;
 +      if (/без (?:суб)?титр|без текста|убери (?:все )?(?:суб)?титр/.test(line)) d.captions = false;
 +      if (!off) {
 +        if (/крупн|увелич|побольш|большой/.test(line)) d.textScale = 1.25;
@@ -15931,17 +16688,18 @@ index 2fdf456..7490e71 100644
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage-styles.ts b/frontend/src/studio/montage-styles.ts
 new file mode 100644
-index 0000000..0e94e4d
+index 0000000..2a71130
 --- /dev/null
 +++ b/frontend/src/studio/montage-styles.ts
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,343 @@
++import { instructions } from "./chat-plan";
 +import { direct, motionProfiles, profileFor, profilePreset, type Meaning as Score } from "./motion-profiles";
 +import type { ReferenceRules } from "./reference-rules";
 +import { captions, restoreCut } from "./auto-edit";
 +import { makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import { applyStyle, builtins, type Preset } from "./styles";
 +import type { Edit, Project } from "./model";
-+import { directedRules, direction, emptyBrief, resolveMaterials, type Brief, type BriefDirection, type Intent } from "./montage-brief";
++import { directedRules, emptyBrief, resolveMaterials, type Brief, type BriefDirection, type Intent } from "./montage-brief";
 +import type { VisualMaterial } from "./studio-materials";
 +import face from "../editor-kit/studio/assets/face.png";
 +import cat from "../editor-kit/studio/assets/cat.png";
@@ -16174,19 +16932,48 @@ index 0000000..0e94e4d
 +  });
 +  const accent = d.accentColor;
 +  const captions = new Map(cues.map((cue,i) => [cue.id,scores[i]]));
++  // Space camera beats on the final timeline but store source times, so
++  // a trim or reorder in the editor carries the accent with the clip.
++  const beats = new Map<string,{start:number;end:number;index:number}[]>();
++  const emphasized = new Set<string>();
++  if (brief.chat && (d.cameraZoom || accent || d.interval)) {
++    const spacing = d.interval ?? 6;
++    let next = 0;
++    for (const slot of sequence(edit.clips)) {
++      const clip = slot.clip;
++      const rows = cues.filter(c => c.anchor === clip.id);
++      const accents = [];
++      while (next < slot.end) {
++        const from = clip.start + next - slot.start;
++        const eligible = rows.filter(c => c.start >= from && c.start < from + spacing * .65);
++        const cue = eligible.find(c => captions.get(c.id)?.relevance) ?? eligible[0];
++        const start = cue?.start ?? from;
++        if (cue) emphasized.add(cue.id);
++        const end = Math.min(clip.end, start + Math.min(1.5, spacing * .75));
++        if (end - start > .25) accents.push({start,end,index:accents.length});
++        next += spacing;
++      }
++      beats.set(clip.id, accents);
++    }
++  }
 +  return {
 +    ...edit, brief, montageStyle: mode,
 +    clips: !d.cameraZoom || profileFor(mode) ? edit.clips : edit.clips.map(clip => ({
-+      ...clip, motion: {design:"minimal", zoom:d.cameraZoom!, accents:[]},
++      ...clip, motion: {design:"minimal", zoom:d.cameraZoom!, accents:beats.get(clip.id) ?? []},
 +    })),
-+    layers: !accent ? layers : layers.map(l => {
++    layers: !accent && !brief.chat?.reference?.interval ? layers : layers.map(l => {
++      if (!accent) {
++        if (l.kind === "caption" && emphasized.has(l.id))
++          return {...l, style:{...l.style, size:Math.min(20,l.style.size*1.12)}};
++        return l;
++      }
 +      if (l.kind === "text" && l.name.startsWith("Инфографика")) {
 +        const [r,g,b] = [1,3,5].map(i => parseInt(accent.slice(i,i+2),16));
 +        const ink = r*.299 + g*.587 + b*.114 > 144 ? "#141414" : "#ffffff";
 +        return {...l,style:{...l.style,background:accent,color:ink}};
 +      }
 +      if (l.kind !== "caption") return l;
-+      const marked = l.treatment || quantity.test(l.text ?? "") || (captions.get(l.id)?.relevance ?? 0) > .75;
++      const marked = emphasized.has(l.id) || l.treatment || quantity.test(l.text ?? "") || (captions.get(l.id)?.relevance ?? 0) > .75;
 +      return {...l,style:{...l.style, highlight:accent, ...(marked ? {color:accent} : {})}};
 +    }),
 +  };
@@ -16197,8 +16984,8 @@ index 0000000..0e94e4d
 +  planner?: (cues: Layer[]) => Promise<{ scores: Score[] | null; model?: string; direction?: BriefDirection }>,
 +  brief: Brief = emptyBrief,
 +) {
-+  const custom = !!brief.text.trim() || !!brief.materialIds.length;
-+  const local = direction(brief.text);
++  const custom = !!brief.chat || !!brief.text.trim() || !!brief.materialIds.length;
++  const local = instructions(brief);
 +  const rules = directedRules(ref, local);
 +  const tail = local.restoreTail && p.mode !== "trial" && p.edit.decisions?.find(cut =>
 +    cut.state === "cut" && cut.reason === "pause" && Math.abs(cut.end - p.duration) < .02);
@@ -16213,7 +17000,7 @@ index 0000000..0e94e4d
 +    signal.throwIfAborted();
 +  }
 +  function finish(analysis: string, scores: Score[] = [], cloud?: BriefDirection) {
-+    const d = cloud ? direction(brief.text, cloud) : local;
++    const d = cloud ? instructions(brief, cloud) : local;
 +    const prefs = directedRules(ref, d);
 +    const edit = applyStyle(sourceEdit, captionPreset(mode, prefs));
 +    const suppress = mode === "clean" || (mode === "pulse" && !p.rules.captions) ||
@@ -17536,6 +18323,67 @@ index 0000000..a0440ce
 +  const sound = p.edit.sound && { ...p.edit.sound, file: decode(p.edit.sound.file) };
 +  return { ...p, file: p.file && decode(p.file), edit: { ...p.edit, layers, sound } };
 +}
+diff --git a/frontend/src/studio/quote.ts b/frontend/src/studio/quote.ts
+new file mode 100644
+index 0000000..618eb84
+--- /dev/null
++++ b/frontend/src/studio/quote.ts
+@@ -0,0 +1,31 @@
++import type { ExportSettings } from "./export-settings";
++import type { MontageStyle } from "./montage-styles";
++
++export type Access = "free" | "plus" | "max";
++export type Selection = {
++  format: ExportSettings;
++  grade: boolean;
++  style?: MontageStyle;
++  cloud?: "plus" | "max";
++  reference?: boolean;
++};
++
++// Presentation only. Never use a client estimate as a receipt or to grant
++// model access. The production pilot has no checkout and no billable action.
++const pilot = { free: 0, plus: 0, max: 0 } as const;
++
++export function quote(selection: Selection, rates: Readonly<Record<Access, number>> = pilot) {
++  const { format, grade, style, cloud, reference } = selection;
++  const items = [
++    cloud && "Облачная обработка",
++    style && !["clean", "pulse", "story"].includes(style) && "Шаблон",
++    reference && "Видео-референс",
++    grade && "Автоцветокор",
++    format.resolution === 1080 && "1080p",
++    format.fps > 24 && "30 кадр/с",
++    format.quality === "high" && "Высокое качество",
++  ].filter((item): item is string => !!item);
++  // One project, one highest applicable tier, no cumulative surcharges.
++  const tier: Access = cloud === "max" ? "max" : items.length ? "plus" : "free";
++  return { tier, items, total: rates[tier] };
++}
+diff --git a/frontend/src/studio/reference-input.css b/frontend/src/studio/reference-input.css
+new file mode 100644
+index 0000000..fc3c0c1
+--- /dev/null
++++ b/frontend/src/studio/reference-input.css
+@@ -0,0 +1,18 @@
++.mp-reference input[type=file] { display: none; }
++.mp-ref-row { display: flex; align-items: center; gap: 5px; min-height: 44px; }
++.mp-ref-row button {
++  min-height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: center;
++  font-size: 14px; gap: 7px; color: var(--ms-action-text); padding: 0; background: none;
++}
++.mp-ref-row .mp-ref-add { justify-content: flex-start; width: 100%; }
++.mp-ref-add span { text-align: right; font-size: 13px; }
++.mp-ref-row span { flex: 1; font-size: 14px; color: var(--sub); }
++.mp-ref-row .mp-ref-choice {
++  border-radius: 13px; flex: 1 1 auto; background: #1d1d1f; font-size: 13px;
++  color: var(--sub); white-space: nowrap; gap: 5px;
++}
++.mp-ref-row .mp-ref-choice[aria-pressed=true] {
++  opacity: 1; color: white; box-shadow: inset 0 0 0 1px var(--ms-action-text);
++}
++.mp-ref-choice i { width: 14px; height: 14px; border-radius: 50%; }
++.mp-reference small { color: #ffada6; display: block; margin: 4px 0; font-size: 13px; }
 diff --git a/frontend/src/studio/reference-rules.ts b/frontend/src/studio/reference-rules.ts
 new file mode 100644
 index 0000000..ed2dfc7
@@ -17598,12 +18446,144 @@ index 0000000..ed2dfc7
 +    return {}; // local/offline builds retain the built-in policy
 +  } finally { clearTimeout(timer); }
 +}
+diff --git a/frontend/src/studio/reference-video.ts b/frontend/src/studio/reference-video.ts
+new file mode 100644
+index 0000000..d7af996
+--- /dev/null
++++ b/frontend/src/studio/reference-video.ts
+@@ -0,0 +1,125 @@
++import { seekExportFrame } from "./export-frame";
++import { frameSource } from "./media-frames";
++
++type Measurements = { interval?: number; accentColor?: string };
++export type ReferenceSample = Measurements & { name: string; measured: Measurements };
++
++function median(values: number[]) {
++  const sorted = [...values].sort((a,b) => a-b);
++  const mid = Math.floor(sorted.length / 2);
++  return (sorted[mid] + sorted[(sorted.length - 1) - mid]) / 2;
++}
++
++function difference(a: Uint8ClampedArray, b: Uint8ClampedArray) {
++  let sum = 0;
++  for (let i=0; i<a.length; i+=4) {
++    sum += Math.abs(a[i]-b[i]) + Math.abs(a[i+1]-b[i+1]) + Math.abs(a[i+2]-b[i+2]);
++  }
++  return sum * 4 / (a.length * 3);
++}
++
++// A rough accent rhythm, not a cut list. Ignore gradual movement and flashes
++// that immediately return to the same shot. No detected cuts means no override.
++function rhythm(frames: Uint8ClampedArray[], duration: number) {
++  const jumps = frames.slice(1).map((next, i) => difference(next, frames[i]));
++  const baseline = median(jumps);
++  const threshold = Math.max(26, baseline + Math.max(14, median(jumps.map(d => Math.abs(d-baseline))) * 4));
++  const cuts: number[] = [];
++  for (let i=0; i<jumps.length; i++) {
++    if (jumps[i] < threshold) continue;
++    if (jumps[i+1] >= threshold && difference(frames[i],frames[i+2]) < threshold * .7) {
++      ++i;
++      continue;
++    }
++    const t = (i+1) * duration / frames.length;
++    if (!cuts.length || t - cuts[cuts.length - 1] > .65) cuts.push(t);
++  }
++  if (!cuts.length) return;
++  const seconds = cuts.length === 1 ? duration / 2 : median(cuts.slice(1).map((t,i) => t-cuts[i]));
++  return Math.max(1, Math.round(seconds * 10) / 10);
++}
++
++// Pool neighbouring saturated hues. Weight vivid colours above a large area
++// of weakly coloured background and avoid treating ordinary skin as an accent.
++function accent(frames: Uint8ClampedArray[]) {
++  const hues = Array.from({length:24}, () => ({weight:0, r:0, g:0, b:0, count:0}));
++  for (const data of frames) {
++    for (let i=0; i<data.length; i+=4) {
++      const r=data[i], g=data[i+1], b=data[i+2];
++      const peak = Math.max(r,g,b), chroma = peak - Math.min(r,g,b);
++      if (peak < 128 || chroma < peak * .45 || chroma < 80) continue;
++      const hue = peak===r ? (g-b)/chroma : peak===g ? 2+(b-r)/chroma : 4+(r-g)/chroma;
++      if (hue > .05 && hue < .83 && chroma < peak * .73) continue;
++      const h = hues[(Math.round(hue * 4) + 24)%24];
++      const weight = chroma ** 3;
++      h.weight += weight;
++      h.r += weight*r; h.g += weight*g; h.b += weight*b;
++      h.count++;
++    }
++  }
++  const main = hues.sort((a,b) => b.weight-a.weight)[0];
++  if (!main.weight || main.count < frames.length * frames[0].length / 4 * .002) return;
++  return "#" + [main.r,main.g,main.b].map(n => Math.round(n / main.weight).toString(16).padStart(2,"0")).join("");
++}
++
++export function referenceFeatures(frames: Uint8ClampedArray[], duration:number): Measurements {
++  return { interval: rhythm(frames, duration), accentColor: accent(frames) };
++}
++
++export async function inspectReference(file: File, signal: AbortSignal): Promise<ReferenceSample> {
++  signal.throwIfAborted();
++  const canvas = document.createElement("canvas");
++  canvas.width = canvas.height = 48;
++  const ctx = canvas.getContext("2d", {willReadFrequently:true});
++  if (!ctx) throw Error();
++  const video = frameSource();
++  const url = URL.createObjectURL(file);
++  const frames: Uint8ClampedArray[] = [];
++  function save(source: CanvasImageSource) {
++    signal.throwIfAborted();
++    ctx!.drawImage(source,0,0,canvas.width,canvas.height);
++    frames.push(ctx!.getImageData(0,0,canvas.width,canvas.height).data);
++  }
++  video.muted = true;
++  let duration = 0;
++  const native = new AbortController();
++  const cancel = () => native.abort();
++  let stall = setTimeout(cancel,4000);
++  signal.addEventListener("abort",cancel,{once:true});
++  try {
++    // Some MOV recordings have a nonzero first video timestamp.
++    await seekExportFrame(video, url, .15, native.signal);
++    duration = Math.min(30,video.duration);
++    const count = Math.max(3,Math.ceil(duration * 3));
++    for (let i=0; i<count; i++) {
++      clearTimeout(stall);
++      stall = setTimeout(cancel,3500);
++      await seekExportFrame(video, url, duration * (i+.5) / count, native.signal);
++      save(video);
++    }
++  } catch {
++    signal.throwIfAborted();
++    frames.length = 0;
++  } finally {
++    clearTimeout(stall);
++    signal.removeEventListener("abort",cancel);
++    video.pause();
++    video.removeAttribute("src");
++    video.load();
++    video.remove();
++    URL.revokeObjectURL(url);
++  }
++  if (!frames.length) {
++    // Native decoding may fail before WebKit has even reported duration.
++    // Recover in one local pass, without repeated seeking into the file.
++    const { referencePixels } = await import("./speech-audio");
++    const pixels = await referencePixels(file,signal);
++    const stride = 48*48*4;
++    for (let i=0; i+stride<=pixels.length; i+=stride)
++      frames.push(new Uint8ClampedArray(pixels.buffer,pixels.byteOffset+i,stride));
++    if (!frames.length) throw Error("Нет кадров");
++    duration = frames.length / 3;
++  }
++  const measured = referenceFeatures(frames,duration);
++  return { name:file.name, measured, ...measured };
++}
 diff --git a/frontend/src/studio/render.ts b/frontend/src/studio/render.ts
-index 1a72c9b..77f6573 100644
+index 1a72c9b..4a4b672 100644
 --- a/frontend/src/studio/render.ts
 +++ b/frontend/src/studio/render.ts
-@@ -1,4 +1,8 @@
+@@ -1,4 +1,9 @@
 -import { length, total, type Project } from "./model";
++import { jpegEncoder } from "./frame-jpeg";
 +import { seekExportFrame } from "./export-frame";
 +import { titleFonts } from "./title-art";
 +import { frameSource } from "./media-frames";
@@ -17612,7 +18592,7 @@ index 1a72c9b..77f6573 100644
  import { readLayers } from "./layers";
  import { ColorRenderer } from "./color-render";
  import { LayerMedia, paintScene } from "./layer-render";
-@@ -17,23 +21,88 @@ export function exportFormat() {
+@@ -17,23 +22,88 @@ export function exportFormat() {
      "video/webm",
    ].find((s) => MediaRecorder.isTypeSupported(s));
  }
@@ -17627,6 +18607,7 @@ index 1a72c9b..77f6573 100644
 +  const ctx = canvas.getContext("2d", { alpha: false })!;
 +  const layers = readLayers(p.edit), { fps } = spec;
 +  const count = Math.ceil(total(p.edit.clips) * fps);
++  const jpeg = jpegEncoder(canvas,spec.crf < 20 ? .97 : .93,signal);
 +  let frame = 0, poster: string | undefined;
 +  video.muted = true;
 +  try {
@@ -17651,8 +18632,7 @@ index 1a72c9b..77f6573 100644
 +          await assets.position(layers, at.clip, at.source, t, false, true);
 +          paintScene(ctx, p, layers, at.clip, video, assets, colors, at.source, t);
 +          if (frame === Math.min(count - 1, 10)) poster = canvas.toDataURL("image/jpeg", .78);
-+          batch.push(await new Promise<Blob>((ok, fail) =>
-+            canvas.toBlob((blob) => blob ? ok(blob) : fail(Error("Не удалось записать кадр.")), "image/jpeg", spec.crf < 20 ? .97 : .93)));
++          batch.push(await jpeg());
 +          if (frame % 6 === 0) progress(Math.floor((frame + 1) * 96 / count));
 +        }
 +        return new Blob(batch);
@@ -17709,7 +18689,7 @@ index 1a72c9b..77f6573 100644
    const audio = new AudioContext(),
      dest = audio.createMediaStreamDestination(),
      voice = audio.createMediaElementSource(video);
-@@ -75,34 +144,22 @@ export async function renderFile(
+@@ -75,34 +145,22 @@ export async function renderFile(
      if (!playing) bed.pause();
    }
    try {
@@ -17754,7 +18734,7 @@ index 1a72c9b..77f6573 100644
      });
      const chunks: BlobPart[] = [];
      let encodingError = false;
-@@ -196,6 +253,7 @@ export async function renderFile(
+@@ -196,6 +254,7 @@ export async function renderFile(
          el.pause();
          el.removeAttribute("src");
          el.load();
@@ -17763,7 +18743,7 @@ index 1a72c9b..77f6573 100644
      if (bedUrl) URL.revokeObjectURL(bedUrl);
      stream.getTracks().forEach((track) => track.stop());
 diff --git a/frontend/src/studio/service.ts b/frontend/src/studio/service.ts
-index 97ef32a..65f9c41 100644
+index 97ef32a..e6b49db 100644
 --- a/frontend/src/studio/service.ts
 +++ b/frontend/src/studio/service.ts
 @@ -1,11 +1,14 @@
@@ -17778,7 +18758,7 @@ index 97ef32a..65f9c41 100644
  
  export const hosted = !!document.querySelector('meta[name="yapme-server"]');
 -export type Account = { uid: number; pilot: boolean };
-+export type Account = { uid: number; pilot: boolean; polza?: { asr: boolean; plan: boolean; grade: boolean } };
++export type Account = { uid: number; pilot: boolean; polza?: { asr: boolean; plan: boolean; grade: boolean; planModels?: string[]; maxPlanModel?: string } };
  export type Job = {
    id: string;
    kind: "analyze" | "render" | "grade";
@@ -18452,17 +19432,17 @@ index 0000000..200b6c1
 +}
 diff --git a/frontend/src/studio/speech-audio.ts b/frontend/src/studio/speech-audio.ts
 new file mode 100644
-index 0000000..535244f
+index 0000000..4c5083a
 --- /dev/null
 +++ b/frontend/src/studio/speech-audio.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,123 @@
 +import { maxSourceSeconds, type Project } from "./model";
 +import core from "@ffmpeg/core?raw";
 +import wasmUrl from "@ffmpeg/core/wasm?url&no-inline";
 +import workerSource from "./audio-worker.js?raw";
 +
 +type PCM = Float32Array<ArrayBuffer> | null;
-+type DecoderResult = { pcm: PCM } | { video: Blob | Uint8Array<ArrayBuffer> } | { duration: number } | { filmstrip: true };
++type DecoderResult = {pixels:Uint8Array<ArrayBuffer>} | { pcm: PCM } | { video: Blob | Uint8Array<ArrayBuffer> } | { duration: number } | { filmstrip: true };
 +type ExportInput = {
 +  fps: number;
 +  bitrate: number;
@@ -18473,7 +19453,7 @@ index 0000000..535244f
 +  nextFrames: () => Promise<Blob | null>;
 +};
 +async function decode(
-+  mode: "audio" | "preview" | "export" | "metadata" | "filmstrip" | "sequence",
++  mode: "reference" | "audio" | "preview" | "export" | "metadata" | "filmstrip" | "sequence",
 +  file: Blob,
 +  duration: number,
 +  report: (message: string) => void,
@@ -18572,6 +19552,12 @@ index 0000000..535244f
 +  const result = await decode("sequence", file, duration, () => {}, signal, undefined, undefined, cuts);
 +  if (!("video" in result)) throw Error("Не удалось подготовить склейки.");
 +  return new Blob([result.video], { type: "video/mp4" });
++}
++
++export async function referencePixels(file: Blob, signal: AbortSignal) {
++  const result = await decode("reference",file,30,()=>{},signal);
++  if (!("pixels" in result)) throw Error("Не удалось прочитать референс");
++  return result.pixels;
 +}
 diff --git a/frontend/src/studio/speech-model.json b/frontend/src/studio/speech-model.json
 new file mode 100644
@@ -19520,10 +20506,10 @@ index 9134a1f..7c2e10b 100644
    } catch (e) {
 diff --git a/frontend/src/studio/studio-profile.css b/frontend/src/studio/studio-profile.css
 new file mode 100644
-index 0000000..d5c10ba
+index 0000000..d251457
 --- /dev/null
 +++ b/frontend/src/studio/studio-profile.css
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,140 @@
 +.ms-profile {
 +  --profile-secondary: rgb(255 255 255 / 68%);
 +  font: 500 15px/1.35 var(--ms-font);
@@ -19642,6 +20628,7 @@ index 0000000..d5c10ba
 +.ms-sync .st-switch i { width: 19px; height: 19px; }
 +.ms-sync[aria-checked=true] .st-switch { background: var(--ms-primary); }
 +.ms-sync[aria-checked=true] .st-switch i { transform: translateX(17px); }
++.ms-profile #ms-analytics-info,
 +.ms-profile #ms-sync-info,
 +.ms-profile-state {
 +  margin: 0 0 15px 31px;
@@ -20938,12 +21925,99 @@ index 0000000..902d516
 +
 +if __name__ == "__main__":
 +    check(*sys.argv[1:])
+diff --git a/frontend/tests/chat-launch.test.mjs b/frontend/tests/chat-launch.test.mjs
+new file mode 100644
+index 0000000..b97c97e
+--- /dev/null
++++ b/frontend/tests/chat-launch.test.mjs
+@@ -0,0 +1,81 @@
++import test, { after } from 'node:test';
++import assert from 'node:assert/strict';
++import { createServer } from 'vite';
++const server = await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load = name => server.ssrLoadModule('/src/studio/'+name+'.ts');
++const { makeChat, instructions, chatRules, supportedLocally } = await load('chat-plan');
++const { quote } = await load('quote');
++const { defaults, makeEdit } = await load('model');
++const { finishMontage } = await load('montage-styles');
++const {makeLayer} = await load('layers');
++
++test('only selected visual metrics survive; last instruction wins and never sends the file name',()=>{
++  const saved = makeChat(['По одному слову, зум 21%, лаймовые акценты'], 'Без зума, караоке, оставь паузы и убери дубли', 'google/gemini-3.8-flash',
++    {interval:3,accentColor:'#ffeebb',name:'sensitive',file:'private'});
++  assert.doesNotMatch(JSON.stringify(saved),/sensitive|private/);
++  const d = instructions(saved,{cameraZoom:12,interval:7});
++  assert.equal(d.animation,'Караоке');
++  assert.equal(d.wordsPerCue,undefined);
++  assert.equal(d.cameraZoom,0);
++  assert.equal(d.interval,3);
++  assert.equal(d.accentColor,'#ffeebb');
++  assert.equal(chatRules(defaults,saved).pauses,false);
++  assert.equal(chatRules(defaults,saved).takes,true);
++  assert.equal(supportedLocally('Сними танец на Луне'),false);
++  assert.equal(chatRules(defaults,makeChat([],'Убери цветокор, без субтитров','')).grade,false);
++});
++
++test('chat tempo actually changes motion on retained source clips, including after a cut',async()=>{
++  const edit = makeEdit(false, 14, defaults, .5);
++  edit.clips = [{id:'a',start:2,end:6,text:''},{id:'b',start:9,end:14,text:''}];
++  const words = [{start:2,end:3,text:'Привет'},{start:9,end:10,text:'Снова'}];
++  edit.layers = words.map((w,i)=>({...makeLayer('caption',w.start,w.end),text:w.text,anchor:edit.clips[i].id}));
++  const project={edit,words,rules:defaults};
++  const run = text => finishMontage(project,'clean',new AbortController().signal,()=>{},{},undefined,
++    makeChat([],text,'',{interval:2,accentColor:'#19ffac'}));
++  const result = await run('Зум 10%');
++  assert.deepEqual(result.edit.clips.map(c=>c.motion.accents.map(a=>a.start)),[[2,4],[9,11,13]]);
++  assert.equal(result.edit.layers[0].style.color,'#19ffac');
++  assert.ok((await run('Без зумов')).edit.clips.every(c=>!c.motion));
++});
++
++test('single maximum tier, free switch-back, always zero in pilot including 1080p and Max',()=>{
++  const base = {style:'clean',grade:false,format:{resolution:720,fps:24,quality:'standard'}};
++  const pro = {...base,style:'neon',grade:true,reference:true,format:{resolution:1080,fps:30,quality:'high'}};
++  const rates={free:0,plus:10,max:50};
++  assert.equal(quote(base,rates).total,0);
++  assert.equal(quote(pro,rates).total,10);
++  assert.equal(quote({...pro,cloud:'plus'},rates).total,10);
++  assert.equal(quote({...pro,cloud:'max'},rates).total,50);
++  assert.equal(quote({...pro,cloud:'max'}).total,0);
++  assert.equal(quote({...pro,...base,reference:false},rates).total,0);
++});
++
++test('word mode splits unaligned phrases for display only, leaving original cut evidence intact',async()=>{
++  const {captions}=await load('auto-edit');
++  const words=[{text:'Я хотел',start:2,end:2.7,confidence:0}];
++  const clips=[{id:'one',start:0,end:4}];
++  const one=captions(words,clips,{wordsPerCue:1});
++  assert.deepEqual(one.map(l=>l.text),['Я','хотел']);
++  assert.equal(one[0].start,2);
++  assert.equal(one[0].end,one[1].start);
++  assert.equal(one[1].end,2.7);
++  assert.equal(captions(words,clips)[0].text,'Я хотел');
++});
++
++test('a late canvas callback cannot stall or overwrite the next frame',async()=>{
++  const {jpegEncoder}=await load('frame-jpeg');
++  let late,frame='a',calls=0;
++  const canvas={toBlob(cb){late=cb;calls++},toDataURL(){return 'data:image/jpeg;base64,'+btoa(frame)}};
++  const ctrl=new AbortController();
++  const encode=jpegEncoder(canvas,.93,ctrl.signal);
++  const a=await encode();
++  frame='b';
++  late(new Blob(['bad']));
++  assert.equal(await a.text(),'a');
++  assert.equal(await (await encode()).text(),'b');
++  assert.equal(calls,1);
++  ctrl.abort();
++  await assert.rejects(encode(),{name:'AbortError'});
++});
 diff --git a/frontend/tests/cloud-ai.py b/frontend/tests/cloud-ai.py
 new file mode 100644
-index 0000000..7570904
+index 0000000..0d96fd9
 --- /dev/null
 +++ b/frontend/tests/cloud-ai.py
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,97 @@
 +"""Vite-only test, using synthetic speech samples and a mocked provider.
 +CHROMIUM_PATH=/usr/bin/chromium python tests/cloud-ai.py http://localhost:5173/ [chromium|webkit]
 +"""
@@ -20978,8 +22052,10 @@ index 0000000..7570904
 +        action = data.pop("action")
 +        calls.append(action)
 +        if action == "status":
-+            assert not data
-+            return request.fulfill(json={"asr": True, "plan": True, "grade": True})
++            assert data == {"includePlanModels": True}
++            return request.fulfill(json={"asr": True, "plan": True, "grade": True,
++                                         "planModels":["openai/gpt-6.3-astra","google/gemini-3.8-flash"],
++                                         "maxPlanModel":"openai/gpt-6.3-astra"})
 +        if action == "asr":
 +            assert set(data) == {"duration", "audio"}
 +            raw = base64.b64decode(data["audio"])
@@ -20988,8 +22064,12 @@ index 0000000..7570904
 +            return request.fulfill(json={"words": [{"text": "YAPme", "start": .5, "end": 1.5, "confidence": .99}],
 +                                         "model": "elevenlabs/scribe-v2"})
 +        if action == "plan":
++            model = data.pop("model", None)
 +            assert data == dict(cues=["Привет"], style="meme", brief="Без мемов")
-+            return request.fulfill(json={"scores": [{"reaction": 1}]})
++            if model == "unknown/model":
++                return request.fulfill(status=403, json={"error":"private information"})
++            assert model in ("google/gemini-3.8-flash", None)
++            return request.fulfill(json={"scores": [{"reaction": 1}], "model": model or "openai/gpt-6.3-astra"})
 +        assert action == "grade"
 +        assert set(data) == {"stats"}
 +        assert set(data["stats"]) == {"low", "mid", "high", "saturation", "neutrals", "redGreen", "blueGreen",
@@ -21004,18 +22084,24 @@ index 0000000..7570904
 +        const {signal} = new AbortController();
 +        if (await ai.aiStatus(signal)) throw Error('unauthenticated');
 +        window.Telegram = {WebApp:{initData:'test-verification'}};
-+        if (!(await ai.aiStatus(signal))?.asr) throw Error('missing capability');
++        const status = await ai.aiStatus(signal);
++        if (!status?.asr || status.maxPlanModel !== status.planModels[0]) throw Error('missing capability');
 +        const pcm = new Float32Array(32000);
 +        for (let i=5000; i<27000; i++) pcm[i]=.4*Math.sin(i/11);
 +        const speech = await ai.aiSpeech(pcm,{pcm,offset:0},2,false,()=>{},signal);
-+        const plan = await ai.aiPlan('meme',[{text:'Привет',file:'do-not-send'}],'Без мемов',signal);
++        const select = model => ai.aiPlan('meme',[{text:'Привет',file:'do-not-send'}],'Без мемов',signal,model);
++        const plan = await select(status.planModels[1]);
++        if (plan.model !== 'google/gemini-3.8-flash' || (await select()).model !== 'openai/gpt-6.3-astra')
++            throw Error('wrong model');
++        const denied = await select('unknown/model').then(() => '', error => error.message);
++        if (!denied.includes('недоступна') || denied.includes('private')) throw Error('unsafe permission error');
 +        const grade = await ai.aiGrade({analysis:{
 +            points:[{stats:{low:.15,mid:.4,high:.73,sat:.3,face:.4,neutrals:.2,rg:1,bg:1}}],
 +            frames:[{url:'do-not-send'}]}},signal);
 +        return [speech?.words[0]?.text,plan?.scores[0]?.reaction,grade?.ai?.warmth];
 +    }""")
 +    assert result == ["YAPme",1,.01], (result,calls,errors)
-+    assert calls == ["status","asr","plan","grade"] and not errors
++    assert calls == ["status","asr","plan","plan","plan","grade"] and not errors
 +    fmt = subprocess.check_output(["ffprobe", "-v", "error", "-f", "mp3", "-i", "-",
 +                                   "-show_entries", "stream=codec_name,sample_rate,channels",
 +                                   "-of", "csv=p=0"], input=audios[0]).decode().strip()
@@ -21971,6 +23057,76 @@ index 0000000..88df6d9
 +
 +if __name__ == "__main__":
 +    check(sys.argv[1], sys.argv[2] if len(sys.argv)>2 else "chromium")
+diff --git a/frontend/tests/mobile-delivery.test.mjs b/frontend/tests/mobile-delivery.test.mjs
+new file mode 100644
+index 0000000..6a9ae83
+--- /dev/null
++++ b/frontend/tests/mobile-delivery.test.mjs
+@@ -0,0 +1,64 @@
++import assert from "node:assert/strict";
++import { after, test } from "node:test";
++import { createServer } from "vite";
++
++const server = await createServer({
++  configFile:false, optimizeDeps:{noDiscovery:true,entries:[]},
++  server:{middlewareMode:true,hmr:false},
++});
++after(() => server.close());
++globalThis.document = {querySelector:()=>({content:"https://abcdefghijklmnopqrst.supabase.co"})};
++const {download} = await server.ssrLoadModule("/src/studio/media.ts");
++const {cloudPut,connectCloud} = await server.ssrLoadModule("/src/studio/cloud.ts");
++
++test("mobile share retains user activation, cancellation does not trigger a second save", async t => {
++  const shares = [], links = [];
++  let reason;
++  Object.defineProperties(navigator, {
++    maxTouchPoints: {value:1},
++    canShare: {value:({files})=>files[0].name.endsWith(".mp4")},
++    share: {value:async ({files})=>{ shares.push(files[0]); if (reason) throw new DOMException("",reason); }},
++  });
++  document.body = { append(a){ a.attached=true; } };
++  document.createElement = () => ({
++    click(){ assert.ok(this.attached); links.push(this.download); }, remove(){ this.attached=false; }
++  });
++  t.mock.method(globalThis, "setTimeout", fn => fn());
++  const video = new Blob(["source"],{type:"video/mp4"});
++  download(video,"first.mp4");
++  assert.equal(shares[0].name,"first.mp4");
++  assert.equal(await shares[0].text(),"source");
++  reason = "AbortError";
++  download(video,"cancel.mp4");
++  await Promise.resolve();
++  assert.deepEqual(links,[]);
++  reason = "NotAllowedError";
++  download(video,"failed.mp4");
++  await Promise.resolve();
++  download(new Blob(["poster"],{type:"image/jpeg"}),"poster.jpg");
++  assert.deepEqual(links,["failed.mp4","poster.jpg"]);
++});
++
++test("reject unrestorable cloud files and oversize manifests before any upload", async t => {
++  globalThis.window = {Telegram:{WebApp:{initData:"mock"}}};
++  globalThis.localStorage = {getItem:k=>k.startsWith("yapme.sync.")?"1":"0"};
++  const requests = [];
++  t.mock.method(globalThis,"fetch", async (url,{body}) => {
++    const {action} = JSON.parse(body);
++    requests.push(action);
++    if(action==="login") return Response.json({uid:1,token:"a".repeat(64)});
++    return Response.json({urls:[null]});
++  });
++  await connectCloud();
++  class Oversize extends Blob {
++    get size() { return 256*5*1024*1024+1; }
++    slice() { throw Error("Must not read oversized files"); }
++  }
++  const file = new Blob(["source"]);
++  for (const extra of [{item:new Oversize()}, {text:"Я".repeat(1800000)}]) {
++    await assert.rejects(cloudPut("project","p",1,{file,extra}),{name:"CloudLimitError"});
++  }
++  assert.deepEqual(requests,["login"]);
++  await cloudPut("project","p",2,{file,extra:{file}});
++  assert.deepEqual(requests,["login","upload","write"]);
++});
 diff --git a/frontend/tests/montage-brief.test.mjs b/frontend/tests/montage-brief.test.mjs
 new file mode 100644
 index 0000000..3b17901
@@ -23379,6 +24535,38 @@ index 0000000..2669a11
 +            page.goto(sys.argv[1].rstrip('/') + '/studio.html')
 +            check(page, Path(folder))
 +            print(name, "reaction replacement, movement, undo, playback, reopening and decoded export passed")
+diff --git a/frontend/tests/reference-video.test.mjs b/frontend/tests/reference-video.test.mjs
+new file mode 100644
+index 0000000..1bd1d21
+--- /dev/null
++++ b/frontend/tests/reference-video.test.mjs
+@@ -0,0 +1,26 @@
++import assert from "node:assert/strict";
++import { after, test } from "node:test";
++import { createServer } from "vite";
++
++const server = await createServer({
++  configFile:false, optimizeDeps:{noDiscovery:true, entries:[]},
++  server: {middlewareMode:true, hmr:false},
++});
++after(() => server.close());
++const { referenceFeatures } = await server.ssrLoadModule("/src/studio/reference-video.ts");
++
++const sample = (r,g=r,b=r) => new Uint8ClampedArray([r,g,b,255]);
++const hold = (frame, length=6) => Array(length).fill(frame);
++
++test("reference samples identify hard cut spacing and a bright accent", () => {
++  const frames = [sample(255,24,64),sample(0),sample(255,24,64),sample(255)].flatMap(f=>hold(f));
++  assert.deepEqual(referenceFeatures(frames,8), {interval:2,accentColor:"#ff1840"});
++});
++test("gradual changes, a single flash and neutral frames do not invent accents", () => {
++  const frames = Array.from({length:24}, (_,i)=>sample(i===12 ? 255 : i*5));
++  assert.deepEqual(referenceFeatures(frames,8), {interval:undefined,accentColor:undefined});
++});
++test("take only the attributes the reference actually contains", () => {
++  assert.deepEqual(referenceFeatures(hold(sample(60,40,255)),2), {interval:undefined,accentColor:"#3c28ff"});
++  assert.deepEqual(referenceFeatures([...hold(sample(255)),...hold(sample(0))],4), {interval:2,accentColor:undefined});
++});
 diff --git a/frontend/tests/result-screen.py b/frontend/tests/result-screen.py
 new file mode 100644
 index 0000000..6131afd
