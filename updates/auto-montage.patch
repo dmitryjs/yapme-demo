@@ -14651,10 +14651,11 @@ index 0000000..0316b25
 +  }
 +};
 diff --git a/frontend/src/studio/auto-edit.ts b/frontend/src/studio/auto-edit.ts
-index 9267a47..a17188d 100644
+index 9267a47..843de3e 100644
 --- a/frontend/src/studio/auto-edit.ts
 +++ b/frontend/src/studio/auto-edit.ts
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,7 @@
++import { displayCopy } from "./generated-copy";
 +import type { ReferenceRules } from "./reference-rules";
  import policy from "./montage-policy.json";
 -import { readLayers, makeLayer } from "./layers";
@@ -14662,7 +14663,7 @@ index 9267a47..a17188d 100644
  import { type Edit, type Project, type Rules, type Clip, uid } from "./model";
  
  export type Word = {
-@@ -12,6 +13,8 @@ export type Recognition = {
+@@ -12,6 +14,8 @@ export type Recognition = {
    window: number;
    words: Word[];
    quiet: number[][];
@@ -14671,7 +14672,7 @@ index 9267a47..a17188d 100644
    engine: string;
    model: string;
  };
-@@ -25,7 +28,7 @@ export type Decision = {
+@@ -25,7 +29,7 @@ export type Decision = {
  };
  export const cutVersion = policy.version;
  export const reasonName = {
@@ -14680,7 +14681,7 @@ index 9267a47..a17188d 100644
    filler: "Заполнитель речи",
    repeat: "Похожий дубль",
  };
-@@ -39,10 +42,81 @@ const overlap = (
+@@ -39,10 +43,81 @@ const overlap = (
    b: { start: number; end: number },
  ) => a.start < b.end && b.start < a.end;
  
@@ -14764,7 +14765,7 @@ index 9267a47..a17188d 100644
    function add(
      reason: Decision["reason"],
      start: number,
-@@ -50,6 +124,14 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -50,6 +125,14 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
      state: Decision["state"],
      text = "",
    ) {
@@ -14779,7 +14780,7 @@ index 9267a47..a17188d 100644
      start = Math.max(0, +start.toFixed(3));
      end = Math.min(window, +end.toFixed(3));
      if (end - start < 0.05 || out.some((d) => overlap(d, { start, end })))
-@@ -64,38 +146,60 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -64,38 +147,60 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
      });
    }
    if (rules.pauses) {
@@ -14867,7 +14868,7 @@ index 9267a47..a17188d 100644
    if (rules.takes)
      for (let i = 0; i < words.length; i++) {
        // A conservative false-start rule. Ordinary emphatic repetitions stay audible.
-@@ -135,18 +239,19 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -135,18 +240,19 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
                /^(не|ни|нет|без)$/.test(normalized(w.text)) ||
                /[0-9«»]/.test(w.text),
            );
@@ -14890,7 +14891,7 @@ index 9267a47..a17188d 100644
              );
            if (clear || rules.review)
              add(
-@@ -161,10 +266,51 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -161,10 +267,51 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
          }
        }
      }
@@ -14943,7 +14944,7 @@ index 9267a47..a17188d 100644
    return clips.flatMap((c) => {
      const groups: Word[][] = [];
      let current: Word[] = [];
-@@ -173,9 +319,9 @@ function captions(words: Word[], clips: Clip[]) {
+@@ -173,9 +320,9 @@ function captions(words: Word[], clips: Clip[]) {
      )) {
        if (
          current.length &&
@@ -14956,7 +14957,7 @@ index 9267a47..a17188d 100644
            /[.!?…]$/.test(current[current.length - 1].text))
        ) {
          groups.push(current);
-@@ -184,20 +330,39 @@ function captions(words: Word[], clips: Clip[]) {
+@@ -184,20 +331,39 @@ function captions(words: Word[], clips: Clip[]) {
        current.push(w);
      }
      if (current.length) groups.push(current);
@@ -15007,7 +15008,7 @@ index 9267a47..a17188d 100644
      clips: Clip[] = [];
    function append(a: number, b: number, flag?: string) {
      if (b - a > 0.025)
-@@ -237,7 +402,7 @@ export function assemble(p: Project, data: Recognition, trial = false): Edit {
+@@ -237,7 +403,7 @@ export function assemble(p: Project, data: Recognition, trial = false): Edit {
    return {
      ...p.edit,
      clips: kept,
@@ -15016,7 +15017,7 @@ index 9267a47..a17188d 100644
      decisions: decisions.filter((d) => d.end <= visibleEnd || !trial),
      look: "Оригинал",
    };
-@@ -269,18 +434,9 @@ export function restoreCut(
+@@ -269,18 +435,9 @@ export function restoreCut(
      next.splice(index < 0 ? next.length : index, 0, c);
    }
    const old = readLayers(edit),
@@ -15033,11 +15034,11 @@ index 9267a47..a17188d 100644
 -            }
 -          : l,
 -      )
-+    ? captions(words, added).map(l => ({ ...l, ...template }))
++    ? captions(words, added).map(l => ({ ...l, ...template, text:displayCopy(l.text) }))
      : [];
    return {
      ...edit,
-@@ -291,26 +447,3 @@ export function restoreCut(
+@@ -291,26 +448,3 @@ export function restoreCut(
      ),
    };
  }
@@ -17635,6 +17636,21 @@ index 0000000..347938a
 +    direct = true;
 +    return snapshot();
 +  };
++}
+diff --git a/frontend/src/studio/generated-copy.ts b/frontend/src/studio/generated-copy.ts
+new file mode 100644
+index 0000000..2c4d224
+--- /dev/null
++++ b/frontend/src/studio/generated-copy.ts
+@@ -0,0 +1,9 @@
++// Run after sentence detection and timing, before saving generated layers.
++export function displayCopy(text:string) {
++  return text.replace(/[.。．…]+(?=[\s.。．…»”’"'\])}]*$)/gu,"").trimEnd();
++}
++
++// Only for callouts. Never rewrite a speaker's words in the caption track.
++export function usefulCallout(text:string) {
++  return !/(?:^|\s)(?:важно (?:отметить|понимать|помнить)|стоит отметить|давайте разбер[её]мся|в современном мире|новый уровень|меняет правила игры|это не просто|ни для кого не секрет)(?:$|[\s,.!?])/iu.test(text);
 +}
 diff --git a/frontend/src/studio/gif-overlay.ts b/frontend/src/studio/gif-overlay.ts
 new file mode 100644
@@ -21891,10 +21907,11 @@ index 2fdf456..d3dc143 100644
    "minFalseStartGapSeconds": 0.6,
 diff --git a/frontend/src/studio/montage-styles.ts b/frontend/src/studio/montage-styles.ts
 new file mode 100644
-index 0000000..54c3f9c
+index 0000000..e0a0e65
 --- /dev/null
 +++ b/frontend/src/studio/montage-styles.ts
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,367 @@
++import { displayCopy, usefulCallout } from "./generated-copy";
 +import { addScenes, wantsScenes, type Scene } from "./scene-plan";
 +import { replaceWords, type WordChange } from "./word-memory";
 +import { styleCaptions, type PersonalStyle } from "./personal-style";
@@ -21994,13 +22011,13 @@ index 0000000..54c3f9c
 +  return { ...cue, text: quote(text) };
 +}
 +export function accents(mode: MontageStyle, cue: Layer, end: number, index: number, score?: Score): Layer[] {
-+  const text = cue.text?.trim();
-+  if (!text || end - cue.start < .25) return [];
++  const text = displayCopy(cue.text ?? "").trim();
++  if (!text || !usefulCallout(text) || end - cue.start < .25) return [];
 +  const base = { ...makeLayer("text", cue.start, end), anchor: cue.anchor };
 +  if (mode === "meme") {
 +    const sticker: Layer = { ...makeLayer("image", cue.start, end), name: "Реакция", src: cat,
 +      anchor: cue.anchor, width: 30, pos: { x: 75, y: 25 }, angle: 7 };
-+    return [sticker, { ...base, name: "Подпись реакции", text: score && score.question > score.reaction ? "Серьёзно?" : "Вот это да!",
++    return [sticker, { ...base, name: "Подпись реакции", text: quote(text),
 +      animation: "Пружина", pos: { x: 68, y: 34 }, width: 58, angle: -5,
 +      style: { ...base.style, color: "#171717", size: 6.4, background: "#ffffff", bubble: "speech" } }];
 +  }
@@ -22230,6 +22247,10 @@ index 0000000..54c3f9c
 +      final=placePictures(final, fixedCues, pictures,look?.insert);
 +    if (p.rules.captions && wantsScenes(mode,brief))
 +      final=addScenes(final,fixedCues,p.words ?? [],scenes,direction,look,request.interval);
++    const existing = new Set(readLayers(sourceEdit).map(l=>l.id));
++    final = {...final, layers:final.layers?.map(l =>
++      l.text && (l.kind==="caption" || (l.kind==="text" && !existing.has(l.id)))
++        ? {...l,text:displayCopy(l.text)} : l)};
 +    const usedMaterialIds = media.filter(item => final.layers?.some(l => l.materialId === item.id && !l.hidden)).map(m => m.id);
 +    return {edit:final, analysis, usedMaterialIds, noPicture:pictures!==undefined && !final.layers?.some(l=>l.webCredit)};
 +  }
@@ -24671,10 +24692,11 @@ index 1a72c9b..b5978b7 100644
      stream.getTracks().forEach((track) => track.stop());
 diff --git a/frontend/src/studio/scene-plan.ts b/frontend/src/studio/scene-plan.ts
 new file mode 100644
-index 0000000..992eb35
+index 0000000..bd7d916
 --- /dev/null
 +++ b/frontend/src/studio/scene-plan.ts
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,132 @@
++import { usefulCallout } from "./generated-copy";
 +import { wordTimeline } from "./caption-motion";
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import type { Brief, Intent } from "./montage-brief";
@@ -24759,7 +24781,7 @@ index 0000000..992eb35
 +    if (list.some((item,i)=>i>0 && (item.at-list[i-1].until>.48 || /[.!?…]$/u.test(list[i-1].raw)))) return [];
 +    const at=list[0].at, last=list.at(-1)!;
 +    const text=list.map(t=>t.raw).join(" ").replace(/^[«"“]+|[»"”,.;:!]+$/gu,"");
-+    if (text.length<3 || text.length>50 || /[<>@/]|https?:/iu.test(text) ||
++    if (!usefulCallout(text) || text.length<3 || text.length>50 || /[<>@/]|https?:/iu.test(text) ||
 +        /^\d|^(?:декабря|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября)$/iu.test(text)) return [];
 +    if (row.role==="series" && at>10 || row.role==="term" && match.length>4 ||
 +        row.role==="question" && (!text.endsWith("?") || match.length<2) ||
@@ -33761,10 +33783,10 @@ index 0000000..5ff8b02
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/scene-plan.test.mjs b/frontend/tests/scene-plan.test.mjs
 new file mode 100644
-index 0000000..dd2b460
+index 0000000..7b405ed
 --- /dev/null
 +++ b/frontend/tests/scene-plan.test.mjs
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,91 @@
 +import { test, after } from 'node:test';
 +import { strict as assert } from 'node:assert';
 +import { createServer } from 'vite';
@@ -33840,6 +33862,21 @@ index 0000000..dd2b460
 +  assert.equal(repair('на времена','одновременно',{...layer,text:'работ на времена,'}).text,'работ одновременно,');
 +  for(const [from,to] of [['не будет','небудет'],['два дня','двадня'],['на ли еще','источник'],['без него','безнего']])
 +    assert.equal(repair(from,to,{...layer,text:from}).text,from);
++});
++test('Generated copy loses terminal dots without rewriting spoken text or punctuation inside',async()=>{
++  const {displayCopy,usefulCallout}=await load('generated-copy');
++  assert.equal(displayCopy('Версия 2.5. Сайт example.com.'),'Версия 2.5. Сайт example.com');
++  assert.equal(displayCopy('«Вот так.».'),'«Вот так»');
++  assert.equal(displayCopy('Уже?!'),'Уже?!');
++  assert.equal(usefulCallout('Важно отметить, что'),false);
++  const p=sample(), cue=p.edit.layers[0];
++  cue.text='Важно отметить.';
++  const manual={...makeLayer('text',0,1),text:'Моя подпись.'};
++  p.edit.layers.push(manual);
++  const {edit}=await finishMontage(p,'clean',new AbortController().signal,()=>{}, {});
++  assert.equal(edit.layers.find(l=>l.id===cue.id).text,'Важно отметить');
++  assert.equal(edit.layers.find(l=>l.id===manual.id).text,manual.text);
++  assert.equal(cue.text,'Важно отметить.');
 +});
 diff --git a/frontend/tests/storyboard-flow.py b/frontend/tests/storyboard-flow.py
 new file mode 100644
