@@ -607,3 +607,44 @@ test('Verified solo status, final-cut clock, grouped uploads and sparse scenes i
   }
   assert.equal(state.calls.length,2);
 });
+
+test('One multimodal Astra plan binds camera, contrast, retakes and title zone to real cues',async t=>{
+  const state=fixture(t,1129);
+  const model='openai/gpt-6.3-astra';
+  const cues=['Я сначала хотел','Я сначала хотел','написать сам','Затем решил','позвать команду','Тогда мы запустили проект'];
+  const options={model,cutPlan:true,clock:cues.map((_,i)=>[i*1200,(i+1)*1200]),cues,director:true,allowRetakes:true,
+    frames:[{cue:2,image:asImage(jpg),location:'private'}]};
+  const camera={cue:1,through:3,move:'push',zoom:11};
+  const first={cue:2,text:'написать сам'}, second={cue:4,text:'позвать команду'};
+  const pair={kind:'contrast',first,second,zone:'top'};
+  const retake={cue:0,through:0,repeat:1};
+  const scene={role:'thesis',cue:5,text:'мы запустили проект',zone:'lower'};
+  const data={point:[1],fact:[],reaction:[],question:[],scenes:[scene],
+    pairs:[pair,{...pair,first:{cue:1,text:'придуманная фраза'}}],retakes:[retake,{...retake,repeat:2}],
+    camera:[{...camera,move:'unknown'},camera,{...camera,zoom:25},{...camera,through:8}]};
+  const reply=actual=>Response.json({model:actual,choices:[{message:{content:JSON.stringify(data)}}]});
+  state.response=()=>reply('gpt-6.3-astra');
+  const r=await state.plan(options);
+  assert.equal(r.code,200);
+  assert.equal(r.data.modelVerified,true);
+  assert.deepEqual(r.data.camera,[camera]);
+  assert.deepEqual(r.data.pairs,[pair]);
+  assert.deepEqual(r.data.retakes,[retake]);
+  assert.deepEqual(r.data.scenes,[scene]);
+  assert.equal(r.data.frameCount,1);
+  const req=state.calls[0];
+  assert.equal(req.reasoning.effort,'medium');
+  assert.equal(req.model,model);
+  assert.equal(req.messages[1].content.length,3);
+  assert.equal(req.messages[1].content[2].type,'image_url');
+  assert.ok(!JSON.stringify(req).includes('private'));
+  assert.ok(!('placements' in req.response_format.json_schema.schema.properties));
+  assert.deepEqual((await state.plan(options)).data,r.data);
+  for(const frames of [[{cue:0,image:'https://example.com/image.jpg'}],[{cue:31,image:asImage(jpg)}],Array(7).fill(options.frames[0])])
+    assert.equal((await state.plan({...options,frames})).data.error,'invalid_frames');
+  assert.equal(state.calls.length,1);
+  state.response=()=>reply('other/model');
+  assert.equal((await state.plan({...options,brief:'Другой план'})).data.error,'plan_model');
+  state.response=()=>message({...data,pairs:[],camera:[],retakes:[],scenes:[],point:[]});
+  assert.equal((await state.plan({...options,clock:cues.map((_,i)=>[i*2500,(i+1)*2500])})).data.error,'plan_empty');
+});
