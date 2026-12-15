@@ -11,7 +11,9 @@ const telegram = readFileSync(new URL('../lib/telegram.mjs',import.meta.url),'ut
   .replace(/302a300506032b6570032100[\da-f]{64}/,spki);
 const moduleURL = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 const ai = readFileSync(new URL('../api/ai.mjs',import.meta.url),'utf8')
-  .replace('../lib/telegram.mjs',moduleURL(telegram));
+  .replace('../lib/telegram.mjs',moduleURL(telegram))
+  .replace('../lib/director.mjs',new URL('../lib/director.mjs',import.meta.url).href)
+  .replace('../lib/public-media.mjs',new URL('../lib/public-media.mjs',import.meta.url).href);
 const {default:handler} = await import(moduleURL(ai));
 const bot = '999888777';
 function launch(id) {
@@ -534,4 +536,48 @@ test('No visual profile leaves the previous request intact, invalid fields canno
   assert.deepEqual(JSON.parse(state.calls[2].messages[1].content).visualStyle,{insert:{x:75,y:25,width:30}});
   assert.doesNotMatch(JSON.stringify(state.calls),/PRIVATE/);
   assert.equal(state.calls.length,3);
+});
+
+test('Director selects real words only, accepts deliberate empty scenes and rejects invented titles',async t=>{
+  const state=fixture(t,839);
+  const cues=['Новая рубрика','Дневник','дизайнера','Сегодня говорим про Figma'];
+  const series={cue:1,role:'series',text:'Дневник дизайнера'};
+  const term={cue:3,role:'term',text:'Figma'};
+  const empty={point:[],question:[],reaction:[],fact:[]};
+  state.response=()=>message({...empty,scenes:[series,term,series,{...term,text:'Figma Pro'},
+    {...series,cue:0},{...series,text:'Дневник <b>дизайнера</b>'},{...term,role:'ad'},{...term,cue:-1}]});
+  const result=await state.plan({cues,director:true});
+  assert.equal(result.code,200);
+  assert.deepEqual(result.data.scenes,[series,term]);
+  assert.ok(state.calls[0].response_format.json_schema.schema.properties.scenes);
+  assert.equal(state.calls[0].response_format.json_schema.schema.properties.illustrations,undefined);
+  state.response=()=>message({...empty,scenes:[]});
+  assert.deepEqual((await state.plan({cues,director:true,brief:'Без вставок'})).data.scenes,[]);
+  assert.equal((await state.plan({cues})).data.error,'plan_empty');
+});
+
+test('Proofreader repairs adjacent speech fragments only for a grounded phonetic match',async t=>{
+  const state=fixture(t,840);
+  const cues=['Факт на ли еще нескольких','работ на времена,','не было никаких встреч','один день','праект ментерства'];
+  const fixes=[{cue:0,from:'на ли еще',to:'наличия'},{cue:1,from:'на времена',to:'одновременно'},
+    {cue:4,from:'праект',to:'проект'},{cue:4,from:'ментерства',to:'менторства'}];
+  state.response=()=>message({point:[0],question:[],reaction:[],fact:[],corrections:[
+    ...fixes,{cue:2,from:'не было',to:'небыло'},{cue:3,from:'один день',to:'одиндень'},
+    {cue:1,from:'на времена',to:'начальник'},{cue:0,from:'на ли ещё',to:'наличия'}]});
+  assert.deepEqual((await state.plan({cues})).data.corrections,fixes);
+});
+
+test('Public illustrations require a request, exact topic and spoken object, never arbitrary URLs',async t=>{
+  const state=fixture(t,841);
+  const cues=['Покажу этапы работы'];
+  state.response=()=>message({point:[0],question:[],reaction:[],fact:[],illustrations:[
+    {cue:0,subject:'laptop'}, {cue:0,subject:'http://example.test/a.jpg'}, {cue:-1,subject:'smartphone'}]});
+  const brief='Добавь фото из интернета';
+  assert.deepEqual((await state.plan({cues,brief})).data.pictures,[]);
+  assert.ok(state.calls[0].response_format.json_schema.schema.properties.illustrations);
+  assert.equal((await state.plan({cues,brief:brief+'. Нет, только мои материалы'})).data.pictures,undefined);
+  assert.equal(state.calls[1].response_format.json_schema.schema.properties.illustrations,undefined);
+  state.response=()=>message({point:[],question:[],reaction:[],fact:[],illustrations:[]});
+  assert.deepEqual((await state.plan({cues,brief})).data.pictures,[]);
+  assert.equal((await state.plan({cues})).data.error,'plan_empty');
 });
