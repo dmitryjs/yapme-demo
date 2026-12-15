@@ -25160,10 +25160,10 @@ index 1a72c9b..b5978b7 100644
      stream.getTracks().forEach((track) => track.stop());
 diff --git a/frontend/src/studio/scene-plan.ts b/frontend/src/studio/scene-plan.ts
 new file mode 100644
-index 0000000..6b7a6df
+index 0000000..104a3fc
 --- /dev/null
 +++ b/frontend/src/studio/scene-plan.ts
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,255 @@
 +import { measurement } from "./spoken-facts";
 +import { usefulCallout } from "./generated-copy";
 +import { wordTimeline } from "./caption-motion";
@@ -25207,6 +25207,32 @@ index 0000000..6b7a6df
 +const key = (s:string) => s.toLowerCase().replaceAll("ё","е").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");
 +const orphan = /^(?:а|у|к|за|на|для|под|или|с|от|в|чем|и|но|про|по|это|так|вот|то|я|он|что|как|тут|не|ни|из|там|если|когда|просто|очень|потому|потом|его|было|будет)$/u;
 +type Token = {word:string; raw:string; cue:number; at:number; until:number};
++
++// Two amounts separated by a spoken "плюс" are a breakdown. Preserve both
++// amounts through the second beat, without inferring currency or a total.
++function breakdowns(tokens:Token[]) {
++  const rows:Scene[]=[];
++  let first:{start:number;end:number;unit:string}|undefined;
++  for (const [i,t] of tokens.entries()) {
++    if (t.word==="плюс" && first && i>=first.end && t.at-tokens[first.start].at<=6) {
++      const add=measurement(tokens.slice(i+1,i+7),0);
++      if (add && add.label.split(" ").at(-1)===first.unit) {
++        const parts=[tokens.slice(first.start,first.end), tokens.slice(i,i+1+add.count)];
++        const pair=parts.map(part=>({role:"list" as const,cue:part[0].cue,text:part.map(v=>v.raw).join(" ")}));
++        if (pair.every(row=>row.text.length<=19)) rows.push(...pair);
++      }
++      first=undefined;
++    }
++    const m=measurement(tokens,i);
++    if (m) {
++      const unit=m.label.split(" ").at(-1)!;
++      first=/^(?:тысяч[аиу]?|миллион(?:а|ов)?|рубл(?:ь|я|ей)|евро|доллар(?:а|ов)?|₽|€|\$)$/u.test(unit)
++        ? {start:i,end:i+m.count,unit}:undefined;
++    }
++    if (/[.!?…]$/u.test(t.raw)) first=undefined;
++  }
++  return rows;
++}
 +
 +// Offline fallback only extracts explicit introductions. Avoid guessing a
 +// title from a convenient sentence fragment or paraphrasing the speaker.
@@ -25259,6 +25285,14 @@ index 0000000..6b7a6df
 +  // A sparse cloud response can omit a whole sequence of verifiable figures.
 +  // Never infer numbers from context or overwrite explicit quiet instructions.
 +  if (allowFacts) {
++    // At an identical start time prefer the pair to an isolated first
++    // amount. Keep the planner's non-numeric scenes ahead of local guesses.
++    for (const item of breakdowns(tokens)) {
++      const index=local.findIndex(row=>row?.cue===item.cue && row.role==="fact" &&
++        typeof row.text==="string" && key(row.text)===key(item.text));
++      if (index!==-1) local[index]=item;
++      else local.push(item);
++    }
 +    for (const [i,t] of tokens.entries()) {
 +      const m=measurement(tokens,i);
 +      if (!m) continue;
@@ -25285,8 +25319,14 @@ index 0000000..6b7a6df
 +      if (d.facts===false || !measure || measure.count!==list.length) return [];
 +      text=measure.label;
 +    }
++    const numericItem=row.role==="list" && /\d/u.test(text);
++    if (numericItem) {
++      const plus=list[0].word==="плюс";
++      const measure=plus ? measurement(tokens.slice(start+1,start+7),0) : measurement(tokens,start);
++      if (d.facts===false || !measure || measure.count+Number(plus)!==list.length) return [];
++    }
 +    if (!usefulCallout(text) || text.length<(row.role==="fact" ? 2 : 3) || text.length>50 || /[<>@/]|https?:/iu.test(text) ||
-+        row.role!=="fact" && /^\d|^(?:декабря|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября)$/iu.test(text)) return [];
++        !numericItem && row.role!=="fact" && /^\d|^(?:декабря|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября)$/iu.test(text)) return [];
 +    if (row.role==="series" && at>10 || row.role==="term" && match.length>4 ||
 +        row.role==="question" && (!text.endsWith("?") || match.length<2) ||
 +        row.role==="step" && match.length<2 || row.role==="list" && text.length>19) return [];
@@ -30774,10 +30814,10 @@ index 0000000..a815e37
 +    verify(sys.argv[1])
 diff --git a/frontend/tests/editorial.test.mjs b/frontend/tests/editorial.test.mjs
 new file mode 100644
-index 0000000..4b55754
+index 0000000..415766f
 --- /dev/null
 +++ b/frontend/tests/editorial.test.mjs
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,92 @@
 +import {test,after} from 'node:test';
 +import {strict as assert} from 'node:assert';
 +import {createServer} from 'vite';
@@ -30850,6 +30890,25 @@ index 0000000..4b55754
 +  }
 +  for(const s of ['в 2026 году','6 декабря','с 3-4 дней','до 66 тысяч рублей','более 100 тысяч рублей','не 74 отклика','минус 40 процентов','-3%','одиннадцать']) assert.deepEqual(labels(s),[],s);
 +  for(const [s,label] of [['восьми лет','8 лет'],['семьдесят четыре отклика','74 отклика'],['66 тысяч рублей','66 тысяч рублей'],['11 040 ₽','11 040 ₽'],['38%','38%']]) assert.deepEqual(labels(s),[label]);
++});
++test('A spoken breakdown shows both complete amounts together at their own times',async()=>{
++  const p=fixture([[6,'66'],[6.4,'тысяч'],[6.9,'за'],[7.2,'месяц,'],[8.3,'плюс'],[8.6,'11'],[12.1,'тысяч.']]);
++  const list=[{cue:0,role:'list',text:'66 тысяч'},{cue:4,role:'list',text:'плюс 11 тысяч'}];
++  for (const scenes of [list,[],[{...list[0],role:'fact'}]]) {
++    const {edit}=await run(p,'clean','Выдели цифры',async c=>plan(c,scenes));
++    const layers=titles(edit);
++    assert.deepEqual(layers.map(l=>l.text),['66 тысяч','плюс 11 тысяч'],JSON.stringify(scenes));
++    assert.deepEqual(layers.map(l=>Math.round(range(edit,l)[0]*100)),[300,530]);
++    assert.equal(range(edit,layers[0])[1],range(edit,layers[1])[1]);
++    assert.notEqual(layers[0].pos.y,layers[1].pos.y);
++  }
++  assert.equal(titles((await run(p,'clean','Без инфографики',async c=>plan(c,list))).edit).length,0);
++});
++test('A numeric list cannot display a date, stray number or truncated amount',async()=>{
++  const p=fixture([[4,'6'],[4.4,'декабря'],[5,'плюс'],[5.4,'11.'],[7,'66'],[7.4,'тысяч'],[7.8,'рублей']]);
++  const scenes=['6 декабря','плюс 11','66 тысяч'].map((text,i)=>({text,cue:i*2,role:'list'}));
++  const {edit}=await run(p,'clean','Выдели цифры',async c=>plan(c,scenes));
++  assert.deepEqual(titles(edit).map(l=>l.text),['66 тысяч рублей']);
 +});
 diff --git a/frontend/tests/export-frames.py b/frontend/tests/export-frames.py
 new file mode 100644
