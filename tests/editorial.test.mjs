@@ -1,0 +1,15 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readGraphics} from '../lib/editorial.mjs';
+
+const data={cues:['Примерно 12 тысяч долларов','на рекламу','Потом ноль','Успех 100% есть'],
+  clock:[[0,1000],[1000,2500],[2500,3500],[3600,5200]]};
+const row={cue:0,through:1,trigger:'примерно',zone:'full',theme:'dark',kind:'stat',values:[],lines:['Примерно 12 000 $']};
+test('Reconcile graphic numerals with speech and reject invented facts, unsupported quotes, links and repeated graphics',()=>{
+  const read=(...items)=>readGraphics(data,items.map(x=>({...row,...x})));
+  assert.equal(read({},{}).length,1);
+  assert.equal(read({lines:['Примерно 120 000 $']},{lines:['12000 €']},{kind:'quote',lines:['Выиграли тендер']},
+    {cue:3,through:3,lines:['100%']},{cue:-1},{lines:['<b>Здесь</b>']}).length,0);
+  assert.deepEqual(read({kind:'quote',lines:['на рекламу.']})[0].lines,['на рекламу']);
+  assert.equal(read({kind:'chart',through:2,lines:['12 тыс. $','Ноль'],values:[12000,0]}).length,1);
+});

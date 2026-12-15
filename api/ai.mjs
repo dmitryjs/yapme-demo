@@ -697,8 +697,12 @@ function decode(action, model, input, result) {
   return output;
 }
 
-async function invoke(path, body, key, action, direct=false) {
-  const signal = AbortSignal.timeout(direct ? 180000 : action==='plan' ? 105000 : action==='asr' ? 98000 : 45000);
+async function invoke(path, body, key, action, direct=false, duration=600) {
+  // Avoid blocking short clips behind the ten-minute transcription deadline.
+  // Duration has been checked against the number of decoded MP3 frames.
+  const timeout=action==='asr' ? Math.min(98000,30000+Math.ceil(duration/60)*7000)
+    : direct ? 180000 : action==='plan' ? 105000 : 45000;
+  const signal = AbortSignal.timeout(timeout);
   try {
     const response = await fetch('https://polza.ai/api/v1/'+path,{
       method:'POST', redirect:'error', signal,
@@ -828,7 +832,7 @@ export default async function handler(req,res) {
   const attempt = prior ? {at:prior.at,retried:now} : {at:now};
   attempts.set(requestId,attempt);
   try {
-    const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true);
+    const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true,input.duration);
     const output = decode(action,model,input,result);
     if (action==='plan' && !input.astraOnly) await illustrate(output,input,publicImageSubjects,findPublicImage);
     if (output.editorial) await illustrate(output,{...input,autoMedia:true,brief:''},publicImageSubjects,findPublicImage);
@@ -850,5 +854,3 @@ export default async function handler(req,res) {
     return fail(failure.code==='provider_timeout' ? 504 : 502,failure.code,attempt.retryable);
   }
 }
-
-export {prepare, invoke, decode, models};

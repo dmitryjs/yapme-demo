@@ -690,3 +690,47 @@ test('Astra only receives the source clock and cut options, never saved styles, 
   }
   assert.equal(state.calls.length,11);
 });
+
+test('Editorial requests include graphic tools, distinct frames, a verified source and no private profile',async t=>{
+  const state=fixture(t,1028);
+  const model='openai/gpt-6.3-astra';
+  const cues=['Открыл статистику','Первый месяц','Было 50 заявок','В этом месяце','Стало 70 заявок','Поэтому мы снова','запустили проект'];
+  const input={style:undefined,editorial:true,astraOnly:true,model,runId:'editorial-1',director:true,
+    allowRetakes:true,cutPlan:true,candidates:[],cues,frames:cues.map((_,cue)=>({cue,image:asImage(jpg)})),
+    clock:cues.map((_,i)=>[i*2100,i*2100+2000])};
+  const appearance={size:7,y:70,font:'Inter',textColor:'#ffffff',accentColor:'#ffffaa',animation:'words',background:'none'};
+  const chart={cue:2,through:4,trigger:'Было',kind:'chart',zone:'full',theme:'light',
+    lines:['Было 50 заявок','Стало 70 заявок'],values:[50,70]};
+  const camera=[{cue:0,through:1,move:'push',zoom:12},{cue:5,through:6,move:'release',zoom:8}];
+  const answer={cuts:[],appearance,camera,pairs:[],scenes:[],retakes:[],emphasis:[],corrections:[],graphics:[chart],illustrations:[]};
+  const reply=patch=>Response.json({model,choices:[{message:{parsed:{...answer,...patch}}}]});
+  state.response=()=>reply({});
+  const {code,data}=await state.plan(input);
+  assert.equal(code,200);
+  assert.equal(data.editorial,true);
+  assert.deepEqual(data.graphics,[chart]);
+  assert.equal(data.frameCount,7);
+  const schema=state.calls[0].response_format.json_schema.schema;
+  assert.ok(schema.required.includes('graphics'));
+  assert.ok(schema.required.includes('illustrations'));
+  assert.equal(JSON.stringify(state.calls[0]).includes(input.runId),false);
+  assert.equal(state.calls.length,1);
+  state.response=()=>reply({camera:camera.slice(0,1),graphics:[]});
+  assert.equal((await state.plan({...input,runId:'editorial-2'})).data.error,'plan_thin');
+  state.response=()=>reply({graphics:[{...chart,values:[50,90]}]});
+  assert.equal((await state.plan({...input,runId:'editorial-3'})).data.error,'plan_thin');
+  assert.equal((await state.plan({...input,frames:Array(17).fill(input.frames[0])})).code,400);
+});
+
+test('Short speech clips stop waiting early without retrying, long uploads retain the full deadline',async t=>{
+  const state=fixture(t,917);
+  const timers=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{timers.push(ms);return new AbortController().signal;});
+  state.response=()=>Response.json({error:{code:'REQUEST_TIMEOUT'}},{status:504});
+  for (const n of [750,3400,16650]) {
+    const r=await state.asr(n);
+    assert.deepEqual([r.code,r.data.error],[504,'provider_timeout']);
+  }
+  assert.deepEqual(timers,[37000,51000,98000]);
+  assert.equal(state.calls.length,3);
+});

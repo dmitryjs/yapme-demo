@@ -14424,12 +14424,161 @@ index 0000000..33f94a2
 +<path d="M12.9448 5.11929C12.4161 5.12129 11.7928 5.11929 11.3441 5.11462C10.6328 5.11462 10.0468 4.52262 10.0468 3.80396V2.09129C10.0468 1.81129 10.3834 1.67262 10.5754 1.87462C10.9234 2.23996 11.4021 2.74329 11.8788 3.24329C12.3534 3.74196 12.8261 4.23862 13.1654 4.59529C13.3534 4.79196 13.2154 5.11862 12.9448 5.11929ZM13.2334 6.06396C13.3941 6.06396 13.5228 6.19396 13.5228 6.35596V11.58C13.5228 13.1913 12.2301 14.4973 10.6281 14.4973H5.51408C3.84142 14.4973 2.47742 13.1266 2.47742 11.4373V4.43329C2.47742 2.82196 3.77742 1.50262 5.37875 1.50262H8.81411C8.98144 1.50262 9.11011 1.63929 9.11011 1.80196V3.89396C9.11011 5.08262 10.0814 6.05729 11.2588 6.06396H13.2334Z" fill-rule="evenodd" clip-rule="evenodd" fill="white"/>
 +</g>
 +</svg>
+diff --git a/frontend/src/studio/astra-caption-flow.ts b/frontend/src/studio/astra-caption-flow.ts
+new file mode 100644
+index 0000000..91eee3e
+--- /dev/null
++++ b/frontend/src/studio/astra-caption-flow.ts
+@@ -0,0 +1,143 @@
++import type { Word } from "./auto-edit";
++import { displayCopy } from "./generated-copy";
++import type { Layer } from "./layers";
++import { uid, type Edit } from "./model";
++
++// Re-page the transcript once all director cue indices have been consumed.
++// Units are ASR records, not guessed word times. A phrase with only one
++// timestamp, or several records corrected into one word, stays indivisible.
++type Unit = {
++  source:Layer; text:string; start:number; end:number; count:number;
++  first:string; last:string; stop:boolean; comma:boolean; join?:number;
++};
++const key = (word:string) => word.toLowerCase().replaceAll("ё","е")
++  .replace(/^[«"“]+|[»"”,.;:!…?]+$/gu,"");
++const stop = /[.!?…。][»”"')\]]*$/u;
++
++function timedUnits(layer:Layer, words:Word[]) {
++  if (layer.mergedWord && ![2,3].includes(layer.mergedWord.count)) return;
++  const tokens=layer.text!.trim().split(/\s+/u);
++  const mid=(i:number)=>(words[i].start+words[i].end)/2;
++  let i=0, hi=words.length;
++  while (i<hi) {
++    const m=(i+hi)>>>1;
++    if (mid(m)<layer.start) i=m+1;
++    else hi=m;
++  }
++  const units:Unit[]=[];
++  let offset=0;
++  while (i<words.length && mid(i)<layer.end) {
++    const word=words[i];
++    const join=layer.mergedWord?.index===offset ? layer.mergedWord.count : undefined;
++    const end=i+(join ?? 1);
++    if (end>words.length || mid(end-1)>=layer.end) return;
++    const count=word.text.trim().split(/\s+/u).length;
++    if (offset+count>tokens.length || (join && count!==1)) return;
++    const last=words[end-1];
++    const text=tokens.slice(offset,offset+count).join(" ");
++    units.push({source:layer,text,count,join,start:Math.max(layer.start,word.start),end:Math.min(layer.end,last.end),
++      first:key(tokens[offset]),last:key(tokens[offset+count-1]),stop:stop.test(last.text)||stop.test(text),
++      comma:/[,;:]$/u.test(text)});
++    offset+=count;
++    i=end;
++  }
++  if (offset!==tokens.length || !units.length || units.some(u=>u.end<=u.start)) return;
++  units[0].start=layer.start;
++  units.at(-1)!.end=layer.end;
++  return units;
++}
++
++const functionWord=/^(?:в|во|к|ко|на|для|у|по|о|об|обо|от|ото|из|из-за|за|под|с|со|без|через|около|над|до|про|при|не|ни|а|и|но|или|что|как|чтобы|если|когда|потому|между|перед|после|пред|вместо|поэтому|то|я|он|она|мы|вы|ты)$/u;
++const number=/^(?:[+−$€₽-]?\d[\d.,]*|ноль|один|одна|одно|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять|[а-я]+дцать|десять|[а-я]+десят|сорок|сто|девяносто|двести|триста|четыреста|[а-я]+сот|тысяч[аиу]?|тыс|миллион[а-я]*|миллиард[а-я]*|млн|млрд)$/u;
++const measure=/^(?:рубл[а-я]+|руб|доллар[а-я]*|евро|[₽$€%]|usd|eur|процент[а-я]*|год[а-я]*|лет|дня|день|дней|час[а-я]*|минут[а-я]*|секунд[а-я]*|месяц[а-я]*|недел[а-я]*|раз[а-я]*|кг|км)$/u;
++const month=/^(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)$/u;
++
++// Positive = prefer to keep both words together. Picture edits, changes
++// in layout and sentence endings are handled separately.
++function boundary(a:Unit,b:Unit) {
++  if (a.comma) return -4;
++  const left=a.last,right=b.first;
++  if (number.test(left) && (number.test(right) || measure.test(right) || month.test(right)) ||
++      month.test(left) && /^(?:19|20)\d\d$/u.test(right) ||
++      /^(?:минус|плюс|более|менее|минимум|максимум|примерно|почти|всего)$/u.test(left) && number.test(right)) return 120;
++  if (functionWord.test(left) || /^(?:бы|же|ли)$/u.test(right)) return 45;
++  // «новые для себя процессы», «какие-то расходы», «команда и я».
++  if (/(?:ые|ие|ая|яя|ое|ее|ую|юю)(?:-то)?$/u.test(left) && !/^(?:это|уже|более|менее|ранее|далее)$/u.test(left)) return 5;
++  if (right==="и" && !a.comma) return 1;
++  if (/^(?:а|но|или|если|чтобы|когда|что)$/u.test(right)) return -2;
++  return -Math.min(3,Math.max(0,b.start-a.end)*12);
++}
++
++// A greedy cut at word 5 often leaves a one-word flash at the tail.
++// Score the whole clause with a bounded lookahead at each word instead.
++function pages(units:Unit[],base:Edit["captionAppearance"]) {
++  const n=units.length;
++  const cost=Array<number>(n+1).fill(Infinity),next=Array<number>(n);
++  cost[n]=0;
++  for (let i=n-1;i>=0;i--) {
++    let count=0,length=0,joins=0,changes=0;
++    for (let j=i;j<Math.min(n,i+9);j++) {
++      const u=units[j];
++      if (u.join && ++joins>1) break;
++      if (j>i && u.source.animation!==units[j-1].source.animation) changes++;
++      count+=u.count;
++      length+=u.text.length+Number(j>i);
++      const duration=u.end-units[i].start;
++      const penalty=2 + changes*1.7 + (count-4)**2*.52 + Math.max(0,length-27)**2*.065 +
++        Math.max(0,duration-2.05)**2*4 + Math.max(0,.72-duration)*10;
++      const score=penalty+cost[j+1]+(j+1<n ? boundary(u,units[j+1]) : 0);
++      if (score<cost[i]) {cost[i]=score;next[i]=j+1;}
++    }
++  }
++  const result:Layer[]=[];
++  for (let i=0;i<n;i=next[i]) {
++    const group=units.slice(i,next[i]);
++    const {source,start}=units[i],end=group.at(-1)!.end;
++    const text=displayCopy(group.map(u=>u.text).join(" "));
++    if (start===source.start && end===source.end && text===source.text) {
++      result.push(source);
++      continue;
++    }
++    const join=group.findIndex(u=>u.join);
++    const mergedWord=join<0 ? undefined : {
++      index:group.slice(0,join).reduce((sum,u)=>sum+u.count,0),count:group[join].join!,
++    };
++    // A phrase can start with an unstressed lead-in (or finish with a
++    // currency in the next cue). Match the amount's appearance to its number;
++    // otherwise extend the emphasis to the entire short phrase.
++    const styled=group.find(u=>number.test(u.first) || number.test(u.last)) ??
++      group.find(u=>base && (u.source.animation!==base.animation || u.source.style.color!==base.style.color));
++    result.push({...(styled?.source ?? source),id:start===source.start ? source.id : uid(),start,end,text,mergedWord});
++  }
++  return result;
++}
++
++export function reflowAstraCaptions(edit:Edit,words:Word[]):Edit {
++  if (!edit.layers?.length || !words.length) return edit;
++  const layers:Layer[]=[];
++  let run:Unit[]=[],appearance="";
++  function flush() {
++    if (run.length) layers.push(...pages(run,edit.captionAppearance));
++    run=[];
++  }
++  for (const layer of edit.layers) {
++    const units=layer.kind==="caption" && layer.anchor && !layer.hidden && layer.text?.trim() &&
++      !layer.treatment && !layer.motif && timedUnits(layer,words);
++    if (!units) {flush();layers.push(layer);continue;}
++    // An Astra emphasis is attached to the original cue numbers. It may
++    // cut a phrase mid-sentence. Allow it to move to a natural boundary,
++    // without borrowing text across an actual frame or layout change.
++    const {font,size,bold,italic,align,bubble}=layer.style;
++    const style=JSON.stringify([layer.anchor,layer.pos,layer.width,layer.angle,layer.opacity,
++      edit.captionAppearance ? [font,size,bold,italic,align,bubble] : [layer.animation,layer.style]]);
++    if (style!==appearance) flush();
++    appearance=style;
++    for (const u of units) {
++      const prev=run.at(-1);
++      if (prev && (prev.stop || u.start-prev.end>.45 || u.start<prev.end-.001)) flush();
++      run.push(u);
++    }
++  }
++  flush();
++  return {...edit,layers};
++}
 diff --git a/frontend/src/studio/astra-cut.ts b/frontend/src/studio/astra-cut.ts
 new file mode 100644
-index 0000000..f163d02
+index 0000000..1c8bb36
 --- /dev/null
 +++ b/frontend/src/studio/astra-cut.ts
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,86 @@
 +import { captions, decisionsFor, type Decision, type Recognition } from "./auto-edit";
 +import { ASTRA_MODEL, composeAstra, type AstraPlan } from "./astra-only";
 +import { makeEdit, uid, type Clip, type Project } from "./model";
@@ -14502,7 +14651,8 @@ index 0000000..f163d02
 +    while (right>=left && !indices.has(right)) right--;
 +    return left<=right ? [{...row,cue:indices.get(left)!,through:indices.get(right)!}] : [];
 +  };
-+  const remapped:AstraPlan={...plan,camera:plan.camera?.flatMap(span),emphasis:plan.emphasis?.flatMap(span),
++  const remapped:AstraPlan={...plan,graphics:plan.graphics?.flatMap(span),pictures:plan.pictures?.map(locate),
++    camera:plan.camera?.flatMap(span),emphasis:plan.emphasis?.flatMap(span),
 +    corrections:plan.corrections?.map(locate),scenes:plan.scenes?.map(locate),
 +    pairs:plan.pairs?.map(row=>({...row,first:locate(row.first),second:locate(row.second)})),
 +    retakes:plan.retakes?.flatMap(row=>{
@@ -14515,14 +14665,104 @@ index 0000000..f163d02
 +  const brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model:ASTRA_MODEL}};
 +  return composeAstra({...p,edit},layers,brief,remapped);
 +}
+diff --git a/frontend/src/studio/astra-graphics.ts b/frontend/src/studio/astra-graphics.ts
+new file mode 100644
+index 0000000..58c1cf2
+--- /dev/null
++++ b/frontend/src/studio/astra-graphics.ts
+@@ -0,0 +1,81 @@
++import type { Word } from "./auto-edit";
++import type { AstraVisual } from "./astra-visual";
++import { wordTimeline } from "./caption-motion";
++import { displayCopy, usefulCallout } from "./generated-copy";
++import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
++import type { Edit } from "./model";
++
++export type Graphic = Pick<AstraVisual,"kind"|"theme"|"values"> & {
++  cue:number; through:number; trigger:string; zone:"top"|"full"; lines:string[];
++};
++const labels = {
++  flow:"Процесс", stat:"Число", list:"Список", compare:"Сравнение",
++  quote:"Цитата", chart:"Диаграмма", timeline:"Этапы", focus:"Акцент",
++};
++const clean=(s:string)=>s.toLowerCase().replaceAll("ё","е").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");
++
++// Locate a graphic by the spoken token, then trim its hold on the edited
++// clock. Cross-cut graphics stay single continuous animations.
++export function addGraphics(edit:Edit,cues:Layer[],words:Word[],rows:Graphic[],accent:string) {
++  if (!Array.isArray(rows) || !rows.length) return edit;
++  const slots=sequence(edit.clips), duration=slots.at(-1)?.end ?? 0;
++  const events=rows.slice(0,32).flatMap(g=>{
++    if (!g || !Object.hasOwn(labels,g.kind) || !Number.isInteger(g.cue) || !Number.isInteger(g.through) ||
++        g.through<g.cue || !cues[g.cue] || !cues[g.through] || !Array.isArray(g.lines) ||
++        g.lines.length<1 || g.lines.length>3 || !g.lines.every(s=>typeof s==="string" && s.trim() &&
++          !/[\r\n]/u.test(s) && s.length<=32 && usefulCallout(s))) return [];
++    const cue=cues[g.cue];
++    const first=layerRange(cue,slots,duration),last=layerRange(cues[g.through],slots,duration);
++    if (!first || !last) return [];
++    const word=g.trigger && wordTimeline(cue,words).find(w=>clean(w.text)===clean(g.trigger));
++    const at=first[0]+(word ? word.start-cue.start : 0);
++    const lines=g.lines.map(displayCopy);
++    const hold=Math.min(4.5,Math.max(1.25,lines.join(" ").length/17));
++    // A previous state must disappear when the speaker switches to the
++    // present, even if the ASR grouped both clauses into the same cue.
++    let stop=duration;
++    if (g.kind==="focus" && !/сейчас|теперь|сегодня|now|today/iu.test(lines.join(" "))) {
++      for (let i=g.cue;i<=g.through;i++) {
++        const part=cues[i],range=layerRange(part,slots,duration);
++        if (!range) continue;
++        const tokens=wordTimeline(part,words);
++        for (const [j,w] of tokens.entries()) {
++          if (!/^(сейчас|теперь|сегодня|now|today)$/u.test(clean(w.text))) continue;
++          const previous=tokens[j-1];
++          const join=previous && /^(а|но|but)$/u.test(clean(previous.text)) ? previous.start : w.start;
++          const time=range[0]+join-part.start;
++          if (time>at+.85) stop=Math.min(stop,time);
++        }
++      }
++    }
++    return [{g,at,lines,end:Math.min(stop,at+5,Math.max(at+hold,last[1]))}];
++  }).sort((a,b)=>a.at-b.at);
++
++  const added:Layer[]=[];
++  for (const [i,{g,at,lines,end}] of events.entries()) {
++    const until=Math.min(end,(events[i+1]?.at ?? Infinity)-.12);
++    if (until-at<.85 || until-at<lines.join(" ").length/32) continue;
++    const slot=slots.find(s=>s.start<=at && s.end>=until);
++    const offset=slot ? slot.clip.start-slot.start : 0;
++    const layer=makeLayer("text",at+offset,until+offset);
++    const full=g.zone==="full";
++    const floating=!full && g.kind==="focus" && !added.some(l=>l.astraVisual?.floating);
++    added.push({...layer,anchor:slot?.clip.id,name:labels[g.kind],animation:"Появление",
++      astraVisual:{kind:g.kind,theme:g.theme,full,floating,accent,values:g.values},
++      text:lines.join("\n"),width:full ? 84 : 78,pos:{x:50,y:full ? Math.min(40,edit.caption.y-30) : 19},
++      style:{...layer.style,color:g.theme==="light"?"#101215":"#FFFFFF",background:"transparent"},
++    });
++  }
++  return {...edit,layers:[...added,...readLayers(edit)]};
++}
++
++export function checkEditorial(edit:Edit) {
++  const slots=sequence(edit.clips),length=slots.at(-1)?.end ?? 0;
++  const live=readLayers(edit).filter(l=>!l.hidden && l.opacity>0 && layerRange(l,slots,length));
++  const captions=live.filter(l=>l.kind==="caption");
++  if (captions.length<5 || length<12) return;
++  const art=live.filter(l=>l.kind==="text" && l.text?.trim() && l.paired?.part!=="second" || l.webCredit);
++  const shots=new Set(edit.clips.flatMap(c=>c.motion?.accents.filter(a=>a.camera).map(a=>a.index) ?? []));
++  if (!art.length || art.length+shots.size<3)
++    throw Error("После склеек осталось слишком мало сцен. Повтори монтаж в Astra");
++}
 diff --git a/frontend/src/studio/astra-only.ts b/frontend/src/studio/astra-only.ts
 new file mode 100644
-index 0000000..c7cf3ce
+index 0000000..a857ce6
 --- /dev/null
 +++ b/frontend/src/studio/astra-only.ts
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,156 @@
++import { addGraphics, checkEditorial, type Graphic } from "./astra-graphics";
++import { reflowAstraCaptions } from "./astra-caption-flow";
++import { placePictures, type PublicPicture } from "./material-placement";
 +import { applyCameraPlan, type CameraBeat } from "./camera-plan";
-+import { correctCaptions, type CaptionCorrection } from "./caption-corrections";
++import { correctCaptions, reconcileGraphicSpelling, type CaptionCorrection } from "./caption-corrections";
 +import { displayCopy } from "./generated-copy";
 +import { defaultStyle, layerRange, readLayers, sequence, type CaptionAppearance, type Layer } from "./layers";
 +import type { Edit, Project } from "./model";
@@ -14549,6 +14789,7 @@ index 0000000..c7cf3ce
 +  emphasis?: {cue:number; through:number; animation:keyof typeof effects}[];
 +};
 +export type AstraPlan = AstraDirection & {
++  editorial?:boolean; graphics?:Graphic[]; pictures?:PublicPicture[];
 +  model?: string; modelVerified?: boolean; frameCount?: number;
 +  corrections?: CaptionCorrection[]; camera?: CameraBeat[]; scenes?: Scene[];
 +  pairs?: PairScene[]; retakes?: Retake[];
@@ -14649,7 +14890,9 @@ index 0000000..c7cf3ce
 +    decisions:p.edit.decisions, zoom:1, pan:{x:0,y:0}, look:"Оригинал",
 +    animation:animations[a.animation], caption:base.pos, captionAppearance:base, layers:fresh,
 +  };
-+  const fixed=correctCaptions(edit,fresh,plan.corrections);
++  const spelling=correctCaptions(edit,fresh,plan.corrections);
++  const fixed=plan.editorial && Array.isArray(plan.graphics)
++    ? reconcileGraphicSpelling(spelling.edit,spelling.cues,plan.graphics) : spelling;
 +  const style={caption:base};
 +  const direction={textColor:a.textColor,accentColor:a.accentColor,textY:a.y};
 +  const locate=<T extends {cue:number; text:string}>(q:T)=>correctedLocator(q,fresh,fixed.cues);
@@ -14657,13 +14900,391 @@ index 0000000..c7cf3ce
 +    ...row,first:locate(row?.first),second:locate(row?.second),
 +  })) : [];
 +  const scenes=Array.isArray(plan.scenes) ? plan.scenes.map(locate) : [];
-+  let final=addPairedScenes(fixed.edit,fixed.cues,pairs,direction,style,p.words);
++  const graphics=plan.editorial ? addGraphics(fixed.edit,fixed.cues,p.words ?? [],plan.graphics ?? [],a.accentColor) : fixed.edit;
++  let final=addPairedScenes(graphics,fixed.cues,pairs,direction,style,p.words);
 +  final=addScenes(final,fixed.cues,p.words ?? [],scenes,direction,style,0);
-+  final=applyCameraPlan(final,fixed.cues,plan.camera ?? []);
++  if (plan.editorial && plan.pictures?.length) final=placePictures(final,fixed.cues,plan.pictures);
++  final=applyCameraPlan(final,fixed.cues,plan.camera ?? [],20,plan.editorial===true);
 +  final=applyRetakes(final,fixed.cues,p.words ?? [],plan.retakes ?? [],p.quiet);
++  if (plan.editorial) {
++    final=reflowAstraCaptions(final,p.words ?? []);
++    checkEditorial(final);
++  }
 +  if (!applied(final))
 +    throw Error("Не удалось применить смены плана или графику из ответа Astra");
 +  return {...final,layers:readLayers(final).map(l=>l.text ? {...l,text:displayCopy(l.text)} : l)};
++}
+diff --git a/frontend/src/studio/astra-visual.ts b/frontend/src/studio/astra-visual.ts
+new file mode 100644
+index 0000000..8f8dc8f
+--- /dev/null
++++ b/frontend/src/studio/astra-visual.ts
+@@ -0,0 +1,366 @@
++import type { textFrame } from "./caption-motion";
++import type { Layer } from "./layers";
++
++export type AstraVisual = {
++  kind: "flow" | "stat" | "list" | "compare" | "quote" | "chart" | "timeline" | "focus";
++  accent: string;
++  theme: "dark" | "light";
++  values?: number[];
++  full?: boolean;
++  floating?: boolean;
++};
++
++type Context = CanvasRenderingContext2D;
++const unit = (v: number) => Math.min(1, Math.max(0, v));
++const ease = (v: number) => 1 - (1 - unit(v)) ** 3;
++const hex = (s?: string) => !!s && /^#[\da-f]{6}$/iu.test(s);
++function rgb(s: string) {
++  return [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
++}
++function luminance(s: string) {
++  const [r, g, b] = rgb(s).map(c => {
++    const n = c / 255;
++    return n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
++  });
++  return .2126 * r + .7152 * g + .0722 * b;
++}
++function readable(s: string, paper: string) {
++  const a = luminance(s) + .05, b = luminance(paper) + .05;
++  return Math.max(a, b) / Math.min(a, b) >= 4.5;
++}
++function contrast(paper: string) {
++  return readable("#ffffff", paper) ? "#ffffff" : "#000000";
++}
++function legible(s: string, paper: string) {
++  if (readable(s, paper)) return s;
++  const from = rgb(s), to = rgb(contrast(paper));
++  for (let i = 1; i < 10; i++) {
++    const tint = "#" + from.map((x, j) =>
++      Math.round(x + (to[j] - x) * i / 10).toString(16).padStart(2, "0")).join("");
++    if (readable(tint, paper)) return tint;
++  }
++  return contrast(paper);
++}
++
++// Values from the director are lengths, never decorative sample data. When a
++// chart is edited, avoid showing a bar that contradicts its new printed value.
++function amounts(lines: string[], values?: number[]) {
++  if (!values || values.length !== lines.length ||
++    !values.every(v => Number.isFinite(v) && v >= 0)) return;
++  const peak = Math.max(...values);
++  if (!peak || lines.some((row, i) => {
++    const n = row.toLowerCase().replace(/(\d)[\u00a0\u202f ](?=\d{3}(?:\D|$))/gu,'$1')
++      .replace(/(\d+)\s*(тыс[а-я.]*|млн|миллион[а-я]*)/gu,(_,v,u)=>String(Number(v)*(u.startsWith('тыс') ? 1000 : 1e6)))
++      .replace(/(?<![а-я])ноль(?![а-я])/gu,'0').match(/[-−]?\d+(?:[.,]\d+)?/gu);
++    return !n || !n.some(v => Number(v.replace(",", ".")) === values[i]);
++  })) return;
++  return values.map(v => v / peak);
++}
++
++// Draw directly into the same local layer space in the editor and export.
++// No animation state or random seeds: seeking to a time fully reconstructs it.
++// Returning undefined delegates unsupported edits to the ordinary text engine.
++export function drawAstraVisual(
++  c: Context, l: Layer, width: number, frame: ReturnType<typeof textFrame>, progress: number,
++): [number, number] | undefined {
++  const visual = l.astraVisual;
++  if (!visual || !l.text || frame.text !== l.text || frame.visible !== Infinity || !(width > 0)) return;
++  const lines = l.text.split(/\r?\n/u).map(s => s.trim()).filter(Boolean);
++  if (!lines.length || lines.length > 3 || lines.some(s => s.length > 42)) return;
++  const { kind, full } = visual;
++  const count = lines.length;
++  const { style } = l;
++  const paper = hex(style.background) ? style.background : visual.theme === "light" ? "#f5f4ed" : "#101214";
++  const ink = legible(hex(style.color) ? style.color : contrast(paper), paper);
++  const marker = hex(visual.accent) ? visual.accent : "#c2ef5e";
++  const accent = legible(marker, paper);
++  const thin = ink + "38", soft = ink + "19";
++  // Logical canvas spans −500…500. Reserve space under a cutaway for captions.
++  const height = full ? 780 : 480;
++  const scale = Math.min(width / 1000, c.canvas.height * (full ? .61 : .27) / height);
++  const duration = Math.max(.001, l.end - l.start);
++  const elapsed = progress * duration;
++  const still = l.animation === "Без анимации";
++  const phase = still ? 1 : unit(elapsed / Math.min(.82, duration * .5));
++  const enter = ease(phase * 3);
++  const exit = still ? 1 : ease((duration - elapsed) / Math.min(.14, duration * .12));
++  const reveal = (i: number) => ease((phase - i * .2) / .52);
++
++  c.save();
++  c.globalAlpha *= exit * (l.animation === "Появление" ? enter : frame.opacity);
++  if (full) {
++    c.save();
++    c.resetTransform();
++    const w = c.canvas.width, h = c.canvas.height;
++    const wipe = ease(phase * 2.8);
++    c.fillStyle = marker;
++    if (wipe < 1) c.fillRect(w * wipe, 0, w * (enter - wipe), h);
++    c.fillStyle = paper;
++    c.fillRect(0, 0, w * wipe, h);
++    // A soft colour field near the top edge separates the cutaway from
++    // an ordinary product UI card. It never interferes with captions.
++    const sheen = c.createRadialGradient(w * (.7 + (still ? .5 : progress) * .15), 0, 0, w * .8, 0, w * .72);
++    sheen.addColorStop(0, marker + "36");
++    sheen.addColorStop(1, marker + "00");
++    c.fillStyle = sheen;
++    c.fillRect(0, 0, w * wipe, h);
++    c.restore();
++  }
++  c.translate(frame.shift * c.canvas.width, frame.rise * c.canvas.width);
++  c.rotate(frame.angle * Math.PI / 180);
++  c.scale(scale * frame.scale, scale * frame.scale);
++  if (frame.left || frame.right < 1) {
++    c.beginPath();
++    c.rect(1000 * (frame.left - .5), -height / 2, 1000 * (frame.right - frame.left), height);
++    c.clip();
++  }
++  c.lineCap = c.lineJoin = "round";
++  c.textBaseline = "middle";
++  const rect = (x: number, y: number, w: number, h: number, r: number, fill: string) => {
++    c.fillStyle = fill;
++    c.beginPath();
++    c.roundRect(x, y, w, h, r);
++    c.fill();
++  };
++  const path = (points: number[], stroke: string, weight: number) => {
++    c.strokeStyle = stroke;
++    c.lineWidth = weight;
++    c.beginPath();
++    c.moveTo(points[0], points[1]);
++    for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
++    c.stroke();
++  };
++  const dot = (x: number, y: number, radius: number, fill: string) => {
++    c.beginPath();
++    c.arc(x, y, radius, 0, Math.PI * 2);
++    c.fillStyle = fill;
++    c.fill();
++  };
++  const font = (size: number, weight: number) =>
++    (style.italic ? "italic " : "") + (style.bold ? weight : 450) + " " + size +
++    "px " + JSON.stringify(style.font) + ",sans-serif";
++  const fit = (rows: string[], max: number, space: number, weight = 700) => {
++    c.font = font(100, weight);
++    const measured = Math.max(1, ...rows.map(row => c.measureText(row).width));
++    return Math.min(max * Math.min(1, style.size / 6.5), 100 * space / measured);
++  };
++  const type = (text: string, x: number, y: number, size: number, fill: string,
++    align: CanvasTextAlign = "left", weight = 700) => {
++    c.font = font(size, weight);
++    c.fillStyle = fill;
++    c.textAlign = align;
++    c.fillText(text, x, y);
++  };
++  const appear = (amount: number, draw: () => void) => {
++    if (amount <= 0) return;
++    c.save();
++    c.globalAlpha *= amount;
++    c.translate(0, 24 * (1 - amount));
++    draw();
++    c.restore();
++  };
++
++  const floating=visual.floating && !full && kind==="focus";
++  if (!full && !floating) {
++    rect(-500, -240, 1000, 480, 48, paper);
++    c.strokeStyle = thin;
++    c.lineWidth = 2;
++    c.stroke();
++  }
++  const span = full ? 650 : 400;
++  const step = span / count;
++  const rowY = (i: number) => (i - (count - 1) / 2) * step;
++  const bars = kind === "chart" ? amounts(lines, visual.values) : undefined;
++  // Split a complete monetary amount into qualifier, value and currency only
++  // for typesetting. Never estimate an unstated amount or suggest a trend.
++  const cash=full && kind==="stat" && lines[0].match(/^(?:(минимум|максимум|около|примерно|более|почти|от|до)\s+)?(\d[\d \u00a0\u202f]*)(?:\s+(тысяч[аиу]?|миллион(?:а|ов)?))?\s*(доллар(?:а|ов)?|рубл(?:ь|я|ей)|евро|[$₽€])$/iu);
++  if (cash) {
++    const [,qualifier,digits,amount,currency]=cash;
++    const value=Number(digits.replace(/\s/gu,''))*(amount ? /^тыс/iu.test(amount) ? 1000 : 1e6 : 1);
++    const figure=value.toString().replace(/\B(?=(\d{3})+(?!\d))/gu,' ')+" "+
++      (/доллар/iu.test(currency) ? "$" : /руб/iu.test(currency) ? "₽" : /евро/iu.test(currency) ? "€" : currency);
++    const figureSize=fit([figure],248,952,820);
++    const motion=still ? 1 : ease(phase * 1.15);
++    const ticks=42;
++    for (let i=0;i<=ticks;i++) {
++      const px=-455+910*i/ticks;
++      const size=i%7===0 ? 52 : 18;
++      const wave=still ? 0 : Math.exp(-(((i/ticks-motion)/.14)**2))*45;
++      path([px,-270,px,-270-size-wave],i/ticks<=motion ? accent : thin,i%7===0 ? 6 : 3);
++    }
++    if (qualifier) appear(enter,()=>type(qualifier.toUpperCase(),0,-178,47,ink,"center",640));
++    appear(enter,()=>{
++      c.scale(.82+.18*motion,.82+.18*motion);
++      type(figure,0,-36,figureSize,accent,"center",820);
++    });
++    path([-455,136,-455+910*motion,136],thin,3);
++    const noteSize=fit(lines.slice(1),66,890,550);
++    lines.slice(1).forEach((line,i)=>appear(still ? 1 : ease((elapsed-.19-i*duration*.31)/.36),()=>
++      type(line,0,220+90*i,noteSize,ink,"center",550)));
++  } else if (floating) {
++    const headline=lines[0], notes=lines.slice(1);
++    const chunks=headline.split(/\s+/u);
++    const title=chunks.length>1 && headline.length>14 ?
++      [chunks.slice(0,Math.ceil(chunks.length/2)).join(" "),chunks.slice(Math.ceil(chunks.length/2)).join(" ")] : [headline];
++    const fs=fit(title,title.length===1 ? 180 : 123,938,820);
++    const lineY=-(title.length-1)*fs*.52-(notes.length ? notes.length*42 : 0);
++    c.shadowColor="#06060995";
++    c.shadowBlur=scale*32;
++    c.shadowOffsetY=scale*5;
++    title.forEach((s,i)=>appear(reveal(i),()=>type(s,0,lineY+fs*i*1.04,fs,ink,"center",820)));
++    const noteSize=fit(notes,55,880,640), top=lineY+fs*(title.length-.27);
++    notes.forEach((line,i)=>appear(reveal(i+1),()=>{
++      c.shadowBlur=c.shadowOffsetY=0;
++      c.font=font(noteSize,640);
++      const w=c.measureText(line).width+44, y=top+noteSize*(i*1.52+.64);
++      rect(-w/2,y-noteSize*.67,w,noteSize*1.35,9,marker);
++      type(line,0,y,noteSize,contrast(marker),"center",640);
++    }));
++  } else if (bars) {
++    const size = fit(lines, Math.min(step * .48, 96), 876, 630);
++    lines.forEach((s, i) => {
++      const y = rowY(i), depth = Math.min(step * .19, 50), x = -438;
++      appear(reveal(i), () => {
++        type(s, x, y - depth * .95, size, ink, "left", 630);
++        rect(x, y + size * .42, 876, depth, depth / 2, soft);
++        const length = 876 * bars[i] * ease((phase - .10 - i * .15) / .60);
++        if (length) rect(x, y + size * .42, length, depth, depth / 2, bars[i] === 1 ? accent : ink);
++      });
++    });
++  } else if (kind === "stat" || kind === "focus") {
++    const numeric = lines.findIndex(s => /\d/u.test(s));
++    const key = kind === "stat" && numeric !== -1 ? numeric : 0;
++    const headline = lines[key];
++    const notes = lines.filter((_, i) => i !== key);
++    const pct = kind === "stat" && headline.match(/^(\d+(?:[.,]\d+)?)\s*%$/u);
++    const fraction = pct ? Number(pct[1].replace(",", ".")) / 100 : 0;
++    const ring = !!pct && fraction <= 1;
++    const x = ring ? 168 : 0;
++    const space = ring ? 535 : 860;
++    const cap = span / (1.3 + .55 * notes.length);
++    const headlineSize = fit([headline], cap, space, 820);
++    const noteSize = fit(notes, Math.min(cap * .38, 72), space, 520);
++    const noteStep = noteSize * 1.32;
++    const y = -.5 * notes.length * noteStep - (notes.length ? 18 : 0);
++    if (ring) {
++      const r = full ? 163 : 142;
++      c.lineWidth = 32;
++      for (const [amount, color] of [[1, soft], [fraction * ease(phase), accent]] as const) {
++        if (!amount) continue;
++        c.strokeStyle = color;
++        c.beginPath();
++        c.arc(-286, 0, r, -Math.PI / 2, Math.PI * (amount * 2 - .5));
++        c.stroke();
++      }
++    }
++    appear(reveal(0), () => {
++      if (kind === "focus") {
++        c.font = font(headlineSize, 820);
++        const w = c.measureText(headline).width + 54;
++        const extent = w * ease(phase * 2.5);
++        rect(-w / 2, y - headlineSize * .65, extent, headlineSize * 1.28, 12, marker);
++        c.clip();
++        type(headline, 0, y, headlineSize, contrast(marker), "center", 820);
++      } else {
++        type(headline, x, y, headlineSize, accent, "center", 820);
++      }
++    });
++    notes.forEach((s, i) => appear(reveal(i + 1), () =>
++      type(s, x, y + headlineSize * .66 + (i + .5) * noteStep + 25, noteSize, ink, "center", 520)));
++  } else if (kind === "quote") {
++    const size = fit(lines, Math.min(span / count * .70, 145), 742);
++    const top = -(count - 1) * size * .61;
++    // Two custom high quotation marks; no dependency on a symbol font.
++    appear(enter, () => {
++      for (const x of [-417, -355]) {
++        const y = top - size * .38;
++        c.beginPath();
++        c.moveTo(x + 24, y);
++        c.quadraticCurveTo(x - 24, y + 22, x - 24, y + 63);
++        c.lineTo(x + 22, y + 63);
++        c.lineTo(x + 22, y + 25);
++        c.lineTo(x + 3, y + 25);
++        c.quadraticCurveTo(x + 6, y + 13, x + 24, y + 8);
++        c.fillStyle = accent;
++        c.fill();
++      }
++    });
++    lines.forEach((s, i) => appear(reveal(i), () =>
++      type(s, -298, top + i * size * 1.22, size, ink)));
++    const bottom = -top + size * .80;
++    path([-298, bottom, -298 + 240 * ease(phase), bottom], accent, 9);
++  } else if (kind === "compare") {
++    const size = fit(lines, Math.min(step * .59, 140), 835, 760);
++    lines.forEach((s, i) => appear(reveal(i), () => {
++      const final = i === count - 1, y = rowY(i);
++      if (final) {
++        rect(-460, y - step * .47, 920, step * .94, 24, marker);
++      } else if (i) path([-425, y - step * .5, 425, y - step * .5], thin, 2);
++      type(s, 0, y, size, final ? contrast(marker) : ink, "center", 760);
++    }));
++  } else if (kind === "flow" && count > 1 && fit(lines, 74, (940 - (count - 1) * 92) / count - 30) >= 43) {
++    // Short stages are a single left-to-right diagram. Give longer Russian
++    // phrases the full row width in the vertical layout below.
++    const gap = 92, w = (940 - (count - 1) * gap) / count;
++    const size = fit(lines, 74, w - 30);
++    lines.forEach((s, i) => {
++      const x = -470 + i * (w + gap);
++      const last = i === count - 1;
++      const r = Math.min(93, w * .26);
++      const y = -size * .72;
++      const mid = x + w / 2;
++      appear(reveal(i), () => {
++        dot(mid, y, r, last ? marker : soft);
++        const fill = last ? contrast(marker) : ink;
++        if (last) {
++          path([mid - r * .38, y, mid - r * .1, y + r * .27, mid + r * .38, y - r * .25],
++            fill, r * .15);
++        } else {
++          // A horizontal stack progresses from one to two sheets.
++          for (let j = 0; j <= i; j++) {
++            const offset = (j - i * .5) * r * .24;
++            rect(mid - r * .4 + offset, y - r * .32 + offset, r * .8, r * .64,
++              r * .12, j === i ? fill : thin);
++          }
++        }
++        type(s, mid, y + r + size * .96, size, last ? accent : ink, "center");
++      });
++      if (!last) {
++        const p = ease((phase - i * .2 - .09) / .4);
++        if (!p) return;
++        const start = mid + r + 30;
++        const tip = start + (w + gap - 2 * r - 60) * p;
++        path([start, y, tip, y], accent, 7);
++        path([tip - 18 * p, y - 18 * p, tip, y, tip - 18 * p, y + 18 * p], accent, 7);
++      }
++    });
++  } else {
++    const size = fit(lines, Math.min(step * .5, 104), 744, 640);
++    const x = -393;
++    lines.forEach((s, i) => {
++      const y = rowY(i), p = reveal(i), last = i === count - 1;
++      const connected = kind === "timeline" || kind === "flow";
++      if (connected && !last && p > 0) {
++        const amount = ease((phase - i * .2 - .06) / .46);
++        const tip = y + 30 + (step - 60) * amount;
++        path([x, y + 30, x, tip], accent, 6);
++        if (kind === "flow") path([x - 14, tip - 14, x, tip, x + 14, tip - 14], accent, 6);
++      }
++      appear(p, () => {
++        if (kind === "flow") {
++          rect(x - 19, y - 19, 38, 38, 10, last ? accent : ink);
++        } else if (kind === "timeline") {
++          dot(x, y, 22, accent);
++          if (!last) dot(x, y, 11, paper);
++        } else {
++          if (i) path([-320, y - step * .5, 425, y - step * .5], thin, 2);
++          dot(x, y, 33, accent);
++          path([x - 14, y, x - 4, y + 10, x + 15, y - 10], contrast(accent), 7);
++        }
++        type(s, -320, y, size, connected && last ? accent : ink, "left", 640);
++      });
++    });
++  }
++  c.restore();
++  return [1000 * scale, height * scale];
 +}
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
 new file mode 100644
@@ -15612,10 +16233,10 @@ index 0000000..79acb94
 +}
 diff --git a/frontend/src/studio/camera-plan.ts b/frontend/src/studio/camera-plan.ts
 new file mode 100644
-index 0000000..43cb80f
+index 0000000..a5a400d
 --- /dev/null
 +++ b/frontend/src/studio/camera-plan.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,67 @@
 +import { layerRange, sequence, type Layer } from "./layers";
 +import type { Edit } from "./model";
 +import type { Accent, Motion } from "./motion-profiles";
@@ -15633,7 +16254,7 @@ index 0000000..43cb80f
 +  duration: number;
 +};
 +
-+export function applyCameraPlan(edit: Edit, cues: Layer[], beats: CameraBeat[], limit = 20): Edit {
++export function applyCameraPlan(edit: Edit, cues: Layer[], beats: CameraBeat[], limit = 20, bridgeGaps = false): Edit {
 +  const maximum = Number.isFinite(limit) ? Math.min(20, limit) : 20;
 +  if (maximum <= 0)
 +    return { ...edit, clips: edit.clips.map(c => c.motion ? { ...c, motion: undefined } : c) };
@@ -15664,7 +16285,12 @@ index 0000000..43cb80f
 +  const clips = slots.map(slot => {
 +    const { clip } = slot;
 +    const accents: Accent[] = shots.flatMap(({ start, end, move, zoom }, index) => {
-+      const from = Math.max(start, slot.start), to = Math.min(end, slot.end);
++      // Short breaths between cue ranges used to flash the unzoomed image
++      // for a few frames. Hold the final crop across that space. The move
++      // itself keeps its original duration, so its easing stays in sync.
++      const next = shots[index + 1]?.start ?? length;
++      const hold = bridgeGaps && move !== "release" && next - end <= .3 + 1e-6;
++      const from = Math.max(start, slot.start), to = Math.min(hold ? next : end, slot.end);
 +      if (to - from < 1e-6) return [];
 +      return [{
 +        start: clip.start + (from - slot.start), end: clip.start + (to - slot.start), index,
@@ -15680,10 +16306,10 @@ index 0000000..43cb80f
 +}
 diff --git a/frontend/src/studio/caption-corrections.ts b/frontend/src/studio/caption-corrections.ts
 new file mode 100644
-index 0000000..3a16423
+index 0000000..5085591
 --- /dev/null
 +++ b/frontend/src/studio/caption-corrections.ts
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,178 @@
 +import { readLayers, type Layer } from "./layers";
 +import type { Edit } from "./model";
 +import type { WordChange } from "./word-memory";
@@ -15736,6 +16362,56 @@ index 0000000..3a16423
 +    .replace(/щ/gu,"ч").replace(/(.)\1+/gu,"$1");
 +  const a=sound(from), b=sound(to);
 +  return a.length>=5 && (a===b || (a.length>=8 && b.length===a.length+2 && b.endsWith(a)));
++}
++
++// A second source for a narrowly bounded spelling fix: a phrase that
++// the director independently wrote in a graphic for this exact interval.
++// Retain the original token count and timing. Require a matching neighbour
++// and a shared long stem, never turn a paraphrase into new speech.
++export function reconcileGraphicSpelling(edit:Edit, cues:Layer[], rows:{cue:number;through:number;lines:string[]}[]) {
++  const suggested=new Map<number,Map<string,Set<string>>>();
++  for (const row of rows.slice(0,32)) {
++    if (!row || !Number.isInteger(row.cue) || !Number.isInteger(row.through) ||
++        !cues[row.cue] || !cues[row.through] || row.through-row.cue>10 || !Array.isArray(row.lines)) continue;
++    for (let i=row.cue;i<=row.through;i++) {
++      const text=cues[i].text ?? "";
++      if (!text || /[@#/:]/u.test(text)) continue;
++      const source=text.match(token) ?? [];
++      for (const line of row.lines.slice(0,3)) {
++        if (typeof line!=="string" || line.length>42) continue;
++        const words=line.toLowerCase().match(token) ?? [];
++        for (const [j,from] of source.entries()) {
++          if (!/^[а-яё]{8,32}$/u.test(from) || monetaryOrNumber.test(from) || /^(не|ни|без|бес|анти)/u.test(from) ||
++              source.filter(w=>w===from).length!==1) continue;
++          for (const [k,to] of words.entries()) {
++            if (from===to || from.length!==to.length || !/^[а-яё]+$/u.test(to) ||
++                monetaryOrNumber.test(to) || /^(не|ни|без|бес|анти)/u.test(to) ||
++                !/^[зсжшбпдтгквф]/u.test(from) || !/^[зсжшбпдтгквф]/u.test(to) ||
++                from.slice(2)!==to.slice(2) || !["зс","сз","жш","шж","бп","пб","дт","тд","гк","кг","вф","фв"].includes(from[0]+to[0]) ||
++                (from[1]!==to[1] && !["ао","оа","ие","еи"].includes(from[1]+to[1]))) continue;
++            if (![-1,1].some(d=>words[k+d]?.length>=4 && words[k+d]===source[j+d]?.toLowerCase())) continue;
++            const changes=suggested.get(i) ?? new Map<string,Set<string>>();
++            changes.set(from,(changes.get(from) ?? new Set<string>()).add(to));
++            suggested.set(i,changes);
++          }
++        }
++      }
++    }
++  }
++  if (!suggested.size) return {edit,cues};
++  const changed=new Map<string,Layer>();
++  const corrected=cues.map((layer,i)=>{
++    const changes=suggested.get(i);
++    if (!changes || !layer.text) return layer;
++    const text=layer.text.replace(token,word=>{
++      const choices=changes.get(word);
++      return choices?.size===1 ? [...choices][0] : word;
++    });
++    const updated={...layer,text};
++    changed.set(layer.id,updated);
++    return updated;
++  });
++  return {edit:{...edit,layers:readLayers(edit).map(l=>changed.get(l.id) ?? l)},cues:corrected};
 +}
 +
 +// Accept at most one join per cue. Store which onsets belong to that word
@@ -16291,10 +16967,10 @@ index 0000000..064696f
 +.ya-direct p+p { max-width:42ch; margin-top:14px; font-size:12px; color:var(--sub); }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..5f65636
+index 0000000..66bf3f4
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,283 @@
 +import { ASTRA_MODEL } from "./astra-only";
 +import type { PersonalStyle } from "./personal-style";
 +import type { CaptionCorrection } from "./caption-corrections";
@@ -16329,6 +17005,7 @@ index 0000000..5f65636
 +  plan_truncated:"Ответ модели оборвался до конца плана",
 +  plan_refused:"Модель отклонила задание",
 +  plan_json:"Не удалось прочитать ответ модели",
++  plan_thin:"Astra не проработала визуальные сцены. Повтори монтаж с сохранённой расшифровкой",
 +  plan_empty:"В ответе модели нет указаний для монтажа",
 +  plan_invalid:"Ответ модели не подходит к репликам ролика",
 +  invalid_brief:"Сократи задание для модели",
@@ -16573,7 +17250,7 @@ index 0000000..5f65636
 +export function requestAstra(input:import("./astra-cut").AstraInput, retry:boolean, signal:AbortSignal) {
 +  const {runId,cues,clock,frames,candidates}=input;
 +  return request<import("./astra-cut").AstraResult>("plan", {
-+    model:ASTRA_MODEL,astraOnly:true,director:true,cutPlan:true,allowRetakes:true,
++    model:ASTRA_MODEL,astraOnly:true,editorial:true,director:true,cutPlan:true,allowRetakes:true,
 +    runId,cues,clock,frames,candidates,retry:retry || undefined,
 +  },signal);
 +}
@@ -18741,20 +19418,21 @@ index 0000000..edd77f9
 +  };
 +}
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..d8693c0 100644
+index 9b0b1c5..9b2d378 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
-@@ -1,3 +1,9 @@
+@@ -1,3 +1,10 @@
 +import { gifOverlay } from "./gif-overlay";
 +import { seekExportFrame } from "./export-frame";
 +import { motionScene, unit } from "./motion-scene";
 +import { titleArt, titleFonts } from "./title-art";
++import { drawAstraVisual } from "./astra-visual";
 +import { textFrame, prefixAt, inkLength } from "./caption-motion";
 +import { frameSource } from "./media-frames";
  import { activeLayer, type Layer } from "./layers";
  import { type Clip, type Project, grade } from "./model";
  import { ColorRenderer } from "./color-render";
-@@ -6,6 +12,7 @@ type Visual = HTMLImageElement | HTMLVideoElement;
+@@ -6,6 +13,7 @@ type Visual = HTMLImageElement | HTMLVideoElement;
  type Entry = {
    asset: string | Blob;
    element: Visual;
@@ -18762,7 +19440,7 @@ index 9b0b1c5..d8693c0 100644
    url: string;
    pending: Promise<void>;
  };
-@@ -38,19 +45,24 @@ export function hitLayer(
+@@ -38,19 +46,24 @@ export function hitLayer(
    }
    return null;
  }
@@ -18788,7 +19466,7 @@ index 9b0b1c5..d8693c0 100644
      const live = new Set<string>(),
        pending: Promise<void>[] = [];
      for (const l of layers) {
-@@ -63,13 +75,11 @@ export class LayerMedia {
+@@ -63,13 +76,11 @@ export class LayerMedia {
          const url =
            typeof asset === "string" ? asset : URL.createObjectURL(asset);
          const el =
@@ -18805,7 +19483,7 @@ index 9b0b1c5..d8693c0 100644
              el,
              "loadeddata",
              () => {
-@@ -78,11 +88,22 @@ export class LayerMedia {
+@@ -78,11 +89,22 @@ export class LayerMedia {
              this.controls.signal,
            );
          } else {
@@ -18831,7 +19509,7 @@ index 9b0b1c5..d8693c0 100644
        }
        pending.push(entry!.pending);
      }
-@@ -90,8 +111,9 @@ export class LayerMedia {
+@@ -90,8 +112,9 @@ export class LayerMedia {
        if (!live.has(id)) this.release(id, entry);
      await Promise.all(pending);
    }
@@ -18843,7 +19521,7 @@ index 9b0b1c5..d8693c0 100644
    }
    async position(
      layers: Layer[],
-@@ -109,25 +131,16 @@ export class LayerMedia {
+@@ -109,25 +132,16 @@ export class LayerMedia {
          v.pause();
          continue;
        }
@@ -18878,7 +19556,7 @@ index 9b0b1c5..d8693c0 100644
          if (v.paused) pending.push(v.play().catch(() => {}));
        } else v.pause();
      }
-@@ -172,70 +185,176 @@ function linesOf(
+@@ -172,70 +186,180 @@ function linesOf(
    }
    return result;
  }
@@ -18948,6 +19626,10 @@ index 9b0b1c5..d8693c0 100644
 -  const style = l.style,
 -    fs = (ctx.canvas.width * style.size) / 100;
 -  ctx.font =
++  if (l.kind === "text" && l.astraVisual) {
++    const bounds = drawAstraVisual(ctx, l, width, frame, progress);
++    if (bounds) return bounds;
++  }
 +  if (l.kind==="text" && l.name==="Показатель") {
 +    const bounds=drawMeasurement(ctx,l,width,frame,progress);
 +    if (bounds) return bounds;
@@ -19096,7 +19778,7 @@ index 9b0b1c5..d8693c0 100644
  export function paintScene(
    ctx: CanvasRenderingContext2D,
    p: Project,
-@@ -246,12 +365,29 @@ export function paintScene(
+@@ -246,12 +370,29 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -19131,7 +19813,7 @@ index 9b0b1c5..d8693c0 100644
      dw = video.videoWidth * factor,
      dh = video.videoHeight * factor;
    const frame = e.gradePlan
-@@ -260,67 +396,160 @@ export function paintScene(
+@@ -260,67 +401,160 @@ export function paintScene(
    ctx.save();
    ctx.fillStyle = "#101010";
    ctx.fillRect(0, 0, w, h);
@@ -19210,7 +19892,7 @@ index 9b0b1c5..d8693c0 100644
 +  // Keep the editable caption and SRT, but don't typeset an exact quote
 +  // twice in the same frame. Hidden, moved-in-time or edited titles release it.
 +  const words=(s?:string)=>s?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
-+  const quotes=new Set(layers.filter(l=>l.kind==="text" && (l.name==="Тезис" || l.paired) &&
++  const quotes=new Set(layers.filter(l=>l.kind==="text" && (l.name==="Тезис" || l.paired || l.astraVisual) &&
 +    l.opacity>.9 && activeLayer(l,clip,source,t)).map(l=>words(l.text)).filter(Boolean));
    for (const l of layers) {
      if (!activeLayer(l, clip, source, t)) continue;
@@ -19337,7 +20019,7 @@ index 9b0b1c5..d8693c0 100644
    return bounds;
  }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..5972fe0 100644
+index 897144b..92c4b7c 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
 @@ -1,5 +1,6 @@
@@ -19356,7 +20038,7 @@ index 897144b..5972fe0 100644
  
  export type TextStyle = {
    highlight?: string;
-@@ -15,16 +18,27 @@ export type TextStyle = {
+@@ -15,16 +18,28 @@ export type TextStyle = {
    size: number;
    color: string;
    background: string;
@@ -19370,6 +20052,7 @@ index 897144b..5972fe0 100644
    italic: boolean;
  };
  export type Layer = {
++  astraVisual?: import("./astra-visual").AstraVisual;
 +  paired?: {id:string; kind:"contrast"|"progression"; part:"first"|"second"};
 +  mergedWord?: {index:number;count:number};
 +  materialId?: string;
@@ -19385,7 +20068,7 @@ index 897144b..5972fe0 100644
    anchor?: string;
    start: number;
    end: number;
-@@ -33,11 +47,15 @@ export type Layer = {
+@@ -33,11 +48,15 @@ export type Layer = {
    angle: number;
    opacity: number;
    hidden: boolean;
@@ -19401,7 +20084,7 @@ index 897144b..5972fe0 100644
    assetId?: string;
  };
  export type Sound = {
-@@ -106,6 +124,46 @@ export function readLayers(edit: Edit): Layer[] {
+@@ -106,6 +125,46 @@ export function readLayers(edit: Edit): Layer[] {
        });
    return layers;
  }
@@ -19448,7 +20131,7 @@ index 897144b..5972fe0 100644
  export function sequence(clips: Clip[]) {
    let offset = 0;
    return clips.map((clip) => {
-@@ -140,9 +198,78 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
+@@ -140,9 +199,78 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
      cursor < l.end
    );
  }
@@ -19529,7 +20212,7 @@ index 897144b..5972fe0 100644
    const right = { ...clip, id: uid(), start: source, flag: undefined };
    const clips = [...edit.clips];
    clips.splice(index, 1, { ...clip, end: source }, right);
-@@ -150,9 +277,21 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
+@@ -150,9 +278,21 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
      if (l.anchor !== clip.id) return [l];
      if (l.end <= source) return [l];
      if (l.start >= source) return [{ ...l, anchor: right.id }];
@@ -19552,7 +20235,7 @@ index 897144b..5972fe0 100644
      ];
    });
    return { ...edit, clips, layers };
-@@ -198,8 +337,8 @@ export function trimClip(
+@@ -198,8 +338,8 @@ export function trimClip(
            ...c,
            [edge]:
              edge === "start"
@@ -19563,7 +20246,7 @@ index 897144b..5972fe0 100644
          },
    );
    return { ...edit, layers: readLayers(edit), clips };
-@@ -209,7 +348,7 @@ export function importCaptions(
+@@ -209,7 +349,7 @@ export function importCaptions(
    cues: { start: number; end: number; text: string }[],
  ): Edit {
    const old = readLayers(edit),
@@ -19572,7 +20255,7 @@ index 897144b..5972fe0 100644
    const fresh = edit.clips.flatMap((c) =>
      cues
        .filter((q) => q.end > c.start && q.start < c.end)
-@@ -221,9 +360,7 @@ export function importCaptions(
+@@ -221,9 +361,7 @@ export function importCaptions(
          ),
          anchor: c.id,
          text: q.text,
@@ -19583,7 +20266,7 @@ index 897144b..5972fe0 100644
        })),
    );
    return {
-@@ -231,18 +368,25 @@ export function importCaptions(
+@@ -231,18 +369,25 @@ export function importCaptions(
      layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
    };
  }
@@ -19847,7 +20530,7 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..479fd88 100644
+index 7d7b963..0865225 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,54 @@
@@ -20777,7 +21460,7 @@ index 7d7b963..479fd88 100644
 +        const {candidates,clock,cues}=source;
 +        const prior=retry ? directRetry?.input : undefined;
 +        setStep("Выбираем кадры для Astra…");
-+        const frames=prior?.frames ?? await sourceFrames(source.project,cues,clock,signal);
++        const frames=prior?.frames ?? await sourceFrames(source.project,cues,clock,signal,"editorial");
 +        signal.throwIfAborted();
 +        if (!frames.length) throw Error("Не удалось прочитать кадры. Повтори попытку или выбери другой файл");
 +        const input=prior ?? {candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim())};
@@ -21342,8 +22025,8 @@ index 7d7b963..479fd88 100644
 +          {pending.poster && <img src={pending.poster} alt="Исходный кадр"/>}
 +          <div>
 +            <h2>GPT-6.3 Astra</h2>
-+            <p>Модель сама выберет склейки, крупность, графику и оформление субтитров</p>
-+            <p>В облако уйдут {settings.allowAsr ? "звук, " : ""}реплики с таймкодами и до 6 кадров. «Мой стиль», шаблоны и прошлые задания отключены для этого монтажа</p>
++            <p>Astra выберет склейки и крупность, оформит субтитры и добавит графику по смыслу речи</p>
++            <p>В облако уйдут {settings.allowAsr ? "звук, " : ""}реплики с таймкодами и до 16 кадров. Без шаблонов и «Моего стиля»</p>
 +          </div>
 +        </section> : <>
 +        {chat && <ChatComposer draft={draft} dictating={dictating} onActive={setDictating}
@@ -26993,10 +27676,10 @@ index 2e8c3c1..8d66dba 100644
  }
 diff --git a/frontend/src/studio/source-frames.ts b/frontend/src/studio/source-frames.ts
 new file mode 100644
-index 0000000..0a9ce1c
+index 0000000..21bcf30
 --- /dev/null
 +++ b/frontend/src/studio/source-frames.ts
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,148 @@
 +import { seekExportFrame } from "./export-frame";
 +import { layerRange, sequence, type Layer } from "./layers";
 +import { frameSource } from "./media-frames";
@@ -27004,13 +27687,21 @@ index 0000000..0a9ce1c
 +import type { CueClock } from "./scene-plan";
 +
 +export type SourceFrame = { cue:number; image:string };
-+const limit = 6;
-+const maxChars = 150_000 / limit;
++const maxChars = 25_000;
++type Probe = {frame:SourceFrame; at:number; relevance:number; pixels:Uint8ClampedArray};
++
++// Prefer likely demonstrations and changes of topic for extra probes. These
++// hints affect only which source pixels to inspect, never the edit itself.
++function relevance(text:string) {
++  if (/покаж|на экране|посмотр|смотрит|скрин|интерфейс|вот здесь|show you|screen|look at/iu.test(text)) return 1;
++  if (/\d|[?!]|^(но|зато|а теперь|однако|в итоге|с другой стороны|but|instead)\s/iu.test(text)) return .55;
++  return 0;
++}
 +
 +// Cover the opening, middle and close even if the speaker changes pace.
 +// The clock is in edited milliseconds. Resolve the actual seek independently
 +// from the retained interval so rounding never moves a frame across a cut.
-+function samples(clips:Clip[], cues:Layer[], clock?:CueClock) {
++function samples(clips:Clip[], cues:Layer[], clock:CueClock|undefined, editorial:boolean) {
 +  const slots = sequence(clips);
 +  const duration = slots.at(-1)?.end ?? 0;
 +  const rows = cues.flatMap((layer,cue) => {
@@ -27019,34 +27710,76 @@ index 0000000..0a9ce1c
 +    if (!range || !(range[1]>range[0])) return [];
 +    const center = (range[0]+range[1])/2;
 +    const span = clock?.[cue];
-+    return [{cue,center,at:span ? (span[0]+span[1])/2000 : center}];
++    return [{cue,center,at:span ? (span[0]+span[1])/2000 : center,
++      relevance:editorial ? relevance(layer.text) : 0}];
 +  });
-+  const count = Math.min(rows.length,limit);
-+  const picks = [];
++  const count = Math.min(rows.length,editorial ? Math.min(16,2+Math.ceil(duration/4)) : 6);
++  const picks:typeof rows = [];
 +  let index = 0;
 +  for (let i=0; i<count; i++) {
 +    const target = rows[0].at + (rows.at(-1)!.at-rows[0].at)*i/Math.max(1,count-1);
 +    // Leave at least one unused cue for each later sample.
 +    while (index < rows.length-(count-i) &&
 +        Math.abs(rows[index+1].at-target) < Math.abs(rows[index].at-target)) index++;
-+    const {cue,center} = rows[index++];
-+    picks.push({cue,source:locate(clips,center).source});
++    picks.push(rows[index++]);
 +  }
-+  return picks;
++  if (editorial && picks.length>=2) {
++    // At most four extra seeks, never four extra uploads. Decode both ends
++    // first so a slow mobile decoder still gives the model the ending.
++    const spacing = Math.max(.1,(picks.at(-1)!.at-picks[0].at)/(count-1));
++    for (let n=0;n<Math.min(4,Math.floor(count/2));n++) {
++      let best, highest=0;
++      for (const row of rows) {
++        const gap = Math.min(...picks.map(p=>Math.abs(p.at-row.at)));
++        if (gap<.1) continue;
++        const score=gap/spacing+row.relevance;
++        if (score>highest) {best=row;highest=score;}
++      }
++      if (!best) break;
++      picks.push(best);
++    }
++    picks.sort((a,b)=>a.cue-b.cue);
++    picks.splice(1,0,picks.pop()!);
++  }
++  return {count,picks:picks.map(({cue,center,at,relevance})=>({cue,source:locate(clips,center).source,at,relevance}))};
++}
++
++// Tiny RGB grids distinguish cuts, gestures and changes in framing. Keep
++// temporal coverage as well, even for a speaker against a static background.
++function select(probes:Probe[], count:number):SourceFrame[] {
++  const ordered=probes.sort((a,b)=>a.frame.cue-b.frame.cue);
++  while (ordered.length>count) {
++    let least=Infinity, drop=1;
++    for (let i=1;i<ordered.length-1;i++) {
++      const row=ordered[i];
++      const novelty=Math.min(...[ordered[i-1],ordered[i+1]].map(other=>{
++        let difference=0;
++        for (let k=0;k<row.pixels.length;k++) difference+=Math.abs(row.pixels[k]-other.pixels[k]);
++        return Math.min(1,difference/(row.pixels.length*16));
++      }));
++      const gap=Math.min(row.at-ordered[i-1].at,ordered[i+1].at-row.at);
++      const span=Math.max(.1,ordered.at(-1)!.at-ordered[0].at);
++      const score=gap*(count-1)/span + novelty + .55*row.relevance;
++      if (score<least) {drop=i;least=score;}
++    }
++    ordered.splice(drop,1);
++  }
++  return ordered.map(p=>p.frame);
 +}
 +
 +// Read only from the selected local file. These are context for framing,
 +// separate from the user's insert library, without the file's metadata.
 +export async function sourceFrames(project:Project, cues:Layer[], clock:CueClock|undefined,
-+  signal:AbortSignal):Promise<SourceFrame[]> {
++  signal:AbortSignal, mode?:"editorial"):Promise<SourceFrame[]> {
 +  signal.throwIfAborted();
 +  if (project.remote || !project.file?.size || !project.edit.clips.length) return [];
-+  const picks = samples(project.edit.clips,cues,clock);
++  const editorial=mode==="editorial";
++  const {count,picks} = samples(project.edit.clips,cues,clock,editorial);
 +  if (!picks.length) return [];
-+  const frames:SourceFrame[] = [];
++  const frames:SourceFrame[] = [], probes:Probe[] = [];
 +  const budget = new AbortController();
 +  const cancel = () => budget.abort();
-+  const timeout = setTimeout(cancel,6000);
++  const timeout = setTimeout(cancel,editorial ? 8000 : 6000);
 +  signal.addEventListener("abort",cancel,{once:true});
 +  let src:string|undefined, video:HTMLVideoElement|undefined;
 +  try {
@@ -27056,19 +27789,28 @@ index 0000000..0a9ce1c
 +    const canvas = document.createElement("canvas");
 +    const ctx = canvas.getContext("2d",{alpha:false});
 +    if (!ctx) return [];
-+    for (const {cue,source} of picks) {
++    const grid=editorial ? document.createElement("canvas") : undefined;
++    if (grid) grid.width=grid.height=12;
++    const tiny=grid?.getContext("2d",{willReadFrequently:true});
++    const sizes=editorial ? [[320,.76],[256,.66],[192,.56]] : [[256,.72],[192,.56]];
++    for (const {cue,source,at,relevance} of picks) {
 +      await seekExportFrame(video,src,source,budget.signal);
 +      budget.signal.throwIfAborted();
 +      const {videoWidth:w,videoHeight:h} = video;
 +      if (source>=video.duration || !w || !h) continue;
-+      for (const [edge,quality] of [[256,.72],[192,.56]]) {
++      for (const [edge,quality] of sizes) {
 +        const scale = Math.min(1,edge/Math.max(w,h));
 +        canvas.width = Math.max(1,Math.round(w*scale));
 +        canvas.height = Math.max(1,Math.round(h*scale));
 +        ctx.drawImage(video,0,0,canvas.width,canvas.height);
 +        const image = canvas.toDataURL("image/jpeg",quality);
 +        if (image.startsWith("data:image/jpeg;base64,") && image.length<=maxChars) {
-+          frames.push({cue,image});
++          if (!editorial) frames.push({cue,image});
++          else if (!probes.some(p=>p.frame.image===image)) {
++            tiny?.drawImage(canvas,0,0,12,12);
++            const pixels=tiny?.getImageData(0,0,12,12).data ?? new Uint8ClampedArray(4);
++            probes.push({frame:{cue,image},at,relevance,pixels});
++          }
 +          break;
 +        }
 +      }
@@ -27084,7 +27826,7 @@ index 0000000..0a9ce1c
 +    video?.load();
 +    if (src) URL.revokeObjectURL(src);
 +  }
-+  return frames;
++  return editorial ? select(probes,count) : frames;
 +}
 diff --git a/frontend/src/studio/spectrum.css b/frontend/src/studio/spectrum.css
 new file mode 100644
@@ -30554,6 +31296,135 @@ index 8a41cce..4ef7357 100644
      <div id="root"></div>
      <script type="module" src="/src/studio/main.tsx"></script>
    </body>
+diff --git a/frontend/tests/astra-caption-flow.test.mjs b/frontend/tests/astra-caption-flow.test.mjs
+new file mode 100644
+index 0000000..b5349d4
+--- /dev/null
++++ b/frontend/tests/astra-caption-flow.test.mjs
+@@ -0,0 +1,123 @@
++import {after,test} from "node:test";
++import assert from "node:assert/strict";
++import {createServer} from "vite";
++
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load=name=>server.ssrLoadModule("/src/studio/"+name+".ts");
++const {reflowAstraCaptions:flow}=await load("astra-caption-flow");
++const {wordTimeline}=await load("caption-motion");
++const {captions}=await load("auto-edit");
++const {correctCaptions}=await load("caption-corrections");
++const {makeLayer}=await load("layers");
++const {displayCopy}=await load("generated-copy");
++
++function records(text) {
++  return (Array.isArray(text) ? text : text.split(" ")).map((text,i)=>({
++    text, start:i*.33,end:i*.33+.28,confidence:.95,
++  }));
++}
++function editOf(words,wordsPerCue=6,clips=[{id:"a",start:0,end:30}]) {
++  const layers=captions(words,clips,{wordsPerCue}).map(l=>({...l,text:displayCopy(l.text),animation:"Караоке"}));
++  return {clips,layers};
++}
++function timeline(layers,words) {
++  return layers.flatMap(l=>wordTimeline(l,words).map(({start,end,text})=>[start,end,text]));
++}
++
++test("Astra final captions keep prepositions, dates and complete amounts through cue boundaries",()=>{
++  const words=records("В итоге мы договорились на 3 октября 2025 года. Стоимость проекта составила минимум 25 тысяч долларов. Доход был в 7 тысяч долларов, а сейчас ноль.");
++  const edit=editOf(words,4);
++  const old=structuredClone(edit);
++  const out=flow(edit,words), labels=out.layers.map(l=>l.text);
++  assert.deepEqual(edit,old);
++  assert.deepEqual(timeline(out.layers,words),timeline(edit.layers,words));
++  for (const phrase of ["на 3 октября 2025 года","минимум 25 тысяч долларов","в 7 тысяч долларов","а сейчас ноль"])
++    assert.ok(labels.some(label=>label.includes(phrase)),labels.join(" / "));
++  assert.ok(labels.every(text=>!/(?:^| )(?:в|на|а|и|к|от|по|не)$/iu.test(text) && !text.endsWith(".")));
++  assert.equal(new Set(out.layers.map(l=>l.id)).size,labels.length);
++  assert.deepEqual(flow(out,words),out);
++});
++
++test("Reflow retains corrected spelling, a merged word's ASR spans and onset of the next word",()=>{
++  const words=records("В нашем праекте сегодня снова нет на ли еще нужных деталей здесь");
++  const base=editOf(words,5);
++  const {edit}=correctCaptions(base,base.layers,[{cue:0,from:"праекте",to:"проекте"},{cue:1,from:"на ли еще",to:"наличия"}]);
++  const out=flow(edit,words);
++  const track=timeline(out.layers,words);
++  assert.deepEqual(track,timeline(edit.layers,words));
++  assert.deepEqual(track[6],[words[6].start,words[8].end,"наличия"]);
++  assert.deepEqual(track[7],[words[9].start,words[9].end,"нужных"]);
++  assert.equal(track[2][2],"проекте");
++});
++
++test("Styling, cuts, graphics and source records with only one timestamp remain intact",()=>{
++  const words=records(["Здесь","важный","момент","и","это","другой план","без","прежней","подачи"]);
++  const clips=[{id:"a",start:0,end:.97},{id:"b",start:.99,end:4}];
++  const edit=editOf(words,2,clips);
++  const title=makeLayer("text",0,2);
++  const first=edit.layers[0];
++  first.animation="Подъём";
++  first.style.color="#ffcacc";
++  const out=flow({...edit,layers:[title,...edit.layers]},words);
++  assert.equal(out.layers[0],title);
++  assert.equal(out.layers[1],first);
++  assert.equal(out.layers[2].anchor,"a");
++  assert.ok(out.layers.slice(3).every(l=>l.anchor==="b"));
++  assert.ok(out.layers.some(l=>l.text.includes("другой план")));
++  assert.deepEqual(timeline(out.layers.slice(1),words),timeline(edit.layers,words));
++});
++
++test("Astra caption flow cannot invent timings for edited text or bridge a deliberate pause",()=>{
++  const words=records("Первая фраза вторая фраза конец");
++  for (const w of words.slice(2)) {w.start+=1; w.end+=1;}
++  const edit=editOf(words,2);
++  edit.layers.at(-1).text="Исправленный вручную финал";
++  const out=flow(edit,words);
++  assert.deepEqual(out.layers.map(l=>l.text),["Первая фраза","вторая фраза","Исправленный вручную финал"]);
++  assert.equal(out.layers.at(-1),edit.layers.at(-1));
++});
++
++test("Russian modifiers stay with their nouns while a sentence can span several cues",()=>{
++  const words=records("Вчера команда проверила новые для себя процессы, но возникли какие-то расходы.");
++  const edit=editOf(words,4);
++  const out=flow(edit,words);
++  const labels=out.layers.map(l=>l.text);
++  assert.ok(labels.some(t=>t.includes("новые для себя процессы")),labels.join(" / "));
++  assert.ok(labels.some(t=>t.includes("какие-то расходы")),labels.join(" / "));
++  assert.deepEqual(timeline(out.layers,words),timeline(edit.layers,words));
++});
++
++test("Astra emphasis follows an entire amount, its qualifier, or a date even if the request split it",()=>{
++  const words=records("Встреча запланирована на 3 октября 2025 года. Бюджет минимум 25 тысяч долларов. Доход был в 7 тысяч долларов, а сейчас ноль.");
++  const edit=editOf(words,1);
++  edit.captionAppearance=edit.layers[0];
++  for (const layer of edit.layers) {
++    if (layer.text==="3" || layer.text==="25") {
++      layer.animation="Подъём";
++      layer.style.color="#ffaabb";
++    }
++    if (layer.start>=words.at(-4).start) layer.animation="Одно слово";
++  }
++  const out=flow(edit,words), labels=out.layers.map(l=>l.text);
++  const find=s=>out.layers.find(l=>l.text.includes(s));
++  assert.equal(find("3 октября 2025 года")?.animation,"Подъём",labels.join(" / "));
++  assert.equal(find("минимум 25 тысяч долларов")?.style.color,"#ffaabb",labels.join(" / "));
++  assert.equal(find("в 7 тысяч долларов")?.animation,"Караоке",labels.join(" / "));
++  assert.equal(find("а сейчас ноль")?.animation,"Одно слово",labels.join(" / "));
++  assert.deepEqual(timeline(out.layers,words),timeline(edit.layers,words));
++  assert.equal(new Set(out.layers.map(l=>l.id)).size,labels.length);
++});
++
++test("Astra caption emphasis may move to a phrase boundary, never to a different position",()=>{
++  const words=records("От него услышали, что команду сокращают. Он находится на месте.");
++  const edit=editOf(words,4);
++  edit.captionAppearance=edit.layers[0];
++  edit.layers[1].animation="Пружина";
++  edit.layers.at(-1).pos={x:30,y:50};
++  const out=flow(edit,words);
++  const lead=out.layers.find(l=>l.text.includes("что команду сокращают"));
++  assert.equal(lead?.animation,"Пружина");
++  assert.deepEqual(out.layers.at(-1).pos,{x:30,y:50});
++  assert.deepEqual(timeline(out.layers,words),timeline(edit.layers,words));
++});
 diff --git a/frontend/tests/astra-direct.py b/frontend/tests/astra-direct.py
 new file mode 100644
 index 0000000..5da55b2
@@ -30844,10 +31715,10 @@ index 0000000..5da55b2
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/astra-only.test.mjs b/frontend/tests/astra-only.test.mjs
 new file mode 100644
-index 0000000..86bce6a
+index 0000000..dcbf088
 --- /dev/null
 +++ b/frontend/tests/astra-only.test.mjs
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,205 @@
 +import {after,test} from "node:test";
 +import assert from "node:assert/strict";
 +import {createServer} from "vite";
@@ -31026,6 +31897,120 @@ index 0000000..86bce6a
 +  assert.equal(pause.clips.length,2);
 +  assert.equal(pause.clips[1].motion.accents[0].camera.offset,pause.clips[0].end-3.1);
 +  assert.equal(pause.clips[1].motion.accents[0].camera.zoom,16);
++});
++
++test('Editorial graphics survive source edits and stop at a later contrast inside a cue',async()=>{
++  const {addGraphics}=await load('astra-graphics');
++  const {layerRange,sequence}=await load('layers');
++  const edit=makeEdit(false,9,defaults,.5);
++  edit.clips=[{id:'one',start:0,end:2},{id:'two',start:4,end:9}];
++  const words=[word('Было',1,1.3),word('много',1.33,1.8),word('задач,',4.2,4.7),
++    word('а',5.2,5.3),word('сейчас',5.3,5.6),word('ноль',5.6,6)];
++  const cues=[{...makeLayer('caption',1,1.8),text:'Было много',anchor:'one'},
++    {...makeLayer('caption',4.2,6),text:'задач, а сейчас ноль',anchor:'two'}];
++  const rows=[{cue:0,through:1,kind:'focus',zone:'top',theme:'dark',trigger:'много',lines:['Много задач.']}];
++  const [title]=titles(addGraphics({...edit,layers:cues},cues,words,rows,'#aabbcc'));
++  assert.equal(title.text,'Много задач');
++  assert.equal(title.astraVisual.kind,'focus');
++  assert.equal(title.anchor,undefined);
++  assert.deepEqual(layerRange(title,sequence(edit.clips),7),[1.33,3.2]);
++});
++test('Editorial mode rejects a token zoom alone and uses distinct graphics for distinct model choices',()=>{
++  const p=fixture();
++  assert.throws(()=>run(p,{editorial:true,graphics:[]}),/мало сцен/);
++  const a={kind:'flow',zone:'top',theme:'dark',lines:['Подготовка','Результат'],cue:0,through:1,trigger:'шаги'};
++  const b={kind:'stat',zone:'full',theme:'dark',lines:['74 отклика'],cue:4,through:5,trigger:'Спустя'};
++  const out=run(p,{editorial:true,graphics:[a,b]});
++  assert.deepEqual(titles(out).map(t=>[t.astraVisual.kind,t.astraVisual.full]),[['flow',false],['stat',true]]);
++  assert.equal(out.layers.at(-1).kind,'caption');
++});
+diff --git a/frontend/tests/astra-visual.test.mjs b/frontend/tests/astra-visual.test.mjs
+new file mode 100644
+index 0000000..34a917f
+--- /dev/null
++++ b/frontend/tests/astra-visual.test.mjs
+@@ -0,0 +1,82 @@
++import { after, test } from 'node:test';
++import { strict as assert } from 'node:assert';
++import { createServer } from 'vite';
++const server = await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load = name => server.ssrLoadModule('/src/studio/'+name+'.ts');
++const {makeLayer} = await load('layers');
++globalThis.window = globalThis;
++const {paintLayers,hitLayer} = await load('layer-render');
++delete globalThis.window;
++
++function example(kind, text = 'Исследование\nДизайн\nРазработка') {
++  return {...makeLayer('text',0,3),width:80,pos:{x:50,y:19},animation:'Появление',text,
++    astraVisual:{kind,theme:'dark',accent:'#bac8ff'}};
++}
++
++// Collect browser-independent drawing commands and interaction bounds.
++function draw(l, t, w=360, editing=false, rest=[]) {
++  const commands = [];
++  const c = new Proxy({
++    canvas:{width:w,height:w*16/9},measureText:s=>({width:[...s].length*35}),
++    createRadialGradient:()=>({addColorStop:()=>{}}),
++  },{get(target,k){return target[k] ?? ((...args)=>{ commands.push([k,...args]); });}});
++  const bounds = paintLayers(c,{edit:{}},[l,...rest],{id:'a',start:0,end:3},null,t,t,editing?l.id:'');
++  const text = commands.filter(([k])=>k==='fillText').map(([,s])=>s);
++  return {commands,text,bounds};
++}
++
++test('All Astra diagrams seek deterministically, scale and remain hittable at preview and export sizes',()=>{
++  for (const kind of ['stat','quote','focus','compare','flow','timeline','list','chart']) {
++    const l=example(kind,'Опрос 30%\nМакет 50%\nСборка 20%');
++    l.astraVisual.values=[30,50,20];
++    const sample=draw(l,1.3);
++    const out=draw(l,1.3,1080);
++    assert.deepEqual(sample.text,l.text.split('\n'));
++    assert.equal(sample.bounds.length,1);
++    const [b]=sample.bounds;
++    assert.equal(hitLayer([b],180,121.6,360,640),l.id);
++    assert.ok(Math.abs(out.bounds[0].w-3*b.w)<1e-6);
++    assert.ok(Math.abs(out.bounds[0].h-3*b.h)<1e-6);
++    assert.notDeepEqual(draw(l,.05).commands,sample.commands);
++    assert.deepEqual(draw(l,1.3),sample);
++    assert.deepEqual(draw(l,0,360,true).text,sample.text);
++    assert.equal(draw({...l,hidden:true},1.3).bounds.length,0);
++  }
++});
++
++test('Bars match only the supplied quantities and disappear after a contradictory text edit',()=>{
++  const l=example('chart','Анализ 40%\nМакет 20%\nТест 5%');
++  l.astraVisual.values=[40,20,5];
++  const bars = row=>draw(row,2).commands.filter(([k,x])=>k==='roundRect'&&x===-438).map(a=>a[3]);
++  assert.deepEqual(bars(l),[876,876,876,438,876,109.5]);
++  assert.deepEqual(bars({...l,text:'Анализ 50%\nМакет 20%\nТест 5%'}),[]);
++  for (const values of [[],[1,2],[-1,0,1],[0,0,0],[1,NaN,3]])
++    assert.deepEqual(bars({...l,astraVisual:{...l.astraVisual,values}}),[]);
++});
++
++test('Fullscreen background is local to the active interval and leaves subtitles on top',()=>{
++  const l=example('stat','85%\nвсех заявок');
++  const cue={...makeLayer('caption',0,3),text:'Пример'};
++  l.astraVisual.full=true;
++  const full=draw(l,2,360,false,[cue]);
++  assert.deepEqual(full.text,['85%','всех заявок','Пример']);
++  assert.ok(full.commands.some(([k,x,y,w,h])=>k==='fillRect'&&!x&&!y&&w===360&&h===640));
++  assert.ok(full.commands.some(([k,,,,,end])=>k==='arc'&&Math.abs(end-Math.PI*1.2)<.00001));
++  assert.deepEqual(draw(l,3).commands,[]);
++  assert.deepEqual(draw(l,1,360,false,[{...cue,text:l.text}]).text,['85%','всех заявок']);
++  const plain={...l,animation:'Без анимации'};
++  assert.deepEqual(draw(plain,0),draw(plain,2.95));
++});
++
++test('An extra manually entered row is retained in the standard editable text fallback',()=>{
++  const l=example('list','Раз\nдва\nтри\nчетыре');
++  assert.deepEqual(draw(l,1).text,l.text.split('\n'));
++});
++
++test('Full-frame spoken money separates qualifiers from the figure and keeps the units',()=>{
++  const l=example('stat','Около 45 тысяч рублей\nПо расчётам');
++  l.astraVisual.full=true;
++  assert.deepEqual(draw(l,2).text,['ОКОЛО','45 000 ₽','По расчётам']);
++  assert.deepEqual(draw({...l,text:'По 45 тысяч в день'},2).text,['По 45 тысяч в день']);
 +});
 diff --git a/frontend/tests/board-chat.py b/frontend/tests/board-chat.py
 new file mode 100644
@@ -31491,10 +32476,10 @@ index 0000000..c325bf2
 +    check(*sys.argv[1:])
 diff --git a/frontend/tests/camera-plan.test.mjs b/frontend/tests/camera-plan.test.mjs
 new file mode 100644
-index 0000000..12e9790
+index 0000000..e9d4829
 --- /dev/null
 +++ b/frontend/tests/camera-plan.test.mjs
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,130 @@
 +import assert from "node:assert/strict";
 +import { after, test } from "node:test";
 +import { createServer } from "vite";
@@ -31596,12 +32581,41 @@ index 0000000..12e9790
 +  close(scaleAt(duplicateClip(plan,"b").clips[2],26.6),value);
 +  close(scaleAt(trimClip(plan,"b","start",.3,40).clips[1],26.6),value);
 +});
++
++test("Editorial shots hold their final crop over short breaths without stretching a camera move", () => {
++  const project={clips:[{id:"s",start:0,end:8.4}]};
++  const lines=[{start:.095,end:4.025},{start:4.185,end:8.205}];
++  const moves=[{move:"push",cue:0,through:0,zoom:11},{move:"punch",cue:1,through:1,zoom:17}];
++  const original=applyCameraPlan(project,lines,moves).clips[0];
++  const camera=applyCameraPlan(project,lines,moves,20,true).clips[0];
++  close(scaleAt(camera,2),scaleAt(original,2));
++  for (let frame=97;frame<=100;frame++) {
++    close(scaleAt(original,frame/24),1);
++    close(scaleAt(camera,frame/24),1.11);
++  }
++  close(scaleAt(camera,4.185),1.17);
++  close(scaleAt(camera,8.35),1.17);
++  assert.deepEqual(project,{clips:[{id:"s",start:0,end:8.4}]});
++});
++
++test("Editorial holds span a trimmed pause on the edited clock and leave longer rests wide", () => {
++  const project={clips:[{id:"x",start:0,end:1},{id:"y",start:8,end:12}]};
++  const lines=[{start:0,end:.94,anchor:"x"},{start:8.13,end:9,anchor:"y"},
++    {start:9.55,end:10.35,anchor:"y"}];
++  const moves=lines.map((_,i)=>({move:"punch",cue:i,through:i,zoom:10+i}));
++  const [a,b]=applyCameraPlan(project,lines,moves,20,true).clips;
++  close(scaleAt(a,.99),1.1);
++  close(scaleAt(b,8.1),1.1);
++  close(scaleAt(b,8.13),1.11);
++  close(scaleAt(b,9.12),1);
++  close(scaleAt(b,9.6),1.12);
++});
 diff --git a/frontend/tests/caption-corrections.test.mjs b/frontend/tests/caption-corrections.test.mjs
 new file mode 100644
-index 0000000..57fdcf4
+index 0000000..795c23f
 --- /dev/null
 +++ b/frontend/tests/caption-corrections.test.mjs
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,81 @@
 +import test,{after} from "node:test";
 +import {strict as assert} from "node:assert";
 +import {createServer} from "vite";
@@ -31660,6 +32674,28 @@ index 0000000..57fdcf4
 +  const {edit,cue}=setup("C++ и telegram mini apps. Просто mini, не mini apps.");
 +  const {cues}=correctCaptions(edit,[cue],[],["Telegram Mini Apps", "C++"]);
 +  assert.equal(cues[0].text,"C++ и Telegram Mini Apps. Просто mini, не mini apps.");
++});
++
++test('A matching graphic can correct a misheard voiced consonant only inside the same phrase',async()=>{
++  const {reconcileGraphicSpelling}=await load("caption-corrections");
++  const check=(text,line,index=0)=>{
++    const {edit,cue}=setup(text);
++    const out=reconcileGraphicSpelling(edit,[cue],[{cue:index,through:index,lines:[line]}]);
++    assert.equal(out.cues[0].start,cue.start);
++    assert.equal(out.cues[0].end,cue.end);
++    assert.equal(out.edit.layers[1].text,out.cues[0].text);
++    return out.cues[0].text;
++  };
++  assert.equal(check('Проверку закращают, дальше','Проверку сокращают'),'Проверку сокращают, дальше');
++  for(const [text,line,i] of [
++    ['Проверку закращают','Проверку сокращают',1],
++    ['Проверку закращают','Расходы сокращают'],
++    ['Проверку продлевают','Проверку сокращают'],
++    ['отдел не сокращают','Отдел сокращают'],
++    ['Семенова всё проверила','Земенова всё проверила'],
++    ['Проверку закращают 42 раза','Проверку отменили 40 раз'],
++    ['Проверку закращают и закращают','Проверку сокращают']
++  ]) assert.equal(check(text,line,i),text);
 +});
 diff --git a/frontend/tests/caption-terms.test.mjs b/frontend/tests/caption-terms.test.mjs
 new file mode 100644
@@ -37382,10 +38418,10 @@ index 0000000..7b405ed
 +});
 diff --git a/frontend/tests/source-frames.py b/frontend/tests/source-frames.py
 new file mode 100644
-index 0000000..6cc6739
+index 0000000..1b7255a
 --- /dev/null
 +++ b/frontend/tests/source-frames.py
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,131 @@
 +"""CHROMIUM_PATH=/usr/bin/chromium python tests/source-frames.py <local Vite URL> [chromium|webkit] [optional-source.mp4]"""
 +import os
 +import subprocess
@@ -37414,7 +38450,7 @@ index 0000000..6cc6739
 +    page.locator("input").set_input_files(files)
 +    result = page.evaluate("""async () => {
 +        const {sourceFrames} = await import('/src/studio/source-frames.ts');
-+        const [file, sample] = document.querySelector("input").files;
++        const [file, dynamic, sample] = document.querySelector("input").files;
 +        const signal = new AbortController().signal;
 +        const clips = [{id:'first',start:2,end:3},{id:'second',start:0,end:1}];
 +        const project = {file, edit:{clips}};
@@ -37458,17 +38494,38 @@ index 0000000..6cc6739
 +            throw Error("Unexpected source frames payload");
 +          return {cues:rows.map(r=>r.cue),bytes:rows.reduce((v,r)=>v+r.image.length,0)};
 +        };
-+        let real;
++        const editorial = async (file, n) => {
++          const clip = {id:'a',start:0,end:n};
++          const dialogue = Array.from({length:n},(_,i)=>({text:i===9?'Покажу на экране':'cue',start:i,end:i+1,anchor:'a'}));
++          const start = performance.now();
++          const rows = await sourceFrames({file,edit:{clips:[clip]}},dialogue,undefined,signal,'editorial');
++          const max = Math.min(16, 2+Math.ceil(n/4));
++          if (rows.length!==max || rows.some((r,i)=>i && r.cue<=rows[i-1].cue ||
++              r.image.length>25000 || Object.keys(r).sort().join()!=='cue,image') ||
++              rows[0].cue!==0 || rows.at(-1).cue!==n-1 ||
++              new Set(rows.map(r=>r.image)).size!==rows.length) throw Error('Editorial frame bounds for '+n+': '+rows.map(r=>r.cue));
++          const img=new Image();
++          img.src=rows[0].image;
++          await img.decode();
++          if (Math.max(img.naturalWidth,img.naturalHeight)>320) throw Error('Oversize frame');
++          return {cues:rows.map(r=>r.cue),bytes:rows.reduce((v,r)=>v+r.image.length,0),ms:Math.round(performance.now()-start)};
++        };
++        const short=await editorial(dynamic,16);
++        const long=await editorial(dynamic,64);
++        const slides=await sourceFrames({file,edit:{clips:[{id:'one',start:0,end:3}]}},many,undefined,signal,'editorial');
++        if (slides.length!==3) throw Error("Expected three distinct slides, got "+slides.length);
++        let real,full;
 +        if (sample) {
 +          const clip = {id:'a',start:0,end:84};
 +          const dialogue = Array.from({length:84},(_,i)=>({text:'cue',start:i,end:i+1,anchor:'a'}));
 +          const start = performance.now();
 +          const rows = await sourceFrames({file:sample,edit:{clips:[clip]}},dialogue,undefined,signal);
 +          real = {...check(rows),ms:Math.round(performance.now()-start)};
++          full = await editorial(sample,84);
 +          if (new Set(rows.map(row=>row.image)).size!==6) throw Error("Repeated frames");
 +        }
 +        if (document.querySelector("video")) throw Error("Leaked decoder");
-+        return {pixels,strip:check(strip),real};
++        return {pixels,strip:check(strip),short,long,real,full};
 +    }""")
 +    assert [row["cue"] for row in result["pixels"]] == [0, 2], result
 +    assert all(row["w"] == 144 and row["h"] == 256 for row in result["pixels"]), result
@@ -37476,6 +38533,8 @@ index 0000000..6cc6739
 +        pixel = row["rgb"]
 +        assert pixel[index] > 200 and sum(pixel)-pixel[index] < 60, result
 +    assert result["strip"]["cues"] == [0, 5, 9, 14, 18, 23], result
++    assert 9 in result['short']['cues'], result
++    assert 9 in result['long']['cues'], result
 +    print(result)
 +
 +
@@ -37490,7 +38549,10 @@ index 0000000..6cc6739
 +        subprocess.run(["ffmpeg", "-v", "error", *inputs,
 +                        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
 +                        "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(movie)], check=True)
-+        verify(instance.new_page(), sys.argv[1], [movie, *sys.argv[3:]])
++        dynamic = Path(tmp) / 'motion.mp4'
++        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=180x320:r=10:d=64",
++                        "-c:v","libx264","-g","10","-preset","veryfast","-pix_fmt","yuv420p",str(dynamic)],check=True)
++        verify(instance.new_page(), sys.argv[1], [movie, dynamic, *sys.argv[3:]])
 diff --git a/frontend/tests/storyboard-flow.py b/frontend/tests/storyboard-flow.py
 new file mode 100644
 index 0000000..4b1c3a8

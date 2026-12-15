@@ -4,7 +4,7 @@
   "installCommand": "",
   "buildCommand": "node tools/build-vercel.mjs",
   "outputDirectory": "dist",
-  "functions": { "api/verify-edit.mjs": { "maxDuration": 210 }, "api/ai.mjs": { "maxDuration": 210 } },
+  "functions": { "api/ai.mjs": { "maxDuration": 210 } },
   "headers": [
     { "source": "/(.*)", "headers": [
       { "key": "Referrer-Policy", "value": "no-referrer" },
