@@ -10948,10 +10948,10 @@ index 0000000..dc0733e
 +}
 diff --git a/frontend/src/studio/Storyboard.tsx b/frontend/src/studio/Storyboard.tsx
 new file mode 100644
-index 0000000..9adec2e
+index 0000000..fc99e0c
 --- /dev/null
 +++ b/frontend/src/studio/Storyboard.tsx
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,182 @@
 +import { describeModel } from "./chat-plan";
 +import { DraftPlayer } from "./DraftPlayer";
 +import { alternative,type Variant } from "./draft-version";
@@ -11081,6 +11081,7 @@ index 0000000..9adec2e
 +  const retakes=decisions?.filter(d=>d.state==="cut" && d.reason==="repeat").length ?? 0;
 +  const receipt=planning && [
 +    planning.verified && brief?.chat?.model ? describeModel(brief.chat.model) : "Облачный план",
++    brief?.astraOnly && "Склейки "+(decisions?.filter(d=>d.state==="cut").length ?? 0),
 +    shotsMade && "Смены плана "+shotsMade, graphics && "Графика "+graphics,
 +    photos && "Фото из сети "+photos, retakes && "Убрано дублей "+retakes,
 +  ].filter(Boolean).join(" · ");
@@ -11097,7 +11098,7 @@ index 0000000..9adec2e
 +        {alt==="quiet"?"Без эффектов":"С акцентом"}</button>
 +    </div>}
 +    <DraftPlayer project={project} alternate={!!board.variant} poster={board.cover} suspended={voice.dictating || playing!=null}/>
-+    <RememberStyle owner={owner} edit={project.edit}/>
++    {!brief?.astraOnly && <RememberStyle owner={owner} edit={project.edit}/>}
 +    <DraftMessages project={project} messages={board.messages}/>
 +    {board.notice && <div className="yd-notice" role="status">{board.notice}
 +      {retry && <button type="button" onClick={retry} disabled={voice.dictating}>Повторить план</button>}
@@ -14423,6 +14424,247 @@ index 0000000..33f94a2
 +<path d="M12.9448 5.11929C12.4161 5.12129 11.7928 5.11929 11.3441 5.11462C10.6328 5.11462 10.0468 4.52262 10.0468 3.80396V2.09129C10.0468 1.81129 10.3834 1.67262 10.5754 1.87462C10.9234 2.23996 11.4021 2.74329 11.8788 3.24329C12.3534 3.74196 12.8261 4.23862 13.1654 4.59529C13.3534 4.79196 13.2154 5.11862 12.9448 5.11929ZM13.2334 6.06396C13.3941 6.06396 13.5228 6.19396 13.5228 6.35596V11.58C13.5228 13.1913 12.2301 14.4973 10.6281 14.4973H5.51408C3.84142 14.4973 2.47742 13.1266 2.47742 11.4373V4.43329C2.47742 2.82196 3.77742 1.50262 5.37875 1.50262H8.81411C8.98144 1.50262 9.11011 1.63929 9.11011 1.80196V3.89396C9.11011 5.08262 10.0814 6.05729 11.2588 6.06396H13.2334Z" fill-rule="evenodd" clip-rule="evenodd" fill="white"/>
 +</g>
 +</svg>
+diff --git a/frontend/src/studio/astra-cut.ts b/frontend/src/studio/astra-cut.ts
+new file mode 100644
+index 0000000..f163d02
+--- /dev/null
++++ b/frontend/src/studio/astra-cut.ts
+@@ -0,0 +1,85 @@
++import { captions, decisionsFor, type Decision, type Recognition } from "./auto-edit";
++import { ASTRA_MODEL, composeAstra, type AstraPlan } from "./astra-only";
++import { makeEdit, uid, type Clip, type Project } from "./model";
++import type { Layer } from "./layers";
++import { editedClock } from "./scene-plan";
++import type { SourceFrame } from "./source-frames";
++
++export type AstraInput = {
++  runId:string; cues:string[]; clock:[number,number][]; frames:SourceFrame[];
++  candidates:[Decision["reason"],number,number][];
++};
++export type AstraResult = AstraPlan & {cuts:number[]};
++export type AstraSource = ReturnType<typeof prepareAstraSource>;
++
++// Audio detection proposes safe boundaries, never an already shortened video.
++// Keep one clock, with a cue break at every possible speech cut. The model
++// sees the false starts and hesitations too, and can leave any of them intact.
++export function prepareAstraSource(p:Project,data:Recognition) {
++  const edit=makeEdit(false,p.duration,p.rules,p.light);
++  const clip=edit.clips[0];
++  const options=decisionsFor(data,p.rules).filter(d=>d.state==="cut" && d.start>=0 && d.end<=p.duration &&
++    // Never delete a lexical word from the middle of a "silent" interval.
++    (d.reason!=="pause" || !data.words.some(w=>(w.start+w.end)/2>=d.start && (w.start+w.end)/2<d.end))
++  ).slice(0,500);
++  const boundaries=[0,...options.flatMap(d=>[d.start,d.end]),p.duration];
++  const spans=boundaries.slice(1).flatMap((end,i)=>end>boundaries[i] ? [{...clip,start:boundaries[i],end}] : []);
++  // Group at candidate boundaries without shortening a trailing word just
++  // because its ASR end extends into a proposed pause. Clamp only selected cuts.
++  const cues=spans.flatMap(span=>{
++    const words=data.words.filter(w=>(w.start+w.end)/2>=span.start && (w.start+w.end)/2<span.end);
++    return captions(words,[clip]);
++  });
++  const clock=editedClock(edit,cues);
++  if (!clock || !clock.length || !data.words.length)
++    throw Error("Для монтажа в Astra нужна разборчивая речь. Проверь звук в исходном видео");
++  const candidates:AstraInput["candidates"]=options.map(d=>[d.reason,Math.round(d.start*1000),Math.round(d.end*1000)]);
++  const project={...p,edit:{...edit,layers:cues},words:data.words,quiet:data.quiet};
++  return {project,options,cues,clock,candidates};
++}
++
++// Resolve model-selected IDs against the immutable source rather than
++// accepting arbitrary timestamps. All director instructions still refer to
++// the uncut cue numbers, even when every earlier cue has been deleted.
++export function cutWithAstra({project:p,options,cues}:AstraSource, plan:AstraResult) {
++  if (!Array.isArray(plan.cuts) || !plan.cuts.every(i=>Number.isInteger(i) && options[i]))
++    throw Error("Astra вернула склейки, которые не совпадают с исходником");
++  const selected=new Set(plan.cuts);
++  const decisions=options.filter((_,i)=>selected.has(i));
++  const clips:Clip[]=[];
++  let start=0;
++  function keep(end:number) {
++    if (end-start>.025) clips.push({id:uid(),start,end,text:""});
++  }
++  for (const cut of decisions) { keep(cut.start); start=cut.end; }
++  keep(p.duration);
++  const indices=new Map<number,number>();
++  const layers:Layer[]=[];
++  cues.forEach((cue,i)=>{
++    const at=(cue.start+cue.end)/2;
++    const slot=clips.find(c=>at>=c.start && at<c.end);
++    if (!slot) return;
++    indices.set(i,layers.length);
++    layers.push({...cue,anchor:slot.id,start:Math.max(cue.start,slot.start),end:Math.min(cue.end,slot.end)});
++  });
++  const locate=<T extends {cue:number}>(row:T)=>({...row,cue:indices.get(row.cue) ?? -1});
++  const span=<T extends {cue:number;through:number}>(row:T)=>{
++    if (!Number.isInteger(row.cue) || !Number.isInteger(row.through) || row.cue<0 || row.through>=cues.length) return [];
++    let left=row.cue, right=row.through;
++    while (left<=right && !indices.has(left)) left++;
++    while (right>=left && !indices.has(right)) right--;
++    return left<=right ? [{...row,cue:indices.get(left)!,through:indices.get(right)!}] : [];
++  };
++  const remapped:AstraPlan={...plan,camera:plan.camera?.flatMap(span),emphasis:plan.emphasis?.flatMap(span),
++    corrections:plan.corrections?.map(locate),scenes:plan.scenes?.map(locate),
++    pairs:plan.pairs?.map(row=>({...row,first:locate(row.first),second:locate(row.second)})),
++    retakes:plan.retakes?.flatMap(row=>{
++      const first=indices.get(row.cue),last=indices.get(row.through),repeat=indices.get(row.repeat);
++      if (first===undefined || last===undefined || repeat===undefined || repeat-first!==row.repeat-row.cue) return [];
++      return [{cue:first,through:last,repeat}];
++    }),
++  };
++  const edit={...p.edit,clips,decisions,layers};
++  const brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model:ASTRA_MODEL}};
++  return composeAstra({...p,edit},layers,brief,remapped);
++}
+diff --git a/frontend/src/studio/astra-only.ts b/frontend/src/studio/astra-only.ts
+new file mode 100644
+index 0000000..c7cf3ce
+--- /dev/null
++++ b/frontend/src/studio/astra-only.ts
+@@ -0,0 +1,144 @@
++import { applyCameraPlan, type CameraBeat } from "./camera-plan";
++import { correctCaptions, type CaptionCorrection } from "./caption-corrections";
++import { displayCopy } from "./generated-copy";
++import { defaultStyle, layerRange, readLayers, sequence, type CaptionAppearance, type Layer } from "./layers";
++import type { Edit, Project } from "./model";
++import type { Brief } from "./montage-brief";
++import { addPairedScenes, type PairScene } from "./paired-scenes";
++import { applyRetakes, type Retake } from "./retake-plan";
++import { addScenes, type Scene } from "./scene-plan";
++
++export const ASTRA_MODEL = "openai/gpt-6.3-astra";
++const effects = {
++  words: "По словам", solo: "Одно слово",
++  karaoke: "Караоке", rise: "Подъём", pop: "Пружина",
++} as const satisfies Record<string, Edit["animation"]>;
++const animations = {still:"Без анимации", ...effects} as const;
++type Animation = keyof typeof animations;
++type Appearance = {
++  font: "Inter" | "Georgia" | "Arial" | "Courier New";
++  size: number; y: number; animation: Animation;
++  textColor: string; accentColor: string; background: "none" | "box" | "pill";
++};
++export type AstraDirection = {
++  astraOnly?: boolean;
++  appearance?: Appearance;
++  emphasis?: {cue:number; through:number; animation:keyof typeof effects}[];
++};
++export type AstraPlan = AstraDirection & {
++  model?: string; modelVerified?: boolean; frameCount?: number;
++  corrections?: CaptionCorrection[]; camera?: CameraBeat[]; scenes?: Scene[];
++  pairs?: PairScene[]; retakes?: Retake[];
++};
++
++function validAppearance(a:Appearance | undefined): a is Appearance {
++  return !!a && ["Inter","Georgia","Arial","Courier New"].includes(a.font) &&
++    ["none","box","pill"].includes(a.background) && typeof a.animation === "string" &&
++    Object.hasOwn(animations,a.animation) && Number.isFinite(a.size) && a.size >= 5 && a.size <= 10 &&
++    Number.isInteger(a.y) && a.y >= 58 && a.y <= 78 &&
++    [a.textColor,a.accentColor].every(s => typeof s === "string" && /^#[\da-f]{6}$/iu.test(s));
++}
++
++function typography(a:Appearance, emphasis?:Animation): CaptionAppearance {
++  const animation = emphasis ?? a.animation;
++  const color = emphasis && emphasis !== "karaoke" ? a.accentColor : a.textColor;
++  const rgb = parseInt(color.slice(1),16);
++  const contrast = (rgb>>16)*.299 + ((rgb>>8)&255)*.587 + (rgb&255)*.114 > 130 ? "#101015" : "#fafafa";
++  return {
++    animation:animations[animation], pos:{x:50,y:a.y}, width:84, opacity:1, angle:0,
++    style:{
++      ...defaultStyle, font:a.font, size:a.size, color,
++      highlight:animation==="karaoke" ? a.accentColor : undefined,
++      bubble:a.background==="none" ? undefined : a.background,
++      background:a.background==="none" ? "transparent" : contrast,
++      outline:a.background==="none", strokeColor:contrast,
++    },
++  };
++}
++
++function applied(edit:Edit) {
++  const slots = sequence(edit.clips);
++  const duration = slots.at(-1)?.end ?? 0;
++  if (duration < 8) return true;
++  // A retake may have cancelled the only shot. Check actual remaining layers
++  // and camera segments, never the number of proposals in the response.
++  return edit.clips.some(c=>c.motion?.accents.some(a=>a.camera && a.start<c.end && a.end>c.start)) ||
++    readLayers(edit).some(l=>l.kind==="text" && !l.hidden && l.opacity>0 && l.text?.trim() && layerRange(l,slots,duration));
++}
++
++// Scene locators are verbatim excerpts of the transcript sent to the model.
++// If it also fixed a spelling, follow the *same* words into the corrected cue.
++// Leave uncertain or partial matches for the normal scene validators to reject.
++function correctedLocator<T extends {cue:number; text:string}>(item:T, raw:Layer[], fixed:Layer[]):T {
++  if (raw===fixed || !item || !raw[item.cue] || typeof item.text!=="string") return item;
++  const words=(s="")=>s.trim().split(/\s+/u);
++  const key=(s:string)=>s.toLowerCase().replaceAll("ё","е").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");
++  const match=words(item.text).map(key);
++  if (!match.every(Boolean) || match.length>7) return item;
++  const source=raw.slice(item.cue,item.cue+match.length);
++  if (source.every((cue,i)=>cue===fixed[item.cue+i])) return item;
++  const tokens=source.flatMap(layer=>words(layer.text).map(key));
++  const index=words(source[0].text).findIndex((_,i)=>match.every((w,j)=>tokens[i+j]===w));
++  if (index<0) return item;
++  const result:string[]=[];
++  let offset=0;
++  for (let i=0;i<source.length;i++) {
++    const cue=fixed[item.cue+i], join=cue.mergedWord;
++    for (const [j,word] of words(cue.text).entries()) {
++      const end=offset+(join && j===join.index ? join.count : 1);
++      if (offset<index && end>index || end>index+match.length) return item;
++      if (offset>=index) result.push(word);
++      if (end===index+match.length) {
++        return {...item,text:result.join(" ").replace(/^[«"“]+|[»"”,.;:!…]+$/gu,"")};
++      }
++      offset=end;
++    }
++  }
++  return item;
++}
++
++// The cuts and raw speech timestamps belong to this upload. No previously
++// rendered titles, caption styling, personal assets or shot profiles carry over.
++export function composeAstra(p:Project, cues:Layer[], brief:Brief, plan?:AstraPlan|null):Edit {
++  if (brief.astraOnly!==true || plan?.astraOnly!==true || plan.model!==ASTRA_MODEL || plan.modelVerified!==true)
++    throw Error("Не удалось подтвердить ответ GPT-6.3 Astra");
++  const a=plan.appearance;
++  if (!validAppearance(a)) throw Error("Astra не вернула подходящее оформление субтитров");
++  if (!cues.length || !p.edit.clips.length || cues.some(c=>c.kind!=="caption"))
++    throw Error("Не удалось сопоставить план Astra с речью в ролике");
++
++  const base=typography(a);
++  const emphasis=new Map<number,CaptionAppearance>();
++  if (Array.isArray(plan.emphasis)) for (const row of plan.emphasis.slice(0,100)) {
++    if (!row || !Number.isInteger(row.cue) || !Number.isInteger(row.through) ||
++        row.cue<0 || row.through<row.cue || row.through>=cues.length || row.through-row.cue>5 ||
++        typeof row.animation!=="string" || !Object.hasOwn(effects,row.animation)) continue;
++    const style=typography(a,row.animation);
++    for (let i=row.cue;i<=row.through;i++) if (!emphasis.has(i)) emphasis.set(i,style);
++  }
++  const fresh:Layer[]=cues.map(({id,start,end,anchor,text},i)=>({
++    id,start,end,anchor,text,kind:"caption",name:"Реплика",hidden:false,...(emphasis.get(i) ?? base),
++  }));
++  const edit:Edit={
++    brief:{astraOnly:true,text:"",materialIds:[],chat:{model:ASTRA_MODEL,turns:[]}},
++    planning:{verified:true,frames:plan.frameCount ?? 0},
++    clips:p.edit.clips.map(({id,start,end,flag})=>({id,start,end,flag,text:""})),
++    decisions:p.edit.decisions, zoom:1, pan:{x:0,y:0}, look:"Оригинал",
++    animation:animations[a.animation], caption:base.pos, captionAppearance:base, layers:fresh,
++  };
++  const fixed=correctCaptions(edit,fresh,plan.corrections);
++  const style={caption:base};
++  const direction={textColor:a.textColor,accentColor:a.accentColor,textY:a.y};
++  const locate=<T extends {cue:number; text:string}>(q:T)=>correctedLocator(q,fresh,fixed.cues);
++  const pairs=Array.isArray(plan.pairs) ? plan.pairs.map(row=>({
++    ...row,first:locate(row?.first),second:locate(row?.second),
++  })) : [];
++  const scenes=Array.isArray(plan.scenes) ? plan.scenes.map(locate) : [];
++  let final=addPairedScenes(fixed.edit,fixed.cues,pairs,direction,style,p.words);
++  final=addScenes(final,fixed.cues,p.words ?? [],scenes,direction,style,0);
++  final=applyCameraPlan(final,fixed.cues,plan.camera ?? []);
++  final=applyRetakes(final,fixed.cues,p.words ?? [],plan.retakes ?? [],p.quiet);
++  if (!applied(final))
++    throw Error("Не удалось применить смены плана или графику из ответа Astra");
++  return {...final,layers:readLayers(final).map(l=>l.text ? {...l,text:displayCopy(l.text)} : l)};
++}
 diff --git a/frontend/src/studio/audio-worker.js b/frontend/src/studio/audio-worker.js
 new file mode 100644
 index 0000000..0316b25
@@ -15977,10 +16219,10 @@ index 0000000..e0898b8
 +}
 diff --git a/frontend/src/studio/chat.css b/frontend/src/studio/chat.css
 new file mode 100644
-index 0000000..f5b7d45
+index 0000000..064696f
 --- /dev/null
 +++ b/frontend/src/studio/chat.css
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,66 @@
 +.yc-tabs {
 +  display:flex; background:#181818; padding:3px; border-radius:16px; gap:3px;
 +  margin:4px 0 16px;
@@ -16041,12 +16283,19 @@ index 0000000..f5b7d45
 +.yc-compose .yc-hint {overflow-wrap:anywhere}
 +.yc-retry {display:flex;flex-wrap:wrap;align-items:center;column-gap:14px}
 +.yc-retry button {color:var(--ms-action-text);min-height:44px;font-size:14px}
++
++.ya-direct { display:flex; flex:1 0 auto; align-items:center; justify-content:center; flex-direction:column; gap:20px; text-align:center; padding:8px 0 18px; }
++.ya-direct img { display:block; height:clamp(128px,29dvh,300px); max-width:100%; object-fit:contain; border-radius:18px; }
++.ya-direct h2 { font:600 19px/1.3 var(--ms-font); letter-spacing:-.02em; }
++.ya-direct p { margin:8px auto 0; max-width:33ch; font:400 15px/1.4 var(--ms-font); text-wrap:balance; color:#e7e7ec; }
++.ya-direct p+p { max-width:42ch; margin-top:14px; font-size:12px; color:var(--sub); }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..b4a8176
+index 0000000..5f65636
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,282 @@
++import { ASTRA_MODEL } from "./astra-only";
 +import type { PersonalStyle } from "./personal-style";
 +import type { CaptionCorrection } from "./caption-corrections";
 +import { MAX_PROJECT_MATERIALS } from "./material-limits";
@@ -16116,7 +16365,7 @@ index 0000000..b4a8176
 +  if (!initData || !endpoint) throw Error("Нет доступа к сервису ИИ");
 +  const ctrl = new AbortController();
 +  const cancel = () => ctrl.abort();
-+  const timer = setTimeout(cancel, action === "status" ? 6000 : action==="plan" ? 115000 : action==="asr" ? 108000 : 55000);
++  const timer = setTimeout(cancel, action === "status" ? 6000 : action==="plan" ? ("astraOnly" in data && data.astraOnly ? 200000 : 115000) : action==="asr" ? 108000 : 55000);
 +  signal.addEventListener("abort", cancel, { once: true });
 +  try {
 +    const reply = await fetch(endpoint, {
@@ -16317,6 +16566,16 @@ index 0000000..b4a8176
 +    signal.throwIfAborted();
 +  }
 +  return plan;
++}
++
++// Separate wire contract. There is deliberately no field for a saved look,
++// free-form brief, reference video, template, library item or second model.
++export function requestAstra(input:import("./astra-cut").AstraInput, retry:boolean, signal:AbortSignal) {
++  const {runId,cues,clock,frames,candidates}=input;
++  return request<import("./astra-cut").AstraResult>("plan", {
++    model:ASTRA_MODEL,astraOnly:true,director:true,cutPlan:true,allowRetakes:true,
++    runId,cues,clock,frames,candidates,retry:retry || undefined,
++  },signal);
 +}
 diff --git a/frontend/src/studio/cloud-media.tsx b/frontend/src/studio/cloud-media.tsx
 new file mode 100644
@@ -17256,10 +17515,10 @@ index 0000000..9194b58
 +}
 diff --git a/frontend/src/studio/draft-version.ts b/frontend/src/studio/draft-version.ts
 new file mode 100644
-index 0000000..1cb4eec
+index 0000000..3fc44c6
 --- /dev/null
 +++ b/frontend/src/studio/draft-version.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,34 @@
 +import { captionAppearance, readLayers } from "./layers";
 +import type { Edit } from "./model";
 +import { applyStyle, builtins } from "./styles";
@@ -17268,6 +17527,7 @@ index 0000000..1cb4eec
 +
 +// Two treatments of one cut list. No duplicate project, audio job or render.
 +export function alternative(edit:Edit):Variant|undefined {
++  if (edit.brief?.astraOnly) return;
 +  const layers=readLayers(edit);
 +  const captions=layers.filter(l=>l.kind==="caption" && !l.hidden);
 +  if (edit.clips.some(c=>c.motion && (c.motion.zoom || c.motion.accents.length)) ||
@@ -19587,11 +19847,14 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..785894a 100644
+index 7d7b963..479fd88 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,51 @@
+@@ -1,13 +1,54 @@
 -import { useEffect, useRef, useState } from "react";
++import { ASTRA_MODEL } from "./astra-only";
++import { cutWithAstra, prepareAstraSource, type AstraInput } from "./astra-cut";
++import { requestAstra } from "./cloud-ai";
 +import { joinGaps } from "./long-takes";
 +import { sourceFrames } from "./source-frames";
 +import { applyGradeRequest } from "./grade-request";
@@ -19646,7 +19909,7 @@ index 7d7b963..785894a 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +53,16 @@ import {
+@@ -15,13 +56,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -19663,7 +19926,7 @@ index 7d7b963..785894a 100644
  import {
    defaults,
    length,
-@@ -30,21 +71,30 @@ import {
+@@ -30,21 +74,30 @@ import {
    total,
    uid,
    type Project,
@@ -19698,7 +19961,7 @@ index 7d7b963..785894a 100644
  function demo(): Project {
    return {
      id: "demo",
-@@ -149,7 +199,7 @@ function Kit({
+@@ -149,7 +202,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -19707,7 +19970,7 @@ index 7d7b963..785894a 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +311,38 @@ function Kit({
+@@ -261,8 +314,38 @@ function Kit({
      </div>
    );
  }
@@ -19747,7 +20010,7 @@ index 7d7b963..785894a 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +351,7 @@ function App() {
+@@ -271,7 +354,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -19756,7 +20019,7 @@ index 7d7b963..785894a 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +360,261 @@ function App() {
+@@ -280,31 +363,288 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -19839,7 +20102,12 @@ index 7d7b963..785894a 100644
 +  const [overrides, setOverrides] = useState<Partial<Rules>>({});
 +  const [previous, setPrevious] = useState<{project:Project; movie:Movie|null; note:string}>();
 +  const planModels = availableModels?.planModels ?? [];
-+  const model = chat ? projectModel(availableModels,planModel,preferredModel) : "";
++  const [direct,setDirect] = useState(false);
++  const [directRetry,setDirectRetry] = useState<{input:AstraInput; speech:Recognition}>();
++  const [directIssue,setDirectIssue] = useState("");
++  const directReady = chat && !!availableModels?.plan && planModels.includes(ASTRA_MODEL) &&
++    !!pending?.file && !pending.remote && !pending.demo && pending.mode!=="trial";
++  const model = direct ? (directReady ? ASTRA_MODEL : "") : chat ? projectModel(availableModels,planModel,preferredModel) : "";
 +  const requestedModel = planModel ?? (availableModels?.soloTest ? preferredModel : undefined);
 +  const missingModel = !checkingModels && !!requestedModel && !model;
 +  const needsChoice = checkingModels || missingModel || (!!modelIssue && planModel!=="");
@@ -19849,9 +20117,23 @@ index 7d7b963..785894a 100644
 +    rememberModel(owner,id);
 +  }
 +  const usePolza = chat ? !!model : templateCloud;
-+  const montageStyle = template;
++  const montageStyle = direct ? "clean" : template;
 +  const mode = chat ? "chat" : "template";
++  function resetDirect() {
++    setDirect(false);
++    setDirectRetry(undefined);
++    setDirectIssue("");
++  }
++  function toggleDirect(on:boolean) {
++    if (busy || dictating || importing || sampling || on===direct) return;
++    setDirect(on);
++    setTarget(undefined);
++    setCorrection("");
++    setVersions([]);
++    say(on ? directIssue : "");
++  }
 +  function resetChat() {
++    resetDirect();
 +    setMemory(readMemory(owner));
 +    setBoard(undefined);
 +    setVersions([]);
@@ -19882,6 +20164,14 @@ index 7d7b963..785894a 100644
 +  const [tuning, setTuning] = useState(() => readPreferences());
 +  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
 +  function planFor(turns:string[], draft:string, overrides:Partial<Rules>, profile=memory) {
++    if (direct) {
++      // The dedicated run always starts at the source. No saved defaults or
++      // state from the other tab participates in the request or the cache key.
++      const brief:Brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model:ASTRA_MODEL}};
++      return {brief,rules:{...defaults,grade:false},canStart:directReady && !dictating && !sampling && !importing,
++        needsText:true,allowPlan:directReady,allowAsr:!!availableModels?.asr,allowGrade:false,
++        sharedData:"",cloudLevel:"max" as const,boardKey:"astra-only:"+pending?.id};
++    }
 +    const brief: Brief = chat ? {
 +      ...makeChat(turns, draft, model, sample),
 +      materialIds:templateBrief.materialIds, materialLabels:templateBrief.materialLabels,
@@ -19926,12 +20216,12 @@ index 7d7b963..785894a 100644
 +  // separate so a local revision does not cause a second billable upload.
 +  const cloudSpeech = useRef<{id:string;data:Recognition} | null>(null);
 +  const localRun = useRef<AbortController | null>(null);
-+  const prefetch = !dictating && stage==="settings" && chat && !needsChoice && !sampling && !importing && !usePolza &&
++  const prefetch = !direct && !dictating && stage==="settings" && chat && !needsChoice && !sampling && !importing && !usePolza &&
 +    rules.takes && rules.fillers && rules.pauses && needsText && lastSpeech.current?.id!==pending?.id;
 +  const hints = useSpeechHints(prefetch ? pending : null);
 +  const context = (lastSpeech.current && lastSpeech.current.id===pending?.id
 +    ? lastSpeech.current.data.words.map(w=>w.text).join(" ") : hints.text) || pending?.name || "";
-+  const selection = {format,grade:rules.grade,style:montageStyle,cloud:cloudLevel,reference:chat && !!sample} as const;
++  const selection = {format,grade:rules.grade,style:montageStyle,cloud:cloudLevel,reference:!direct && chat && !!sample} as const;
 +  const lastGrade = useRef<Project["edit"]["gradePlan"]>(undefined);
 +  const lastPlan = useRef<{key:string;data:Awaited<ReturnType<typeof aiPlan>>} | null>(null);
 +  useEffect(() => () => localRun.current?.abort(), []);
@@ -19958,9 +20248,9 @@ index 7d7b963..785894a 100644
 +          if (cloudEnabled()) setCloudWarning(error?.name === "CloudLimitError" ? error.message : "Не удалось обновить проект в облаке. Проверь связь и повтори правку.");
 +        });
 +      }
-+    }
+     }
 +    return localWrite.current;
-+  }
+   }
 +  useEffect(() => {
 +    if (api.hosted || guest) return;
 +    let live = true;
@@ -19988,8 +20278,8 @@ index 7d7b963..785894a 100644
 +      if (sync) setCloudProjects([]);
 +    } catch {
 +      setCloudWarning("Не удалось сохранить настройку. Проверь доступ к хранилищу устройства.");
-     }
-   }
++    }
++  }
 +
 +  useEffect(() => {
 +    if (!sync) return;
@@ -20024,7 +20314,7 @@ index 7d7b963..785894a 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +622,18 @@ function App() {
+@@ -312,16 +652,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -20045,7 +20335,7 @@ index 7d7b963..785894a 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +643,12 @@ function App() {
+@@ -331,11 +673,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -20059,7 +20349,7 @@ index 7d7b963..785894a 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +663,10 @@ function App() {
+@@ -350,9 +693,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -20073,7 +20363,7 @@ index 7d7b963..785894a 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +683,28 @@ function App() {
+@@ -369,8 +713,28 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -20102,7 +20392,7 @@ index 7d7b963..785894a 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +726,31 @@ function App() {
+@@ -392,35 +756,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -20155,7 +20445,7 @@ index 7d7b963..785894a 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +766,426 @@ function App() {
+@@ -436,102 +796,471 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -20321,7 +20611,7 @@ index 7d7b963..785894a 100644
 +
 +  async function apply(options:{command?:string; retry?:boolean}={}) {
 +    const {command,retry} = options;
-+    const revising = !!(command || retry);
++    const revising = !direct && !!(command || retry);
 +    if (!pending || busy || dictating || localRun.current || (revising && !board)) return;
 +    const nextTurns = command ? brief.chat?.turns ?? [] : turns;
 +    const nextDraft = command ?? draft;
@@ -20336,7 +20626,7 @@ index 7d7b963..785894a 100644
 +      command ? planFor(nextTurns,nextDraft,nextOverrides) : settings;
 +    if (!canStart) return say("Сократи задание, чтобы добавить правку");
 +    if (settingsReady && !revising) {
-+      if (reviewDraft) setStage("board");
++      if (direct || reviewDraft) setStage("board");
 +      else void approve(board.project);
 +      return;
 +    }
@@ -20356,17 +20646,19 @@ index 7d7b963..785894a 100644
      try {
 -      const p = {
 +      const brief = nextBrief;
-+      const current = await profiles;
++      const current:Rulebook = direct ? {} : await profiles;
 +      controller.signal.throwIfAborted();
-+      const base = tunedBook(current,tuning)[montageStyle];
-+      const ref = chat ? directedRules(base ?? {}, instructions(brief)) : briefRules(base, brief.text);
++      const base = direct ? {} : tunedBook(current,tuning)[montageStyle];
++      const ref = direct ? {} : chat ? directedRules(base ?? {}, instructions(brief)) : briefRules(base, brief.text);
 +      const p: Project = {
          ...pending,
 +        engine: undefined, words: undefined, quiet: undefined,
++        ...(direct ? {quality:undefined,remoteFonts:undefined} : {}),
          rules: { ...rules },
          updated: Date.now(),
          edit: makeEdit(pending.demo, pending.duration, rules, pending.light),
        };
++      let rawSpeech:Recognition|undefined;
 +      let asrFallback = false;
 +      let speechProblem = "";
 +      let repeat:DraftState["retry"];
@@ -20381,7 +20673,8 @@ index 7d7b963..785894a 100644
 +        const speech = needsText || rules.pauses;
 +        const settings = JSON.stringify([rules.takes, rules.fillers, rules.pauses, needsText, usePolza && allowAsr]);
 +        const previousSpeech = lastSpeech.current;
-+        const cached = usePolza && allowAsr && cloudSpeech.current?.id===p.id ? cloudSpeech.current.data
++        const cached = direct && retry && directRetry ? directRetry.speech
++          : usePolza && allowAsr && cloudSpeech.current?.id===p.id ? cloudSpeech.current.data
 +          : previousSpeech?.id === p.id && (previousSpeech.settings === settings ||
 +              (revising && previousSpeech.data.words.length && !p.remote))
 +          ? previousSpeech.data : prefetch ? await hints.take(p.id,controller.signal,setStep) : undefined;
@@ -20451,7 +20744,8 @@ index 7d7b963..785894a 100644
          if (data) {
 +          if (!p.remote && !textUnavailable && !controller.signal.aborted)
 +            lastSpeech.current = { id: p.id, settings, data };
-+          data = { ...data, words: normalizeCaptionWords(data.words, glossary, replacements) };
++          rawSpeech=data;
++          if (!direct) data = { ...data, words: normalizeCaptionWords(data.words, glossary, replacements) };
            p.words = data.words;
            p.quiet = data.quiet;
            p.engine = data.engine + "/" + data.model + "/" + cutVersion;
@@ -20460,7 +20754,7 @@ index 7d7b963..785894a 100644
 -            say(
 -              "Разборчивой речи не найдено. Исходник доступен для ручного монтажа.",
 -            );
-+          p.edit = assemble(p, data, p.mode === "trial", ref);
++          if (!direct) p.edit = assemble(p, data, p.mode === "trial", ref);
 +          if (textUnavailable) note("Распознавание текста недоступно. Монтаж собран по голосу и паузам.");
 +          else if (!data.words.length && (rules.captions || rules.takes || rules.fillers))
 +            note("Разборчивой речи для субтитров не найдено. Проверь монтаж в редакторе.");
@@ -20476,6 +20770,45 @@ index 7d7b963..785894a 100644
 -          p.edit.clips.some((c) => c.text))
 -      )
 -        setInitial("styles");
++      if (direct) {
++        if (!rawSpeech?.words.length) throw Error("Для монтажа в Astra нужна разборчивая речь. Проверь звук в исходном видео");
++        const {signal}=controller;
++        const source=prepareAstraSource(p,rawSpeech);
++        const {candidates,clock,cues}=source;
++        const prior=retry ? directRetry?.input : undefined;
++        setStep("Выбираем кадры для Astra…");
++        const frames=prior?.frames ?? await sourceFrames(source.project,cues,clock,signal);
++        signal.throwIfAborted();
++        if (!frames.length) throw Error("Не удалось прочитать кадры. Повтори попытку или выбери другой файл");
++        const input=prior ?? {candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim())};
++        setStep("Astra планирует монтаж…");
++        let result;
++        try {
++          result=await requestAstra(input,!!prior,signal);
++        } catch (error) {
++          signal.throwIfAborted();
++          setDirectRetry(error instanceof PlanError && error.retryable ? {input,speech:rawSpeech} : undefined);
++          throw error;
++        }
++        signal.throwIfAborted();
++        setDirectRetry(undefined);
++        if (result.frameCount!==frames.length) throw Error("Не удалось подтвердить анализ кадров в Astra");
++        const edit=cutWithAstra(source,result);
++        p.engine=(p.engine ?? "speech")+"/polza/"+ASTRA_MODEL;
++        p.edit={...edit,processing:"max",exportSettings:format};
++        setPreparingFrames(true);
++        const preview=await draftFrames(p,signal);
++        signal.throwIfAborted();
++        setDirectIssue("");
++        setVersions([]);
++        setTarget(undefined);
++        setCorrection("");
++        setBoard({key:boardKey,project:p,base:p.edit,patches:[],messages:[],...preview,
++          notice:asrFallback ? "Речь распознана на устройстве" : "",turns:[],draft:"",overrides:{}});
++        track("draft_ready",mode);
++        setStage("board");
++        return;
++      }
 +      const previousColor = p.remote ? undefined : lastGrade.current ?? pending.edit.gradePlan;
 +      // Measure locally while the server plans the cut. Only report progress
 +      // for the active stage and never start an extra paid request.
@@ -20522,7 +20855,7 @@ index 7d7b963..785894a 100644
 +          }
 +        } : undefined, brief,glossary,look,replacements);
 +      controller.signal.throwIfAborted();
-+      const patches = board?.project.id===p.id ? board.patches : [];
++      const patches = board?.project.id===p.id && !board.project.edit.brief?.astraOnly ? board.patches : [];
 +      const alt=alternative(edit);
 +      const variant = revising && board?.variant===alt ? alt : undefined;
 +      const replay = replayPatches(previewVersion(edit,variant),patches);
@@ -20613,7 +20946,9 @@ index 7d7b963..785894a 100644
 -      );
 +      if (!controller.signal.aborted) {
 +        track(refining && chat ? "revision_error" : "edit_error",mode);
-+        say((e as Error).message || "Не удалось собрать монтаж. Можно повторить с тем же файлом.");
++        const issue=(e as Error).message || "Не удалось собрать монтаж. Можно повторить с тем же файлом";
++        if (direct) setDirectIssue(issue);
++        say(issue);
 +      }
      } finally {
 -      setBusy(false);
@@ -20635,7 +20970,7 @@ index 7d7b963..785894a 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1201,30 @@ function App() {
+@@ -547,14 +1276,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -20668,7 +21003,7 @@ index 7d7b963..785894a 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1232,11 @@ function App() {
+@@ -562,10 +1307,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -20681,7 +21016,7 @@ index 7d7b963..785894a 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1246,29 @@ function App() {
+@@ -575,21 +1321,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -20715,7 +21050,7 @@ index 7d7b963..785894a 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1277,88 @@ function App() {
+@@ -598,29 +1352,89 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -20765,7 +21100,7 @@ index 7d7b963..785894a 100644
      );
  
 +  if (chat && busy && (stage==="settings" || stage==="board")) {
-+    return <MontageLoading duration={pending?.duration} cloud={!!cloudLevel} grade={rules.grade} review={reviewDraft} step={step} typing={preparingFrames} cancel={stopTask}/>;
++    return <MontageLoading duration={pending?.duration} cloud={!!cloudLevel} grade={rules.grade} review={direct || reviewDraft} step={step} typing={preparingFrames} cancel={stopTask}/>;
 +  }
 +
 +  if (stage === "result") {
@@ -20791,6 +21126,7 @@ index 7d7b963..785894a 100644
 +        say(previous.note);
 +      } : undefined}
 +      refine={() => {
++        resetDirect();
 +        resultNote.current = message;
 +        const prior = project.edit.brief?.chat;
 +        setBoard(undefined);
@@ -20817,7 +21153,7 @@ index 7d7b963..785894a 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1378,16 @@ function App() {
+@@ -640,13 +1454,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -20835,7 +21171,7 @@ index 7d7b963..785894a 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1398,29 @@ function App() {
+@@ -657,13 +1474,29 @@ function App() {
              {message} ×
            </button>
          )}
@@ -20867,7 +21203,7 @@ index 7d7b963..785894a 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1454,106 @@ function App() {
+@@ -697,94 +1530,121 @@ function App() {
              </button>
            ))}
          start={start}
@@ -20955,7 +21291,7 @@ index 7d7b963..785894a 100644
 +          // A saved look or word is a default for future projects. Returning
 +          // to the current draft must not trigger another planning request.
 +          const latest=readMemory(owner);
-+          if (board && settingsReady) setBoard({...board,key:planFor(turns,draft,overrides,latest).boardKey});
++          if (!direct && board && settingsReady) setBoard({...board,key:planFor(turns,draft,overrides,latest).boardKey});
 +          setMemory(latest);
 +          setTarget(undefined);
 +          setStage("settings");
@@ -20977,9 +21313,9 @@ index 7d7b963..785894a 100644
 +        <ExportRow value={format} change={setFormat} duration={total(board.project.edit.clips)} disabled={busy}/>
 +        <div className="mp-actions yd-actions">
 +          {message && <p className="mp-message" role="status">{message}</p>}
-+          {target==null ? <DraftChat project={board.project} cloud={!!model && !!availableModels?.asr}
++          {!direct && (target==null ? <DraftChat project={board.project} cloud={!!model && !!availableModels?.asr}
 +            value={correction} change={v=>{setCorrection(v);say("");}} onActive={setDictating} send={sendCorrection}/>
-+            : <button className="yd-all" disabled={dictating} onClick={()=>{setTarget(undefined);say("");}}>К правкам всего ролика</button>}
++            : <button className="yd-all" disabled={dictating} onClick={()=>{setTarget(undefined);say("");}}>К правкам всего ролика</button>)}
 +          {(!correction.trim() || target!=null) && <>
 +            <QuoteLine selection={{...selection, cloud:board.project.edit.processing,grade:!!board.project.edit.gradePlan?.strength}}/>
 +            <button className="mp-primary" disabled={busy || dictating} onClick={()=>approve(board.project)}>Собрать ролик</button>
@@ -20998,6 +21334,18 @@ index 7d7b963..785894a 100644
 +      </> : pending && <>
 +        <h1>{refining ? "Уточнить монтаж" : chat ? "Как смонтировать ролик?" : "Настройки монтажа"}</h1>
 +        <div className="mp-source"><span>{pending.name}</span><span>{time(pending.duration)}</span></div>
++        {directReady && <div className="yc-tabs" role="group" aria-label="Режим монтажа">
++          <button type="button" aria-pressed={!direct} disabled={busy || dictating || sampling || importing} onClick={()=>toggleDirect(false)}>По заданию</button>
++          <button type="button" aria-pressed={direct} disabled={busy || dictating || sampling || importing} onClick={()=>toggleDirect(true)}>Только Astra</button>
++        </div>}
++        {direct ? <section className="ya-direct">
++          {pending.poster && <img src={pending.poster} alt="Исходный кадр"/>}
++          <div>
++            <h2>GPT-6.3 Astra</h2>
++            <p>Модель сама выберет склейки, крупность, графику и оформление субтитров</p>
++            <p>В облако уйдут {settings.allowAsr ? "звук, " : ""}реплики с таймкодами и до 6 кадров. «Мой стиль», шаблоны и прошлые задания отключены для этого монтажа</p>
++          </div>
++        </section> : <>
 +        {chat && <ChatComposer draft={draft} dictating={dictating} onActive={setDictating}
 +          canRecord={!importing && !sampling} cloud={!!model && !!availableModels?.asr} setDraft={setDraft} turns={turns}
 +          editHistory={()=>{ setDraft(brief.text); setTurns([]); }}
@@ -21039,17 +21387,20 @@ index 7d7b963..785894a 100644
 +        {!chat && sharedData && <ToggleRow
 +          label="Облачная обработка" hint={"Передадим в облако " + sharedData}
 +          disabled={busy} on={usePolza} change={() => setUsePolza(v => !v)}/>}
++        </>}
 +        <ExportRow value={format} change={setFormat} duration={pending.duration} disabled={busy}/>
 +        {pending.mode === "trial" && <p className="mp-message">Пробный проект · до 30 секунд готового видео</p>}
 +      </>}
 +      {stage === "settings" && <div className="mp-actions">
 +        {message && <p className="mp-message st-error" role="status">{message}</p>}
 +        {busy && <p role="status">{step}</p>}
-+        {invalidTerms && <p className="mp-message">Сократи словарь в разделе «Мой стиль»</p>}
++        {!direct && invalidTerms && <p className="mp-message">Сократи словарь в разделе «Мой стиль»</p>}
 +        {!busy && <QuoteLine selection={selection}/>}
 +        {busy
 +          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
-+          : <button className="mp-primary" disabled={busy || !canStart} onClick={()=>void apply()}>{chat && reviewDraft ? settingsReady ? "Вернуться к черновику" : "Собрать черновик" : refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
++          : <button className="mp-primary" disabled={busy || !canStart} onClick={()=>void apply({retry:direct && !!directRetry})}>{direct
++            ? settingsReady ? "Вернуться к черновику" : directRetry ? "Повторить в Astra" : "Смонтировать в Astra"
++            : chat && reviewDraft ? settingsReady ? "Вернуться к черновику" : "Собрать черновик" : refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
 +      </div>}
 +    </main>
    );
@@ -22340,7 +22691,7 @@ index 0000000..3930775
 +.mp-brief-body > small { display: block; margin: 0 0 8px; }
 diff --git a/frontend/src/studio/montage-brief.ts b/frontend/src/studio/montage-brief.ts
 new file mode 100644
-index 0000000..4eddf4e
+index 0000000..21332df
 --- /dev/null
 +++ b/frontend/src/studio/montage-brief.ts
 @@ -0,0 +1,138 @@
@@ -22350,7 +22701,7 @@ index 0000000..4eddf4e
 +import { clamp } from "./model";
 +import { MATERIAL_LIMIT_NOTICE, MAX_PROJECT_MATERIALS } from "./material-limits";
 +
-+export type Brief = { materialLabels?: Record<string,string>; chat?: import("./chat-plan").ChatPlan; text: string; materialIds: string[] };
++export type Brief = { astraOnly?: boolean; materialLabels?: Record<string,string>; chat?: import("./chat-plan").ChatPlan; text: string; materialIds: string[] };
 +export const emptyBrief: Brief = { text: "", materialIds: [] };
 +export type BriefDirection = {
 +  textColor?: string; accentColor?: string; textScale?: number;
@@ -24212,10 +24563,10 @@ index 0000000..454acfd
 +.me-extra-track .me-cue-edge.end { transform: translateX(-8%); }
 diff --git a/frontend/src/studio/paired-scenes.ts b/frontend/src/studio/paired-scenes.ts
 new file mode 100644
-index 0000000..a5dbd38
+index 0000000..49fb7a5
 --- /dev/null
 +++ b/frontend/src/studio/paired-scenes.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,105 @@
 +import { wordTimeline } from "./caption-motion";
 +import { displayCopy, usefulCallout } from "./generated-copy";
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
@@ -24231,6 +24582,7 @@ index 0000000..a5dbd38
 +type Token = {cue:number; word:string; raw:string; start:number; end:number};
 +const key = (s:string) => s.toLowerCase().replaceAll("ё","е").replace(/^[«"“]+|[»"”,.;:!…?]+$/gu,"");
 +const unfinished = /^(?:в|на|для|из|с|от|к|за|по|о|и|а|но|не|ни|без|или|что|как|тут|там|это|у|чтобы|я|он|мы|вы|ты|оно|вот|мне|нас|просто|было|стало)$/u;
++const numeric=(s:string)=>numeral.test(s) || /[%€$₽]|^(?:одн[оу]|двух|трех|четырех|пяти|шести|семи|восьми|девяти|десяти|[а-я]+дцать|сорок|[а-я]+десят)$/u.test(s);
 +
 +// Quotes locate the words. Only the corrected local transcript can supply
 +// their spelling, punctuation, timing and quantities in the rendered pair.
@@ -24244,10 +24596,14 @@ index 0000000..a5dbd38
 +  if (excerpt.some((t,i)=>i && (t.start-excerpt[i-1].end>.5 || /[.!?…]$/u.test(excerpt[i-1].raw)))) return;
 +  let text=displayCopy(excerpt.map(t=>t.raw).join(" ").replace(/^[«"“]+|[»"”,.;:!…]+$/gu,""));
 +  if (text.length<2 || text.length>22 || !usefulCallout(text) || /[<>@/]/u.test(text)) return;
-+  if (numeral.test(text) || /[%€$₽]|(?:^|\s)(?:одн[оу]|двух|трех|четырех|пяти|шести|семи|восьми|девяти|десяти|[а-я]+дцать|сорок|[а-я]+десят)(?=\s|$)/u.test(text.toLowerCase())) {
-+    const measured=measurement(tokens,index);
-+    if (d.facts===false || measured?.count!==terms.length) return;
-+    text=measured.label;
++  const number=terms.findIndex(numeric);
++  if (number>=0) {
++    // The pair can include a spoken lead-in («Уходило два часа», «За пять
++    // минут»). Require a complete amount and preserve the full quote so
++    // the renderer recognises it when a caption has exactly the same text.
++    const measured=measurement(tokens,index+number);
++    if (d.facts===false || measured?.count!==terms.length-number) return;
++    if (!number) text=measured.label;
 +  }
 +  return {text,start:excerpt[0].start,end:excerpt.at(-1)!.end};
 +}
@@ -25863,10 +26219,10 @@ index 0000000..9ddce21
 +}
 diff --git a/frontend/src/studio/scene-plan.ts b/frontend/src/studio/scene-plan.ts
 new file mode 100644
-index 0000000..8e6a587
+index 0000000..0b852fa
 --- /dev/null
 +++ b/frontend/src/studio/scene-plan.ts
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,280 @@
 +import { measurement } from "./spoken-facts";
 +import { usefulCallout } from "./generated-copy";
 +import { wordTimeline } from "./caption-motion";
@@ -25882,12 +26238,14 @@ index 0000000..8e6a587
 +// A reference governs the look. An open chat still gets an editorial plan.
 +// Later directions can narrow the scope to a mechanical edit, then reopen it.
 +export function wantsScenes(_mode:string, brief:Brief) {
++  if (brief.astraOnly) return true;
 +  if (!brief.chat && !brief.text.trim()) return false;
 +  let enabled=!!brief.chat;
 +  for (const turn of brief.chat?.turns ?? [brief.text]) {
 +    for (const line of turn.toLowerCase().replaceAll("ё","е").split(/[.!,;\n]+/u)) {
-+      if (/на твой вкус|сам реши|заголов|рубр[иы]к|выдели (?:главн|ключев|термин)|название темы|полный монтаж|по смыслу|добавь (?:график|инфографик|вставк)/u.test(line)) enabled=true;
-+      if (/(?:не добавляй|не надо|убери|никаких|без) [^,]{0,28}(?:заголов|надпис|текст|график|встав|акцент|эффект)|(?:только|просто) [^,]{0,24}(?:субтитр|склей|нареж|обреж|сократ|титр|чистая нарезка)|минималистичн/u.test(line)) enabled=false;
++      // «Минималистичная инфографика» still requires a graphics plan.
++      if (/на твой вкус|сам реши|заголов|рубр[иы]к|выдели (?:главн|ключев|термин)|название темы|полный монтаж|по смыслу|(?:добавь|используй|покажи) [^,]{0,28}(?:график|вставк)/u.test(line)) enabled=true;
++      if (/(?:не добавляй|не используй|не показывай|не делай|не надо|убери|отключи|никаких|без) [^,]{0,28}(?:заголов|надпис|текст|график|встав|акцент|эффект)|(?:только|просто) [^,]{0,24}(?:субтитр|склей|нареж|обреж|сократ|титр|чистая нарезка)/u.test(line)) enabled=false;
 +    }
 +  }
 +  return enabled;
@@ -25963,8 +26321,10 @@ index 0000000..8e6a587
 +  look?:PersonalStyle, requestedSpacing?:number):Edit {
 +  const slots=sequence(edit.clips), length=slots.at(-1)?.end ?? 0;
 +  if (!length || (proposed!==undefined && !Array.isArray(proposed))) return edit;
++  const strict=edit.brief?.astraOnly;
++  if (strict && !proposed?.length) return edit;
 +  const open=edit.brief?.chat && wantsScenes(edit.montageStyle ?? "clean",edit.brief);
-+  const allowFacts=d.facts!==false && (!proposed || d.facts || (open && edit.montageStyle!=="minimal"));
++  const allowFacts=!strict && d.facts!==false && (!proposed || d.facts || (open && edit.montageStyle!=="minimal"));
 +  if (proposed?.length===0 && !allowFacts) return edit;
 +  const layers=readLayers(edit);
 +  const visible=new Map(layers.filter(l=>l.kind==="caption" && !l.hidden).map(l=>[l.id,l]));
@@ -30194,6 +30554,479 @@ index 8a41cce..4ef7357 100644
      <div id="root"></div>
      <script type="module" src="/src/studio/main.tsx"></script>
    </body>
+diff --git a/frontend/tests/astra-direct.py b/frontend/tests/astra-direct.py
+new file mode 100644
+index 0000000..5da55b2
+--- /dev/null
++++ b/frontend/tests/astra-direct.py
+@@ -0,0 +1,282 @@
++"""Mobile Astra-only upload → failed plan → explicit retry → draft → MP4.
++
++python tests/astra-direct.py http://127.0.0.1:8080/ [chromium|webkit] [plan.json] [chart.mp4] [result.mp4]
++Serve the standalone build with its assets on localhost. All services are mocked.
++An optional decoded plan fixture can replay a response to the six synthetic cues.
++The optional source is the same chart with those lines spoken in Russian.
++"""
++import base64
++import json
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++from urllib.parse import urlsplit
++
++from playwright.sync_api import expect, sync_playwright
++
++
++ASTRA = "openai/gpt-6.3-astra"
++PRIOR = "google/gemini-3.8-flash"
++CUES = [
++    (88, 2175, "Сначала на сборку отчёта."),
++    (2350, 4138, "Уходило два часа."),
++    (4313, 6035, "Теперь всё готово."),
++    (6210, 7868, "За пять минут."),
++    (8043, 10173, "Мы перестали копировать строки."),
++    (10348, 12535, "И начали обсуждать результат."),
++]
++
++
++def synthetic_source(movie):
++    # The green stripe centre is 110 px left of frame centre. A 16% push
++    # should move that stripe by almost 18 px in the actual preview and MP4.
++    chart = ("color=0x171d36:s=360x640:r=24:d=13,"
++             "drawbox=x=60:y=290:w=20:h=60:color=lime:t=fill,"
++             "drawbox=x=110:y=268:w=144:h=104:color=0x394263:t=fill")
++    # Speech just exercises VAD. The exact transcript and clock are mocked.
++    speech = ("flite=text=We used to spend two hours to prepare our reports "
++              "and now it takes only five minutes to prepare the figures "
++              "we stopped copying lines and started discussing the results:voice=slt,"
++              "aloop=loop=2:size=300000")
++    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", chart,
++                    "-f", "lavfi", "-i", speech, "-t", "13", "-c:v", "libx264",
++                    "-threads", "1", "-c:a", "aac", str(movie)], check=True)
++
++
++def plan(frames):
++    score = dict(relevance=1, previous=0, fact=1, point=1, question=0, reaction=0)
++    return dict(model=ASTRA, modelVerified=True, astraOnly=True, frameCount=frames,
++                scores=[score] * len(CUES), scenes=[], pairs=[], retakes=[], cuts=[],
++                camera=[dict(cue=1, through=2, move="push", zoom=16)],
++                appearance=dict(font="Inter", size=8, y=70, animation="words",
++                                textColor="#ffffff", accentColor="#ffec50", background="none"),
++                emphasis=[dict(cue=0, through=0, animation="pop")])
++
++
++def verify(page, url, source, output, replay):
++    origin = urlsplit(url)
++    if origin.scheme != "http" or origin.hostname not in ("127.0.0.1", "localhost"):
++        raise ValueError("Serve the studio build on localhost")
++    page.set_default_timeout(30000)
++    page.add_init_script("""
++        window.Telegram = {WebApp:{initData:'test', ready(){}}};
++        localStorage.setItem('yapme.usage.v1', '0');
++        localStorage.setItem('yapme.montage-model.v1.46', 'google/gemini-3.8-flash');
++        localStorage.setItem('yapme.motion.v1.46', JSON.stringify({minimal:{cameraZoom:0}}));
++        localStorage.setItem('yapme.style.v1.46', JSON.stringify({
++            enabled:true, vocabulary:'отчёта → секрета', look:{
++                caption:{width:50, pos:{x:28, y:24}, animation:'Караоке',
++                         style:{size:13, font:'Playfair Display', color:'#ff11ff'}},
++                insert:{x:50, y:30, width:64}
++            }
++        }));
++    """)
++    errors, calls, plans = [], [], []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++
++    def intercept(route):
++        req = route.request
++        target = urlsplit(req.url)
++        if target.scheme in ("blob", "data"):
++            return route.continue_()
++        if target.netloc == "abcdefghijklmnopqrst.supabase.co":
++            return route.fulfill(json={"uid": 46, "token": "b" * 64})
++        if target.netloc != origin.netloc or target.scheme != origin.scheme:
++            return route.abort()
++        if target.path == "/api/ai":
++            data = req.post_data_json
++            action = data["action"]
++            if action == "status":
++                return route.fulfill(json=dict(asr=True, grade=True, plan=True, soloTest=True,
++                                               maxPlanModel=ASTRA, planModels=[ASTRA, PRIOR]))
++            calls.append(action)
++            if action == "asr":
++                words = [dict(start=a/1000, end=b/1000, text=text, confidence=.995) for a, b, text in CUES]
++                return route.fulfill(json=dict(model="elevenlabs/scribe-v2", words=words))
++            if action == "plan":
++                plans.append(data)
++                if len(plans) == 1:
++                    return route.fulfill(status=502, json=dict(error="plan_empty", retryable=True))
++                return route.fulfill(json=replay or plan(len(data["frames"])))
++            return route.abort()
++        if target.path.startswith("/api/"):
++            return route.abort()
++        if req.resource_type == "document":
++            response = route.fetch(max_redirects=0)
++            return route.fulfill(response=response, body=response.text().replace(
++                "<head>", '<head><meta name="yapme-cloud" content="https://abcdefghijklmnopqrst.supabase.co">'))
++        return route.continue_()
++
++    page.route("**/*", intercept)
++    page.goto(url)
++    page.locator("#yapme-launch").wait_for(state="detached")
++
++    def tap(name):
++        button = page.get_by_role("button", name=name, exact=True)
++        button.evaluate('e=>e.scrollIntoView({block:"center",inline:"center"})')
++        button.tap()
++
++    tap("Загрузить ролик")
++    page.get_by_label("Видеофайл", exact=True).set_input_files(source)
++    model = page.get_by_label("Модель монтажа", exact=True)
++    expect(model).to_have_value(PRIOR)
++    expect(page.locator(".ys-style summary")).to_contain_text("Включён")
++    page.locator("#yc-request").fill("Без зумов, без субтитров, добавь картинки из интернета")
++    page.locator(".mp-picker").get_by_role("button", name="Минимал", exact=True).click()
++    tap("Только Astra")
++    for selector in ("#yc-request", ".mp-picker", ".ys-style", ".ym-assets"):
++        expect(page.locator(selector)).to_be_hidden()
++    assert not calls, calls
++    if replay:
++        page.screenshot(path=str(output.with_suffix(".before.png")))
++    tap("Смонтировать в Astra")
++    retry = page.get_by_role("button", name="Повторить в Astra", exact=True)
++    retry.wait_for(timeout=90000)
++    expect(page.locator(".yb-board, .mp-result")).to_have_count(0)
++    assert calls == ["asr", "plan"], calls
++    request = plans[0]
++    assert "style" not in request
++    assert request.get("runId") and isinstance(request.get("candidates"), list)
++    assert request["model"] == ASTRA and request["astraOnly"] is True
++    assert all(request[key] is True for key in ["director", "cutPlan", "allowRetakes"])
++    assert not any(request.get(k) for k in ("brief", "glossary", "visualStyle", "assets", "autoMedia", "retry"))
++    assert request["cues"] == [t for _, _, t in CUES], request["cues"]
++    assert len(request["clock"]) == len(CUES)
++    assert 1 <= len(request["frames"]) <= 6
++    assert all(f["image"].startswith("data:image/jpeg;base64,") for f in request["frames"])
++    print("Cues", request["clock"], request["candidates"], flush=True)
++    tap("Повторить в Astra")
++    board = page.locator(".yb-board")
++    board.wait_for(timeout=60000)
++    if replay:
++        page.screenshot(path=str(output.with_suffix(".board.png")))
++    expect(board).to_contain_text("GPT-6.3 Astra")
++    expect(page.get_by_label("Правки ко всему ролику", exact=True)).to_have_count(0)
++    expect(board.locator(".yd-notice")).to_have_count(0)
++    assert plans[1] == dict(request, retry=True)
++    assert calls == ["asr", "plan", "plan"], calls
++    assert not errors, errors
++    print(board.inner_text()[:250], flush=True)
++
++    result = replay or plan(len(request["frames"]))
++    clock = request["clock"]
++    cuts = [request["candidates"][index] for index in result["cuts"]]
++
++    def position(ms):
++        return (ms - sum(max(0, min(ms, b)-a) for _, a, b in cuts)) / 1000
++
++    expected_positions = []
++    for hit in result["camera"]:
++        start, end = position(clock[hit["cue"]][0]), position(clock[hit["through"]][1])
++        for fraction in (.1, .9):
++            progress = fraction**2 * (3 - 2*fraction)
++            scale = {"push": progress, "release": 1-progress, "punch": 1}[hit["move"]]
++            expected = 70 - 110 * hit["zoom"] * scale / 100
++            expected_positions.append((start + (end - start) * fraction, expected))
++    if not expected_positions:
++        assert result["scenes"] or result["pairs"]
++        expected_positions.append((position(clock[0][1])/2, 70))
++
++    checkpoints = []
++    for time, expected in expected_positions:
++        slider = page.get_by_label("Перемотка черновика", exact=True)
++        slider.evaluate("""(e,t)=>{
++            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,String(t))
++            e.dispatchEvent(new Event('input',{bubbles:true}))
++        }""", time)
++        page.wait_for_function("""() => {
++            const v = document.querySelector('.yd-screen video')
++            return v && v.paused && !v.seeking && v.readyState >= 2
++        }""")
++        page.evaluate("() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
++        # Sample the vertical stripe across its middle row, ignoring letterforms.
++        x = page.locator(".yd-screen canvas").evaluate("""c=>{
++            const px = c.getContext("2d").getImageData(0,320,110,1).data
++            const stripe = []
++            for (let i=0; i<px.length; i+=4)
++                if (px[i+1]>175 && px[i]<70 && px[i+2]<70) stripe.push(i/4)
++            return stripe.length ? (stripe[0]+stripe.at(-1)+1)/2 : null
++        }""")
++        assert x is not None and abs(x - expected) < 3, (time, x, expected)
++        checkpoints.append((time, x))
++    print("Draft camera checks", checkpoints, "Selected cuts", cuts, flush=True)
++    page.locator(".yp-setup-export > button").tap()
++    tap("540p")
++    tap("Собрать ролик")
++    page.get_by_role("button", name="Скачать MP4", exact=True).wait_for(timeout=240000)
++    assert calls == ["asr", "plan", "plan"], calls
++    assert not errors, errors
++    payload = page.locator(".mp-player video").evaluate("""async el=>{
++        const blob=await (await fetch(el.src)).blob()
++        return new Promise((ok,no)=>{
++            const r=new FileReader()
++            r.onload=()=>ok(r.result.split(',')[1])
++            r.onerror=no
++            r.readAsDataURL(blob)
++        })
++    }""")
++    output.write_bytes(base64.b64decode(payload))
++    streams = json.loads(subprocess.check_output([
++        "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,duration,width", "-of", "json", str(output)
++    ]))["streams"]
++    video, audio = streams
++    assert (video["codec_name"], video["width"], audio["codec_name"]) == ("h264", 540, "aac")
++    assert abs(float(video["duration"]) - float(audio["duration"])) < .06, streams
++    for time, x in checkpoints:
++        rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(time), "-i", str(output),
++                                       "-frames:v", "1", "-vf", "scale=360:640,crop=110:2:0:320",
++                                       "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
++        stripe = [i for i in range(110) if rgb[i*3+1] > 175 and max(rgb[i*3], rgb[i*3+2]) < 70]
++        assert stripe and abs((stripe[0]+stripe[-1]+1)/2 - x) < 3, (time, stripe, x)
++    edit = page.evaluate("""async () => {
++        const get = req => new Promise((ok,no)=>{
++            req.onsuccess=()=>ok(req.result)
++            req.onerror=no
++        })
++        const db=await get(indexedDB.open('montazhnaya-v1-user-46'))
++        const rows=await get(db.transaction('projects').objectStore('projects').getAll())
++        db.close()
++        return rows.find(p=>!p.demo).edit
++    }""")
++    duration = sum(c["end"] - c["start"] for c in edit["clips"])
++    assert abs(duration - float(video["duration"])) < .06
++    if not result.get("retakes"):
++        assert [(d["reason"], round(d["start"]*1000), round(d["end"]*1000)) for d in edit["decisions"]] == sorted(
++            (tuple(d) for d in cuts), key=lambda d: d[1]
++        )
++    assert edit["planning"]["verified"] and edit["brief"]["astraOnly"]
++    assert edit["brief"]["materialIds"] == [] and not edit["brief"]["text"]
++    assert not edit.get("gradePlan") and not edit.get("montageStyle")
++    assert all(l["kind"] not in ("image", "video") for l in edit["layers"])
++    captions = [l for l in edit["layers"] if l["kind"] == "caption" and not l.get("hidden")]
++    appearance = result["appearance"]
++    assert captions and all(l["style"]["color"] != "#ff11ff" and "секрета" not in l["text"] for l in captions)
++    assert all(l["pos"]["y"] == appearance["y"] and l["style"]["font"] == appearance["font"] for l in captions)
++    if not replay:
++        assert len({l["animation"] for l in captions}) > 1
++        assert all(l["kind"] == "caption" for l in edit["layers"])
++    assert page.evaluate("localStorage.getItem('yapme.montage-model.v1.46')") == PRIOR
++    assert page.evaluate("JSON.parse(localStorage.getItem('yapme.style.v1.46')).enabled")
++    print("Verified Astra-only plan, explicit retry, single ASR, saved edit, preview and MP4", checkpoints)
++
++
++def check(url, engine="chromium", fixture=None, clip=None, destination=None):
++    data = json.loads(Path(fixture).read_text()) if fixture else {}
++    opts = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, getattr(pw, engine).launch(**opts) as browser:
++        source = Path(clip) if clip else Path(tmp) / "chart.mp4"
++        if not clip:
++            synthetic_source(source)
++        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
++                                service_workers="block", reduced_motion="reduce")
++        try:
++            verify(page, url, source, Path(destination) if destination else Path(tmp) / "result.mp4", data.get("plan", data))
++        except Exception:
++            print(page.locator("body").inner_text()[:750])
++            raise
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
+diff --git a/frontend/tests/astra-only.test.mjs b/frontend/tests/astra-only.test.mjs
+new file mode 100644
+index 0000000..86bce6a
+--- /dev/null
++++ b/frontend/tests/astra-only.test.mjs
+@@ -0,0 +1,179 @@
++import {after,test} from "node:test";
++import assert from "node:assert/strict";
++import {createServer} from "vite";
++
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load=name=>server.ssrLoadModule("/src/studio/"+name+".ts");
++const {composeAstra,ASTRA_MODEL}=await load("astra-only");
++const {makeLayer}=await load("layers");
++const {makeEdit,defaults,total}=await load("model");
++const {captions}=await load("auto-edit");
++const {wantsScenes}=await load("scene-plan");
++const {makeChat}=await load("chat-plan");
++const {textFrame}=await load("caption-motion");
++
++const brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model:ASTRA_MODEL}};
++const appearance={font:"Georgia",size:8,y:67,animation:"words",textColor:"#f8f8f8",accentColor:"#f0c040",background:"pill"};
++const plan={astraOnly:true,model:ASTRA_MODEL,modelVerified:true,frameCount:6,appearance,
++  camera:[{cue:0,through:1,move:"push",zoom:16}],scenes:[],pairs:[],
++  emphasis:[{cue:1,through:2,animation:"pop"}]};
++const word=(text,start,end)=>({text,start,end,confidence:.95});
++function fixture() {
++  const edit=makeEdit(false,14,defaults,.5);
++  edit.clips=[{id:"a",start:0,end:3},{id:"b",start:4,end:14}];
++  const items=["Первые шаги.","Новый праект.","Через неделю","первый заказ.","Спустя три года","74 отклика."];
++  const words=items.map((s,i)=>word(s,i*2,i*2+1));
++  edit.layers=captions(words,edit.clips);
++  return {edit,words,duration:14,rules:defaults};
++}
++const run=(p,patch={})=>composeAstra(p,p.edit.layers,brief,{...plan,...patch});
++const titles=e=>e.layers.filter(l=>l.kind==="text");
++
++test("Direct responses require confirmation, valid visual parameters and an executable plan",()=>{
++  const p=fixture();
++  for (const patch of [{model:"other"},{modelVerified:false},{modelVerified:undefined},{astraOnly:false},
++    {appearance:null}, ...[{font:"MyFont"},{size:11},{size:4},{y:79},{y:57},{animation:"toString"},
++      {textColor:"#fff"},{accentColor:"not-a-color"},{background:"auto"}].map(a=>({appearance:{...appearance,...a}}))])
++    assert.throws(()=>run(p,patch),/Astra/);
++  assert.throws(()=>run(p,{camera:[],scenes:[{cue:0,role:"term",text:"Такого в речи нет"}]}),/графику/);
++  assert.throws(()=>run(p,{camera:[{cue:7,through:8,move:"push",zoom:10}]}),/графику/);
++  assert.throws(()=>run(p,{camera:[],scenes:undefined}),/графику/);
++});
++
++test("Astra choices control actual cue animations and camera with no saved assets, style or inferred facts",()=>{
++  const p=fixture();
++  const cues=p.edit.layers;
++  p.edit.clips[1].motion={design:"mint",zoom:14,accents:[]};
++  Object.assign(p.edit,{zoom:1.2,look:"Теплее",montageStyle:"meme",layers:[...cues,makeLayer("image",0,2)]});
++  Object.assign(cues[0],{treatment:"poster",hidden:true,motif:"signature"});
++  const oldBrief={...brief,text:"Без анимации",materialIds:["old"],chat:{turns:["Всё серым"],reference:{accentColor:"#999999"}}};
++  const source=structuredClone(p);
++  const out=composeAstra(p,cues,oldBrief,{...plan,corrections:[{cue:1,from:"праект",to:"проект"}]});
++  assert.deepEqual(p,source);
++  assert.deepEqual(out.brief,brief);
++  assert.deepEqual(out.planning,{verified:true,frames:6});
++  assert.equal(out.zoom,1);
++  assert.equal(out.look,"Оригинал");
++  assert.equal(out.montageStyle,undefined);
++  assert.equal(out.clips[1].motion,undefined);
++  assert.deepEqual(out.clips[0].motion.accents[0].camera,{move:"push",zoom:16,duration:3,offset:0});
++  assert.ok(out.layers.every(l=>l.kind==="caption" && !l.hidden && !l.treatment && !l.motif &&
++    l.style.font==="Georgia" && l.style.size===8 && l.pos.y===67 && l.style.bubble==="pill" && !l.text.endsWith(".")));
++  assert.equal(out.layers[1].text,"Новый проект");
++  assert.deepEqual(out.layers.map(l=>l.animation),["По словам","Пружина","Пружина","По словам","По словам","По словам"]);
++  assert.equal(out.layers[1].style.color,appearance.accentColor);
++  const alt=composeAstra(p,cues,brief,{...plan,appearance:{...appearance,animation:"solo",background:"none",y:58,size:10},
++    camera:[{cue:3,through:3,move:"punch",zoom:12}],emphasis:[null,{cue:0,through:90,animation:"pop"},{cue:0,through:0,animation:"still"}]});
++  const first=alt.layers[0];
++  assert.equal(textFrame(first,first.animation,.1,p.words).text,"Первые");
++  assert.equal(first.style.background,"transparent");
++  assert.equal(first.pos.y,58);
++  assert.equal(alt.clips[0].motion,undefined);
++  assert.equal(alt.clips[1].motion.accents[0].camera.move,"punch");
++});
++
++test("Only approved comparisons and transcript-grounded scenes go into an Astra edit",()=>{
++  const p=fixture();
++  const pairs=[{kind:"progression",first:{cue:0,text:"Первые шаги"},second:{cue:1,text:"Новый праект"},zone:"top"}];
++  const out=run(p,{camera:[],pairs,scenes:[{cue:3,role:"thesis",text:"первый заказ"}]});
++  const [a,b,c]=titles(out);
++  assert.deepEqual(titles(out).map(t=>t.text),["первый заказ","Первые шаги","Новый праект"]);
++  assert.equal(b.paired.id,c.paired.id);
++  assert.equal(c.style.color,appearance.accentColor);
++  assert.equal(a.style.font,appearance.font);
++  assert.deepEqual(titles(run(p,{camera:[],scenes:[{cue:5,role:"fact",text:"74 отклика"}]})).map(l=>l.text),["74 отклика"]);
++  const corrections=[{cue:1,from:"праект",to:"проект"}];
++  assert.equal(titles(run(p,{camera:[],pairs,corrections}))[1].text,"Новый проект");
++  assert.equal(titles(run(p,{camera:[],corrections,scenes:[{cue:1,role:"thesis",text:"Новый праект"}]}))[0].text,"Новый проект");
++  p.edit.layers[1].text="и на ли еще";
++  corrections[0]={cue:1,from:"на ли еще",to:"наличия"};
++  const term=text=>run(p,{camera:[],corrections,scenes:[{cue:1,role:"term",text}]});
++  assert.equal(titles(term("на ли еще"))[0].text,"наличия");
++  assert.throws(()=>term("ли еще"),/графику/);
++});
++
++test("A retake that removes the only directed shot cannot yield a silent success",()=>{
++  const edit=makeEdit(false,12,defaults,.5);
++  const words=[word("Привет.",0,.60),word("Мы",1,1.18),word("хотим",1.20,1.50),word("показать…",1.50,1.90),
++    word("Мы",2.32,2.50),word("хотим",2.50,2.80),word("показать",2.80,3.2),word("макеты",3.22,3.52),
++    word("приложения.",3.53,4)];
++  edit.layers=captions(words,edit.clips,{wordsPerCue:1});
++  const p={edit,words,quiet:[[.6,1],[1.9,2.32]],rules:defaults,duration:12};
++  const retakes=[{cue:1,through:3,repeat:4}];
++  const camera=[{cue:1,through:3,move:"push",zoom:12}];
++  assert.throws(()=>run(p,{retakes,camera}),/графику/);
++  const ok=run(p,{retakes,camera:[...camera,{cue:4,through:8,move:"push",zoom:16}]});
++  assert.ok(total(ok.clips)<11);
++  assert.deepEqual(ok.layers.map(l=>l.text),["Привет","Мы","хотим","показать","макеты","приложения"]);
++  assert.equal(ok.clips.at(-1).motion.accents[0].camera.zoom,16);
++});
++
++test("Minimal graphics still need a director. Direct exclusions in a regular brief remain respected",()=>{
++  const ask=(text,old=[])=>wantsScenes("clean",makeChat(old,text,ASTRA_MODEL));
++  assert.ok(ask("Смонтируй как профессиональный разговорный Reels. Используй минималистичную инфографику. Без случайных стоковых картинок."));
++  assert.ok(ask("Используй минималистичную инфографику",["Без эффектов"]));
++  assert.equal(ask("Без инфографики"),false);
++  assert.equal(ask("Только субтитры"),false);
++  assert.equal(ask("Не добавляй минималистичную графику"),false);
++  assert.equal(ask("Не используй графику"),false);
++  assert.equal(wantsScenes("clean",brief),true);
++});
++
++test("Verified six-cue plan retains four camera shots, the complete comparison and closing thesis",()=>{
++  const texts=["Сначала на сборку отчёта.","Уходило два часа.","Теперь всё готово.","За пять минут.",
++    "Мы перестали копировать строки.","И начали обсуждать результат."];
++  const clock=[[.0875,2.175],[2.35,4.138375],[4.313375,6.0346875],[6.2096875,7.8680625],
++    [8.0430625,10.1733125],[10.3483125,12.5345]];
++  const words=texts.map((text,i)=>word(text,...clock[i]));
++  const edit=makeEdit(false,12.65,defaults,.5);
++  edit.layers=captions(words,edit.clips);
++  const p={edit,words,rules:defaults,duration:12.65};
++  const verified={
++    appearance:{font:"Inter",size:6.8,y:69,animation:"words",textColor:"#F4F6FF",accentColor:"#54F58B",background:"none"},
++    emphasis:[{cue:1,through:1,animation:"karaoke"},{cue:3,through:3,animation:"pop"},{cue:5,through:5,animation:"rise"}],
++    retakes:[], corrections:[],
++    camera:[{cue:0,through:1,move:"push",zoom:8},{cue:2,through:3,move:"punch",zoom:16},
++      {cue:4,through:4,move:"release",zoom:9},{cue:5,through:5,move:"push",zoom:12}],
++    pairs:[{kind:"contrast",first:{cue:1,text:"Уходило два часа"},second:{cue:3,text:"За пять минут"},zone:"top"}],
++    scenes:[{cue:5,role:"thesis",text:"И начали обсуждать результат",zone:"top"}],
++  };
++  const out=run(p,verified);
++  assert.deepEqual(out.clips[0].motion.accents.map(a=>a.camera.zoom),[8,16,9,12]);
++  assert.deepEqual(titles(out).map(t=>t.text.replace(/\s+/gu," ")),["И начали обсуждать результат","Уходило два часа","За пять минут"]);
++  assert.deepEqual(titles(out).map(t=>t.start),[clock[5][0],clock[1][0],clock[3][0]]);
++  assert.equal(titles(out).filter(l=>l.paired?.part!=="second").length,2);
++  for(const text of ["За пять","За пять суток","За пять дней"]) {
++    const pairs=[{...verified.pairs[0],second:{cue:3,text}}];
++    assert.equal(titles(run(p,{...verified,pairs})).length,1);
++  }
++});
++
++test("Only selected source edits cut audio and rebase camera, type and graphics together",async()=>{
++  const {prepareAstraSource,cutWithAstra}=await load("astra-cut");
++  const {layerRange,sequence}=await load("layers");
++  const data={words:[word("Начинаю.",.1,1.1),word("Эм",2,2.4),word("Мой проект.",3.1,4.1),
++    word("Все готово.",5.5,6.6),word("Можно запускать.",7,8.5)],window:10,quiet:[[4.1,5.5]]};
++  const source=prepareAstraSource({duration:10,rules:defaults,light:.5},data);
++  assert.deepEqual(source.candidates.map(c=>c[0]),["filler","pause"]);
++  assert.equal(source.clock[2][0],3100);
++  const decision={...plan,cuts:[0],camera:[{cue:2,through:3,move:"push",zoom:16}],
++    scenes:[{cue:3,text:"Все готово",role:"thesis",zone:"top"}],emphasis:[{cue:2,through:2,animation:"pop"}]};
++  const cut=cutWithAstra(source,decision);
++  assert.equal(cut.decisions.length,1);
++  assert.equal(cut.decisions[0].reason,"filler");
++  assert.ok(cut.layers.every(l=>l.text!=="Эм"));
++  assert.equal(cut.layers.find(l=>l.text==="Мой проект").animation,"Пружина");
++  const title=titles(cut)[0];
++  const camera=cut.clips[1].motion.accents[0];
++  assert.ok(Math.abs(camera.start-3.1)<.001);
++  assert.ok(Math.abs(layerRange(title,sequence(cut.clips),10)[0]-(5.5-.434))<.001);
++  const keep=cutWithAstra(source,{...decision,cuts:[]});
++  assert.equal(total(keep.clips),10);
++  assert.ok(keep.layers.some(l=>l.text==="Эм"));
++  assert.throws(()=>cutWithAstra(source,{...decision,cuts:[2]}),/склейки/);
++  const pause=cutWithAstra(source,{...decision,cuts:[1]});
++  assert.equal(pause.clips.length,2);
++  assert.equal(pause.clips[1].motion.accents[0].camera.offset,pause.clips[0].end-3.1);
++  assert.equal(pause.clips[1].motion.accents[0].camera.zoom,16);
++});
 diff --git a/frontend/tests/board-chat.py b/frontend/tests/board-chat.py
 new file mode 100644
 index 0000000..62f42fd
