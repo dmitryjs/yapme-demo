@@ -734,3 +734,42 @@ test('Short speech clips stop waiting early without retrying, long uploads retai
   assert.deepEqual(timers,[37000,51000,98000]);
   assert.equal(state.calls.length,3);
 });
+
+test('Astra v2 routes user instructions, style and timed footage together with graphics, with strict attachment boundaries',async t=>{
+  const state=fixture(t,1145);
+  const model='openai/gpt-6.3-astra';
+  const cues=['Захожу в настройки','Открываю стиль','Меняю цвет','Вот результат','Первая версия','Вторая версия'];
+  const video={label:'На слове стиль',durationMs:40000,framesMs:[0,17600,18000,21000],image:asImage(jpg),id:'PERSONAL'};
+  const input={style:undefined,editorial:true,astraOnly:true,model,runId:'editorial-v2',director:true,
+    sceneVersion:2,brief:'Покажи сначала экран, потом оба скрина',reference:'текст внизу',glossary:['YAPme'],
+    visualStyle:{caption:{x:50,y:68,width:78,font:'PERSONAL'}},autoMedia:false,graphics:true,
+    allowRetakes:true,cutPlan:true,candidates:[],cues,frames:[{cue:0,image:asImage(jpg)}],
+    assets:[video,{label:'До',image:asImage(jpg)},{label:'После',image:asImage(jpg)}],
+    clock:cues.map((_,i)=>[i*2300,i*2300+2200])};
+  const appearance={size:7,y:70,font:'Inter',textColor:'#ffffff',accentColor:'#ffffaa',animation:'words',background:'none'};
+  const first={asset:0,cue:1,offsetMs:17600,holdMs:2400,phrase:'стиль'};
+  const second={asset:0,cue:2,offsetMs:20700,holdMs:2100,phrase:'цвет'};
+  const answer={cuts:[],appearance,camera:[],pairs:[],scenes:[],retakes:[],emphasis:[],corrections:[],graphics:[],illustrations:[],
+    placements:[first,second,second,{asset:1,cue:4,offsetMs:999,phrase:'XX'},{asset:2,cue:5},{asset:8,cue:1},{asset:0,cue:6}]};
+  state.response=()=>Response.json({model,choices:[{message:{parsed:answer}}]});
+  for (const bad of [{assets:[{...video,framesMs:[5,4]}]},{assets:[{...video,framesMs:[40001]}]},
+      {reference:'x'.repeat(401)},{glossary:['\n']},{autoMedia:'true'},{brief:'a'.repeat(6001)}]) {
+    assert.equal((await state.plan({...input,...bad})).code,400);
+  }
+  assert.equal(state.calls.length,0);
+  const r=await state.plan(input);
+  assert.equal(r.code,200);
+  assert.deepEqual(r.data.placements,[first,second,{asset:1,cue:4},{asset:2,cue:5}]);
+  const payload=state.calls[0];
+  const choices=payload.response_format.json_schema.schema;
+  assert.ok(choices.required.includes('placements') && choices.required.includes('graphics'));
+  const [message]=payload.messages[1].content;
+  const data=JSON.parse(message.text);
+  assert.equal(data.brief,input.brief);
+  assert.deepEqual(data.materials[0].framesMs,video.framesMs);
+  assert.equal(payload.messages[1].content.filter(p=>p.type==='image_url').length,4);
+  assert.doesNotMatch(JSON.stringify(payload),/PERSONAL/);
+  const clean=await state.plan({...input,graphics:false,assets:[],brief:'Только субтитры'});
+  assert.equal(clean.code,200);
+  assert.deepEqual(clean.data.placements,[]);
+});

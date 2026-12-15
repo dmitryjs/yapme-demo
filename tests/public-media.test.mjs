@@ -102,3 +102,57 @@ test('Wrong MIME, HTTP errors, interrupted and oversized streams leave the frame
     ()=>{throw Error('Timeout');},
   ]) assert.equal(await fixture.findPublicImage('laptop'),undefined);
 });
+
+test('Search is grounded in spoken nouns and local modifiers, excluding names and private inputs',async t=>{
+  const {publicSubjectsFor}=await import('../lib/public-media.mjs');
+  const input={cues:['Он сел в красную','машину около частного адреса PRIVATE','Недавно синяя сумка','А потом синяя машина'],brief:'чёрный кот'};
+  const choices=publicSubjectsFor(input);
+  assert.ok(choices.includes('red car') && choices.includes('blue car'));
+  assert.ok(!choices.includes('cat') && !choices.includes('black cat'));
+  assert.doesNotMatch(choices.join(' '),/PRIVATE|около|red suitcase|blue suitcase/);
+  const p=metadata();
+  const file='Red_car_(Unsplash).jpg';
+  Object.assign(p,{ns:6,pageid:333333,title:'File:'+file.replaceAll('_',' ')});
+  p.imageinfo[0].thumburl=path.replaceAll('Home-office-336377.jpg',file);
+  const urls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    urls.push(url);
+    return url===p.imageinfo[0].thumburl ? asImage() : info(p);
+  });
+  for (const [subject,line] of [
+    ['blue car','красная машина'],['red car','красный свет и машина'],['blue car','синяя стиральная машина'],
+    ['car','машина времени'],['library','Моя библиотека материалов'],['red cat GIF','красный кот'],
+    ['PRIVATE car','PRIVATE car'],['great','great'],['https://example.test/','https://example.test/']
+  ]) assert.equal(await findPublicImage(subject,line,{search:true}),undefined);
+  assert.deepEqual(urls,[]);
+  const result=await findPublicImage('red car',input.cues.join(' '),{search:true});
+  assert.equal(result?.url,'https://commons.wikimedia.org/wiki/File:'+file);
+  assert.equal(new URL(urls[0]).searchParams.get('gsrsearch'),'intitle:"red car" incategory:Images_from_Unsplash');
+  assert.doesNotMatch(decodeURIComponent(urls.join(' ')),/PRIVATE|около|синяя/u);
+});
+
+test('Commons animations require both the pinned original and a current commercial-use grant',async t=>{
+  const data=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7','base64');
+  const pinned=source.replace('4kdpyLaeluWrBxT7IWuwRyJII1fT+8GCwM8DijJAMdQ=',createHash('sha256').update(data).digest('base64'));
+  const api=await import('data:text/javascript;base64,'+Buffer.from(pinned).toString('base64'));
+  const page=metadata();
+  const original='https://upload.wikimedia.org/wikipedia/commons/1/14/Gears_animation.gif';
+  Object.assign(page,{pageid:186772,title:'File:Gears animation.gif',ns:6});
+  const image=page.imageinfo[0];
+  Object.assign(image,{url:original+'?drop=1',mime:'image/gif'});
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    calls.push(url);
+    return url===original ? new Response(data,{headers:{'Content-Type':'image/gif'}}) : info(page);
+  });
+  const get=()=>api.findPublicImage('gears GIF','Шестерёнки проекта PRIVATE',{search:true});
+  assert.equal((await get())?.src,'data:image/gif;base64,'+data.toString('base64'));
+  assert.equal(calls[1],original);
+  assert.equal(await findPublicImage('gears GIF','Шестерёнки'),undefined);
+  image.url=original.replace('upload.wikimedia.org','example.invalid');
+  assert.equal(await get(),undefined);
+  image.url=original; image.extmetadata.Restrictions.value='personality';
+  assert.equal(await get(),undefined);
+  assert.equal(calls.length,6);
+  assert.doesNotMatch(calls.join(' '),/PRIVATE|drop=1|example.invalid/);
+});

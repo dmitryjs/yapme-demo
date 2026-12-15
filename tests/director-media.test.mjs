@@ -152,3 +152,47 @@ test('No literal stock for a team name, occupied comparison, or unsolicited open
     publicImageSubjects,async subject=>{calls.push(subject);return {subject}});
   assert.deepEqual(calls,[]);
 });
+
+test('A requested GIF is not replaced by a photo, consumes a free cue and respects off switches',async()=>{
+  const {publicSubjectsFor}=await import('../lib/public-media.mjs');
+  const input={...auto,cues:['Собеседование','Напомню про таймер','И наш котик','Тут шестерёнки'],brief:'Найди в интернете гифку кота'};
+  const choices=publicSubjectsFor(input);
+  const run=async(brief,extra={})=>{
+    const state={illustrations:[{cue:0,subject:'job interview'},{cue:2,subject:'cat'},{cue:1,subject:'clock GIF'}],...extra};
+    await illustrate(state,{...input,brief},choices,async subject=>({subject}));
+    return state.pictures;
+  };
+  assert.deepEqual(await run(input.brief),[{cue:2,subject:'cat GIF',wordIndex:2}]);
+  assert.deepEqual(await run(input.brief,{graphics:[{cue:1,through:3}]}),[]);
+  assert.equal(await run(input.brief+'. Без GIF'),undefined);
+  assert.equal(await run(input.brief+'. Только мои материалы'),undefined);
+  assert.deepEqual(await run('Найди в интернете GIF'),[{cue:1,subject:'clock GIF',wordIndex:2}]);
+  assert.deepEqual(await run('Найди в интернете фото кота'),[{cue:2,subject:'cat',wordIndex:2}]);
+});
+
+test('First mention of the exact subject supplies the word onset after a caption split',async()=>{
+  const {publicSubjectsFor}=await import('../lib/public-media.mjs');
+  const input={...auto,cues:['Дальше видна красная','машина у перекрёстка']};
+  const state={illustrations:[{cue:0,subject:'red car'}]};
+  await illustrate(state,input,publicSubjectsFor(input),async subject=>({subject}));
+  assert.deepEqual(state.pictures,[{cue:0,wordIndex:2,subject:'red car'}]);
+});
+
+test('An explicit external-media anchor can illustrate a metaphor without camera, transcript or briefing leakage',async()=>{
+  const {publicSubjectsFor}=await import('../lib/public-media.mjs');
+  const input={...auto,cues:['Сейчас говорю про выходные','и отдых','Вот котик'],clock:[[0,2400],[2450,3000],[4200,5000]]};
+  const calls=[];
+  const run=async(brief,extra={})=>{
+    const state={illustrations:[{cue:2,subject:'cat'}],...extra};
+    await illustrate(state,{...input,brief},publicSubjectsFor(input),async subject=>{calls.push(subject);return {subject}});
+    return state.pictures;
+  };
+  const brief='Найди в интернете гифку кота на фразе «выходные и отдых»';
+  assert.deepEqual(await run(brief),[{cue:0,subject:'cat GIF',wordIndex:3}]);
+  assert.deepEqual(await run('На слове «про» найди в интернете фото красной машины'),[{cue:0,subject:'red car',wordIndex:2}]);
+  assert.deepEqual(await run(brief,{placements:[{asset:0,cue:0}]}),[]);
+  assert.deepEqual(await run(brief.replace('выходные','новости')),[]);
+  assert.deepEqual(await run(brief.replace('в интернете','')),[]);
+  assert.equal(await run(brief+'. Не используй внешние материалы'),undefined);
+  assert.deepEqual(calls,['cat GIF','red car']);
+});
