@@ -20530,7 +20530,7 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..0865225 100644
+index 7d7b963..a1bfdba 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,54 @@
@@ -20702,7 +20702,7 @@ index 7d7b963..0865225 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +363,288 @@ function App() {
+@@ -280,31 +363,294 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -20785,11 +20785,18 @@ index 7d7b963..0865225 100644
 +  const [overrides, setOverrides] = useState<Partial<Rules>>({});
 +  const [previous, setPrevious] = useState<{project:Project; movie:Movie|null; note:string}>();
 +  const planModels = availableModels?.planModels ?? [];
-+  const [direct,setDirect] = useState(false);
++  const [directChoice,setDirect] = useState<boolean>();
++  const [refining, setRefining] = useState(false);
 +  const [directRetry,setDirectRetry] = useState<{input:AstraInput; speech:Recognition}>();
 +  const [directIssue,setDirectIssue] = useState("");
 +  const directReady = chat && !!availableModels?.plan && planModels.includes(ASTRA_MODEL) &&
 +    !!pending?.file && !pending.remote && !pending.demo && pending.mode!=="trial";
++  // The solo pilot starts new uploads in the dedicated director. Keep the
++  // brief if the user started writing or picking files during the status call.
++  const direct = directChoice ?? (directReady && !!availableModels?.soloTest && !refining);
++  function keepBrief() {
++    if (checkingModels && directChoice===undefined) setDirect(false);
++  }
 +  const model = direct ? (directReady ? ASTRA_MODEL : "") : chat ? projectModel(availableModels,planModel,preferredModel) : "";
 +  const requestedModel = planModel ?? (availableModels?.soloTest ? preferredModel : undefined);
 +  const missingModel = !checkingModels && !!requestedModel && !model;
@@ -20803,7 +20810,7 @@ index 7d7b963..0865225 100644
 +  const montageStyle = direct ? "clean" : template;
 +  const mode = chat ? "chat" : "template";
 +  function resetDirect() {
-+    setDirect(false);
++    setDirect(undefined);
 +    setDirectRetry(undefined);
 +    setDirectIssue("");
 +  }
@@ -20842,7 +20849,6 @@ index 7d7b963..0865225 100644
 +      if (next[key] !== rules[key]) diff[key] = next[key];
 +    setOverrides({...overrides,...diff});
 +  }
-+  const [refining, setRefining] = useState(false);
 +  const [format, setFormat] = useState(defaultExport);
 +  const [tuning, setTuning] = useState(() => readPreferences());
 +  const personal = useMemo(() => tunedBook(book,tuning), [book,tuning]);
@@ -20997,7 +21003,7 @@ index 7d7b963..0865225 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +652,18 @@ function App() {
+@@ -312,16 +658,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -21018,7 +21024,7 @@ index 7d7b963..0865225 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +673,12 @@ function App() {
+@@ -331,11 +679,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -21032,7 +21038,7 @@ index 7d7b963..0865225 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +693,10 @@ function App() {
+@@ -350,9 +699,10 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -21046,7 +21052,7 @@ index 7d7b963..0865225 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +713,28 @@ function App() {
+@@ -369,8 +719,28 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -21075,7 +21081,7 @@ index 7d7b963..0865225 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +756,31 @@ function App() {
+@@ -392,35 +762,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -21128,7 +21134,7 @@ index 7d7b963..0865225 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +796,471 @@ function App() {
+@@ -436,102 +802,471 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -21163,13 +21169,15 @@ index 7d7b963..0865225 100644
      } finally {
 -      setBusy(false);
 +      if (localRun.current === controller) { localRun.current = null; setBusy(false); }
-+    }
-+  }
+     }
+   }
+-  async function apply() {
+-    if (!pending || busy) return;
 +  async function approve(p:Project) {
 +    if (busy || localRun.current) return;
 +    const controller = new AbortController();
 +    localRun.current = controller;
-+    setBusy(true);
+     setBusy(true);
 +    if (stage==="board") track("draft_confirm",mode);
 +    // The diagnostic on the board relates to planning, not the MP4 export.
 +    say("");
@@ -21250,7 +21258,7 @@ index 7d7b963..0865225 100644
 +    setDraft(restored.draft);
 +    setOverrides(restored.overrides);
 +    if (board?.key !== restored.key) setTarget(undefined);
-+    say("");
+     say("");
 +  }
 +
 +  function sendCorrection(remember=false) {
@@ -21282,15 +21290,13 @@ index 7d7b963..0865225 100644
 +      reviseFrame(edit,shot,single[2]);
 +      setCorrection("");
 +      return;
-     }
++    }
 +    if (!model && needsWebImages(command))
 +      return say("Для поиска картинок вернись к настройкам и выбери облачную модель");
 +    if (!model && !supportedLocally(command))
 +      return say("На устройстве можно изменить паузы, зум, вставки и субтитры. Попробуй «Сделай текст крупнее»");
 +    void apply({command});
-   }
--  async function apply() {
--    if (!pending || busy) return;
++  }
 +
 +  async function apply(options:{command?:string; retry?:boolean}={}) {
 +    const {command,retry} = options;
@@ -21318,8 +21324,8 @@ index 7d7b963..0865225 100644
 +    if ((refining || command) && chat) track("chat_revision",mode);
 +    setPreparingFrames(false);
 +    setStep(retry ? "Обновляем план…" : command ? "Вносим правки…" : "Готовим монтаж…");
-     setBusy(true);
-     say("");
++    setBusy(true);
++    say("");
 +    const controller = new AbortController();
 +    localRun.current = controller;
 +    let notice = "";
@@ -21653,7 +21659,7 @@ index 7d7b963..0865225 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1276,30 @@ function App() {
+@@ -547,14 +1282,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -21686,7 +21692,7 @@ index 7d7b963..0865225 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1307,11 @@ function App() {
+@@ -562,10 +1313,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -21699,7 +21705,7 @@ index 7d7b963..0865225 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1321,29 @@ function App() {
+@@ -575,21 +1327,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -21733,7 +21739,7 @@ index 7d7b963..0865225 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1352,89 @@ function App() {
+@@ -598,29 +1358,89 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -21836,7 +21842,7 @@ index 7d7b963..0865225 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1454,16 @@ function App() {
+@@ -640,13 +1460,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -21854,7 +21860,7 @@ index 7d7b963..0865225 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1474,29 @@ function App() {
+@@ -657,13 +1480,29 @@ function App() {
              {message} ×
            </button>
          )}
@@ -21886,7 +21892,7 @@ index 7d7b963..0865225 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1530,121 @@ function App() {
+@@ -697,94 +1536,123 @@ function App() {
              </button>
            ))}
          start={start}
@@ -21968,7 +21974,9 @@ index 7d7b963..0865225 100644
 -              </>
 -            )
 -          )}
-+      <main key={stage} className="ms-studio mp-flow">
++      <main onPointerDownCapture={stage==="settings" ? keepBrief : undefined}
++      onInputCapture={stage==="settings" ? keepBrief : undefined}
++      onKeyDownCapture={stage==="settings" ? keepBrief : undefined} key={stage} className="ms-studio mp-flow">
 +      <FlowBack disabled={busy} cancel={stopTask} back={() => {
 +        if (stage==="board") {
 +          // A saved look or word is a default for future projects. Returning
@@ -31427,10 +31435,10 @@ index 0000000..b5349d4
 +});
 diff --git a/frontend/tests/astra-direct.py b/frontend/tests/astra-direct.py
 new file mode 100644
-index 0000000..5da55b2
+index 0000000..d0a3dc8
 --- /dev/null
 +++ b/frontend/tests/astra-direct.py
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,286 @@
 +"""Mobile Astra-only upload → failed plan → explicit retry → draft → MP4.
 +
 +python tests/astra-direct.py http://127.0.0.1:8080/ [chromium|webkit] [plan.json] [chart.mp4] [result.mp4]
@@ -31553,6 +31561,10 @@ index 0000000..5da55b2
 +
 +    tap("Загрузить ролик")
 +    page.get_by_label("Видеофайл", exact=True).set_input_files(source)
++    expect(page.get_by_role("button", name="Только Astra", exact=True)).to_have_attribute("aria-pressed", "true", timeout=15000)
++    expect(page.locator("#yc-request")).to_be_hidden()
++    assert not calls, calls
++    tap("По заданию")
 +    model = page.get_by_label("Модель монтажа", exact=True)
 +    expect(model).to_have_value(PRIOR)
 +    expect(page.locator(".ys-style summary")).to_contain_text("Включён")
@@ -31577,7 +31589,7 @@ index 0000000..5da55b2
 +    assert not any(request.get(k) for k in ("brief", "glossary", "visualStyle", "assets", "autoMedia", "retry"))
 +    assert request["cues"] == [t for _, _, t in CUES], request["cues"]
 +    assert len(request["clock"]) == len(CUES)
-+    assert 1 <= len(request["frames"]) <= 6
++    assert request["editorial"] and 1 <= len(request["frames"]) <= 16
 +    assert all(f["image"].startswith("data:image/jpeg;base64,") for f in request["frames"])
 +    print("Cues", request["clock"], request["candidates"], flush=True)
 +    tap("Повторить в Astra")
@@ -33243,10 +33255,10 @@ index 0000000..7bc46f7
 +});
 diff --git a/frontend/tests/director-chat.py b/frontend/tests/director-chat.py
 new file mode 100644
-index 0000000..8e00e5d
+index 0000000..e1f3ea0
 --- /dev/null
 +++ b/frontend/tests/director-chat.py
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,172 @@
 +"""Check the automatic solo plan, timed assets, non-default style and chat revision on a mobile viewport.
 +Usage: python tests/director-chat.py <local URL> <Russian speech file> [chromium|webkit]
 +All AI requests are intercepted. No external traffic or provider credentials.
@@ -33335,6 +33347,10 @@ index 0000000..8e00e5d
 +
 +    tap("Загрузить ролик")
 +    page.get_by_label("Видеофайл", exact=True).set_input_files(source)
++    expect(page.get_by_role("button", name="Только Astra", exact=True)).to_have_attribute("aria-pressed", "true", timeout=15000)
++    expect(page.locator("#yc-request")).to_be_hidden()
++    assert not calls, calls
++    tap("По заданию")
 +    expect(page.get_by_label("Модель монтажа", exact=True)).to_have_value(models[0])
 +    page.locator("#yc-request").fill(prompt)
 +
