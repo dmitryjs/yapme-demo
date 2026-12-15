@@ -84,7 +84,8 @@ test('Local-only video, bounded provider data, validated output, attempt quota',
   assert.equal(calls[0].key,'Bearer fixture');
   assert.equal(calls[0].url,'https://polza.ai/api/v1/audio/transcriptions');
   assert.doesNotMatch(JSON.stringify(calls[0].body),/private|signature|secret/);
-  assert.equal((await call('asr',speech)).code,429);
+  assert.deepEqual((await call('asr',speech)).data,output.data);
+  assert.equal(calls.length,1);
   result=grade;
   const color=await call('grade',{stats:{...stats,face:12,extra:'private'}});
   assert.deepEqual(color.data.adjustments,grade);
@@ -424,8 +425,11 @@ test('Scribe and Whisper word formats, bounded synchronization and no repeat ASR
   assert.equal(result.code,200);
   assert.equal(result.data.words.length,3);
   assert.equal(result.data.words[1].start,.7);
-  assert.equal(state.calls[0].timestamps_granularity,'word');
-  assert.deepEqual((await state.asr(3400)).data,{error:'repeat'});
+  assert.equal(state.calls[0].model,'elevenlabs/speech-to-text');
+  assert.equal(state.calls[0].response_format,'verbose_json');
+  assert.ok(!('timestamps_granularity' in state.calls[0]));
+  assert.deepEqual((await state.asr(3400)).data,result.data);
+  assert.equal(state.calls.length,1);
   process.env.POLZA_ASR_MODEL='openai/whisper-1';
   state.response=()=>Response.json({segments:[{words:[{word:'Раз',start:.03,end:.4}]}]});
   assert.equal((await state.asr(3400)).data.words[0].text,'Раз');
@@ -772,4 +776,15 @@ test('Astra v2 routes user instructions, style and timed footage together with g
   const clean=await state.plan({...input,graphics:false,assets:[],brief:'Только субтитры'});
   assert.equal(clean.code,200);
   assert.deepEqual(clean.data.placements,[]);
+});
+
+test('Legacy Scribe setting requests word timecodes once through the tested verbose endpoint',async t=>{
+  const state=fixture(t,1146);
+  process.env.POLZA_ASR_MODEL='elevenlabs/scribe-v2';
+  state.response=()=>Response.json({text:'Пример',words:[{text:'Пример',start:0.11,end:0.52}]});
+  const result=await state.asr(3400);
+  assert.equal(result.data.words[0].start,0.11);
+  assert.equal(result.data.model,'elevenlabs/speech-to-text');
+  assert.equal(state.calls[0].response_format,'verbose_json');
+  assert.equal(state.calls.length,1);
 });

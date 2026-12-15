@@ -73,7 +73,10 @@ function models(tier) {
   const pick = (stage, defaultModel) =>
     (process.env['POLZA_'+tier.toUpperCase()+'_'+stage+'_MODEL']
       ?? process.env['POLZA_'+stage+'_MODEL'] ?? defaultModel).trim();
-  const asr = pick('ASR','elevenlabs/scribe-v2');
+  // The catalog ID previously returned plain text even with word flags.
+  // Route old installations to the tested transcription endpoint alias.
+  const speechModel = pick('ASR','elevenlabs/speech-to-text');
+  const asr = speechModel==='elevenlabs/scribe-v2' ? 'elevenlabs/speech-to-text' : speechModel;
   const grade = pick('GRADE',fallback);
   // A legacy custom planning model was configured for the original Max
   // pilot. Do not silently grant Plus access to it when tiers are enabled.
@@ -81,7 +84,7 @@ function models(tier) {
     ? (process.env.POLZA_PLUS_PLAN_MODEL ?? (process.env.POLZA_PLAN_MODEL?.trim() === '' ? '' : fallback)).trim()
     : pick('PLAN',fallback);
   const chat = m => /^[A-Za-z0-9_.-]{1,24}\/[A-Za-z0-9_.-]{1,65}$/.test(m) ? m : '';
-  return { asr:['elevenlabs/scribe-v2','openai/whisper-1'].includes(asr) ? asr : '', grade:chat(grade), plan:chat(plan) };
+  return { asr:['elevenlabs/speech-to-text','openai/whisper-1'].includes(asr) ? asr : '', grade:chat(grade), plan:chat(plan) };
 }
 
 function planOptions(tier, supported) {
@@ -391,7 +394,7 @@ function prepare(action, model, input) {
     const prompt = process.env.POLZA_GLOSSARY?.trim().slice(0,512);
     const options = model === 'openai/whisper-1' ?
       { response_format:'verbose_json',timestamp_granularities:['word'], ...(prompt ? {prompt} : {}) }
-      : { timestamps_granularity:'word',tag_audio_events:false,diarize:false };
+      : { response_format:'verbose_json' };
     return {path:'audio/transcriptions', body:{model,language:'ru',file:'data:audio/mp3;base64,'+audio, ...options}};
   }
 
@@ -901,11 +904,16 @@ export default async function handler(req,res) {
     if (action==='plan' && !input.astraOnly) await illustrate(output,input,publicSubjectsFor(input),findPublicImage);
     if (output.editorial) await illustrate(output,input.sceneVersion===2 ? input : {...input,autoMedia:true,brief:''},publicSubjectsFor(input),findPublicImage);
     if (action==='plan' && input.cutPlan) console.info(JSON.stringify({
-      event:'director', direct:input.astraOnly===true, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
+      event:'director', version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
+      costRub:Number.isFinite(result.usage?.cost_rub) ? result.usage.cost_rub : undefined,
+      materials:input.assets?.length??0, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
       graphics:output.graphics?.length??0, shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
       retakes:output.retakes?.length??0, pictures:output.pictures?.length??0, inserts:output.placements?.length??0,
     }));
-    if (action === 'plan' || action === 'grade') {
+    // Re-uploading exactly the same audio for another cut needs the same
+    // transcript. Reuse the encrypted output instead of failing with 429
+    // and forcing the device to run a second, lower-quality transcription.
+    if (action === 'plan' || action === 'grade' || action === 'asr') {
       if (revisions.size>=32) revisions.delete(revisions.keys().next().value);
       revisions.set(requestId,pack(output,body,requestId));
     }
@@ -918,5 +926,3 @@ export default async function handler(req,res) {
     return fail(failure.code==='provider_timeout' ? 504 : 502,failure.code,attempt.retryable);
   }
 }
-
-export {prepare,invoke,decode};
