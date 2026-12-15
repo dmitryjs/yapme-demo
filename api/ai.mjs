@@ -3,6 +3,7 @@
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { verifyTelegram } from '../lib/telegram.mjs';
 
+import { editorialSchema, editNotes, readGraphics } from '../lib/editorial.mjs';
 import { directorPrompt, readScenes, readCutPlan, illustrate, requestsMedia } from '../lib/director.mjs';
 import { publicImageSubjects, findPublicImage } from '../lib/public-media.mjs';
 
@@ -201,6 +202,7 @@ const faceAnimations = ['words','solo','karaoke','rise','pop'];
 const backings = ['none','box','pill'];
 function directRequest(model,input) {
   const {cues,clock,frames,candidates}=input;
+  const editorial=input.editorial===true;
   if (model!==planDefaults.max || model!==input.model || input.director!==true || input.cutPlan!==true ||
       input.allowRetakes!==true || input.style!==undefined || input.brief || input.autoMedia ||
       input.glossary!==undefined || input.assets!==undefined || input.visualStyle!==undefined)
@@ -223,6 +225,7 @@ function directRequest(model,input) {
   const label=objectSchema({cue:item,text:str});
   const zone=choice(['top','lower']);
   const schema=objectSchema({
+    ...(editorial ? editorialSchema(list,choice,publicImageSubjects) : {}),
     cuts:{type:'array',items:item},
     retakes:list({cue:item,through:item,repeat:item}),
     appearance:objectSchema({font:choice(faceFonts),size:{type:'number'},y:item,
@@ -238,18 +241,21 @@ speech: [номер реплики, начало мс, конец мс, текс
 В appearance придумай типографику субтитров для этих кадров. size 5–10 процентов ширины, y 58–78 процентов высоты, textColor и accentColor в #RRGGBB, с хорошим контрастом. still статично, words нарастают слова, solo одно слово, karaoke подсветка, rise подъём, pop пружина всей фразы. В emphasis задай другой ритм и акцентный цвет на коротких смысловых отрезках.
 Выстрой визуальные события по всему рассказу. В camera выбирай смену крупности по речи, с учётом лица и жестов, на непересекающихся отрезках от 0.5 до 8 с. punch склейка на крупный план, push плавный наезд, release отъезд, zoom целое 3–20 процентов. От 8 с нужен хотя бы один уместный ход камеры или отдельная графическая сцена. Не ограничивайся субтитрами.
 В scenes и pairs используй дословные соседние слова, cue первого слова, свободную зону top или lower. Сохраняй отрицания и единицы. В scenes до 12 врезок: thesis сильная фраза 2–7 слов без цифр, term термин, series рубрика, step инструкция, question вопрос, fact число с единицей, list отдельные 2–4 элемента одного перечисления подряд. Для сравнения или развития мысли в pairs выбери две надписи с расстоянием 0.6–6 с, до четырёх слов и 22 символов каждая. Не дублируй их в scenes. В corrections только очевидные ошибки распознавания одного созвучного слова, без изменения смысла, чисел и имён. Где нет решений, верни [].`;
-  const plan=chat(model,prompt,data,schema,clock.at(-1)[1]>120000 ? 6144 : 3200);
+  const duration=clock.at(-1)[1];
+  const directions=editorial ? prompt.replace("От 8 с нужен хотя бы один уместный ход камеры или отдельная графическая сцена. ","")
+    +"\n"+editNotes(duration,cues.length) : prompt;
+  const plan=chat(model,directions,data,schema,editorial ? (duration>120000 ? 10000 : 5400) : duration>120000 ? 6144 : 3200);
   // A single short request. Do not retry on a different model or mix in
   // another creative pass while waiting for the result.
   plan.body.provider={only:['openai'],allow_fallbacks:false};
   const user=plan.body.messages[1];
   const parts=[{type:'text',text:user.content}];
   try {
-    valid(Array.isArray(frames) && between(frames.length,1,6));
+    valid(Array.isArray(frames) && between(frames.length,1,editorial ? 16 : 6));
     let bytes=0,last=-1;
     for (const {cue,image} of frames) {
       valid(Number.isInteger(cue) && cue>last && !!cues[cue] &&
-        typeof image==='string' && (bytes+=image.length)<=150000);
+        typeof image==='string' && (bytes+=image.length)<=(editorial ? 400000 : 150000));
       parts.push({type:'text',text:'Исходный кадр в середине реплики '+cue},
         {type:'image_url',image_url:{url:thumbnail(image)}});
       last=cue;
@@ -278,7 +284,19 @@ function readDirect(input,model,result,data) {
     }),
     ...readCutPlan(input,data),scenes:readScenes(input,data.scenes),
     corrections:proofread(input,data.corrections)};
-  if (input.clock.at(-1)[1]>=8000 && !output.camera?.length && !output.scenes?.length && !output.pairs?.length)
+  if (input.editorial===true) {
+    output.editorial=true;
+    output.graphics=readGraphics(input,data.graphics);
+    output.illustrations=(Array.isArray(data.illustrations) ? data.illustrations : []).filter(row=>
+      Number.isInteger(row?.cue) && !!input.cues[row.cue] && publicImageSubjects.includes(row.subject) &&
+      !output.graphics.some(g=>row.cue>=g.cue && row.cue<=g.through)).slice(0,2);
+    // A long story with just a punch-in should never be billed as a finished edit.
+    const ms=input.clock.at(-1)[1]-input.clock[0][0];
+    const visual=output.graphics.length+output.pairs.length+output.scenes.length;
+    if (ms>=12000 && input.cues.length>=5 && (!visual || visual+output.camera.length<3))
+      throw new Failure('plan_thin');
+  }
+  if (input.clock.at(-1)[1]>=8000 && !output.graphics?.length && !output.camera?.length && !output.scenes?.length && !output.pairs?.length)
     throw new Failure('plan_empty');
   return output;
 }
@@ -813,9 +831,10 @@ export default async function handler(req,res) {
     const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true);
     const output = decode(action,model,input,result);
     if (action==='plan' && !input.astraOnly) await illustrate(output,input,publicImageSubjects,findPublicImage);
+    if (output.editorial) await illustrate(output,{...input,autoMedia:true,brief:''},publicImageSubjects,findPublicImage);
     if (action==='plan' && input.cutPlan) console.info(JSON.stringify({
       event:'director', direct:input.astraOnly===true, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
-      shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
+      graphics:output.graphics?.length??0, shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
       retakes:output.retakes?.length??0, pictures:output.pictures?.length??0, inserts:output.placements?.length??0,
     }));
     if (action === 'plan' || action === 'grade') {
@@ -831,3 +850,5 @@ export default async function handler(req,res) {
     return fail(failure.code==='provider_timeout' ? 504 : 502,failure.code,attempt.retryable);
   }
 }
+
+export {prepare, invoke, decode};

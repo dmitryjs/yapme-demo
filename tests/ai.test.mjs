@@ -12,6 +12,7 @@ const telegram = readFileSync(new URL('../lib/telegram.mjs',import.meta.url),'ut
 const moduleURL = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 const ai = readFileSync(new URL('../api/ai.mjs',import.meta.url),'utf8')
   .replace('../lib/telegram.mjs',moduleURL(telegram))
+  .replace('../lib/editorial.mjs',new URL('../lib/editorial.mjs',import.meta.url).href)
   .replace('../lib/director.mjs',new URL('../lib/director.mjs',import.meta.url).href)
   .replace('../lib/public-media.mjs',new URL('../lib/public-media.mjs',import.meta.url).href);
 const {default:handler} = await import(moduleURL(ai));
