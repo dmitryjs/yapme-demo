@@ -14618,26 +14618,51 @@ index 0000000..33f94a2
 +</svg>
 diff --git a/frontend/src/studio/astra-beats.ts b/frontend/src/studio/astra-beats.ts
 new file mode 100644
-index 0000000..6fee8c7
+index 0000000..26c88f7
 --- /dev/null
 +++ b/frontend/src/studio/astra-beats.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,123 @@
 +import type { Word } from "./auto-edit";
 +import { wordTimeline } from "./caption-motion";
 +import { layerRange, sequence, type Layer } from "./layers";
 +
 +const key=(s:string)=>s.toLowerCase().replaceAll("ё","е").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");
 +const stop=/^(и|или|в|во|к|на|для|с|со|это|у|я|мы|что|как|тут|вот|не|ни|по|а|но|за|без|от|до|свой|себя|его|она|они|он|их|был[оаи]?|the|of|as|to|is|an|in|a)$/u;
-+const numerals:Record<string,string>={ноль:"0",нуль:"0",одна:"1",один:"1",две:"2",два:"2",три:"3",четыре:"4",пять:"5",шесть:"6",семь:"7",восемь:"8",девять:"9",десять:"10",zero:"0"};
-+const normalized=(w:string)=>Object.hasOwn(numerals,w) ? numerals[w] : w;
-+function quantity(tokens:string[],index:number) {
-+  const part=normalized(tokens[index]);
-+  if(!/^\d+(?:[.,]\d+)?$/u.test(part)) return;
-+  const next=tokens[index+1] ?? "";
-+  const n=Number(part.replace(",","."));
-+  if (/^\d{3}$/u.test(next) && !/[.,]/u.test(part)) return Number(part+next);
-+  return n*(/^(тысяч[аиу]?|тыс|k|thousand)$/u.test(next) ? 1e3 :
-+    /^(млн|миллион(?:а|ов)?|million)$/u.test(next) ? 1e6 : 1);
++// Keep word boundaries when an ASR provider spells out a quantity. A scale
++// belongs to its whole number, not to the last word of a compound numeral.
++const small=new Map('ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать'.split(' ').map((s,i)=>[s,i]));
++for (const [k,v] of [['нуль',0],['zero',0],['одна',1],['одну',1],['одно',1],['две',2]] as const) small.set(k,v);
++const tens='двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто'.split(' ');
++const hundreds='сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот'.split(' ');
++
++function quantities(tokens:string[]) {
++  const values:{value:number;start:number;end:number}[]=[];
++  for(let i=0;i<tokens.length;) {
++    const start=i;
++    let n=0;
++    if (/^\d+(?:[.,]\d+)?$/u.test(tokens[i])) {
++      let raw=tokens[i++];
++      while (/^\d+$/u.test(raw) && /^\d{3}$/u.test(tokens[i])) raw+=tokens[i++];
++      n=Number(raw.replace(',','.'));
++    } else {
++      const h=hundreds.indexOf(tokens[i]);
++      if(h>=0) { n=(h+1)*100; i++; }
++      const d=tens.indexOf(tokens[i]);
++      if(d>=0) { n+=(d+2)*10; i++; }
++      const u=small.get(tokens[i]);
++      if(u!==undefined && (!n || u>0 && (d<0 || u<10))) { n+=u; i++; }
++      if(i===start) { i++; continue; }
++    }
++    const scale=tokens[i];
++    if (/^(тысяч[аиу]?|тыс|k|thousand)$/u.test(scale)) { n*=1000; i++; }
++    else if (/^(млн|миллион(?:а|ов)?|million)$/u.test(scale)) { n*=1e6; i++; }
++    values.push({value:n,start,end:i});
++  }
++  return values;
++}
++
++function numbers(line:string) {
++  return quantities(line.split(/\s+/u).map(key));
 +}
 +
 +// Use the corrected caption's words with the unmodified speech time. A cue
@@ -14656,20 +14681,16 @@ index 0000000..6fee8c7
 +// The model can paraphrase. Never guess a number's clock from line length.
 +// Use the first matching content word for prose, or the quantity itself.
 +export function lineBeats(lines:string[],speech:Token[],start:number,end:number) {
-+  const keys=speech.map(w=>w.key);
++  const values=quantities(speech.map(w=>w.key));
 +  let cursor=start;
 +  return lines.map((line,i)=>{
 +    const parts=line.split(/\s+/u).map(key);
-+    const numbers=parts.flatMap((_,j)=>{
-+      const value=quantity(parts,j);
-+      if (value==null || j>0 && /^\d{3}$/u.test(parts[j]) && /^\d+$/u.test(parts[j-1])) return [];
-+      return [value];
-+    });
++    const numbers=quantities(parts);
 +    let target:Token|undefined;
 +    if (numbers.length) {
 +      for (const n of numbers) {
-+        const match=speech.find((t,k)=>t.at>=cursor-.035 && quantity(keys,k)===n);
-+        if (match) target=match;
++        const match=values.find(q=>speech[q.start].at>=cursor-.035 && q.value===n.value);
++        if (match) target=speech[match.start];
 +      }
 +    } else {
 +      const significant=parts.filter(s=>s && !stop.test(s));
@@ -14689,18 +14710,40 @@ index 0000000..6fee8c7
 +// A contrast can straddle the model's last cue. Recognise only an immediately
 +// adjoining explicit transition to zero, never infer an amount from a trend.
 +// Keep the original text editable by appending the exact last spoken token.
-+export function zeroTransition(lines:string[],speech:Token[],after:number) {
-+  if (!lines.length || !/\d/u.test(lines.at(-1)!)) return;
-+  const pos=speech.findIndex(t=>t.at>=after-.035 && /^\d|^(?:два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)$/u.test(t.key));
-+  if (pos<0 || !/^[1-9]/u.test(normalized(speech[pos].key))) return;
-+  let j=pos+1;
-+  while (j<pos+5 && /^(?:\d{3}|тысяч[аиу]?|млн|миллион(?:а|ов)?|рубл(?:ь|я|ей)|евро|доллар(?:а|ов)?|процент(?:а|ов)?|units?|dollars?)$/u.test(speech[j]?.key)) j++;
++const unit=(text?:string)=>{
++  const t=(text ?? "").toLowerCase().replace(/[.,!?…]+$/u,"");
++  if (/(?:доллар(?:а|ов)?|dollars?|\$)$/u.test(t)) return "$";
++  if (/(?:рубл(?:ь|я|ей)|руб|₽)$/u.test(t)) return "₽";
++  if (/(?:евро|€)$/u.test(t)) return "€";
++  if (/(?:процент(?:а|ов)?|%)$/u.test(t)) return "%";
++  return "";
++};
++
++export function zeroTransition(lines:string[],speech:Token[],starts:number[]) {
++  const last=lines.at(-1)!;
++  const explicit=/^(?:(?:а |но )?(?:теперь|сейчас|сегодня|стало|осталось|now|today)\s*[-–—]?\s*)?(?:ноль|нуль|zero|0)(?:\s*(?:доллар(?:а|ов)?|рубл(?:ь|я|ей)|евро|[$₽€]))?$/iu.test(last);
++  const index=lines.length-(explicit ? 2 : 1);
++  if(index<0) return;
++  const before=lines[index], after=starts[index];
++  const old=numbers(before);
++  if(old.length!==1 || old[0].value<=0) return;
++  const q=quantities(speech.map(t=>t.key)).find(t=>speech[t.start].at>=after-.035);
++  if (!q || old[0].value!==q.value || /^(?:минус|не|ни|без)$/u.test(speech[q.start-1]?.key)) return;
++  let j=q.end;
++  const currency=unit(speech[j-1].text) || unit(speech[j]?.text);
++  if (!unit(speech[j-1].text) && currency) j++;
++  if (unit(before)!==currency || !currency && !explicit) return;
 +  if (/^(а|но|and|but)$/u.test(speech[j]?.key)) j++;
-+  if (!/^(сейчас|теперь|сегодня|now|today)$/u.test(speech[j]?.key)) return;
-+  const final=speech[j+1];
++  if (!/^(сейчас|теперь|сегодня|стало|осталось|now|today)$/u.test(speech[j]?.key)) return;
++  j++;
++  if (/^[—–-]$/u.test(speech[j]?.text)) j++;
++  const final=speech[j++];
 +  if (!final || final.at-after>3.5 || !/^(?:ноль|нуль|0|zero)$/u.test(final.key)) return;
-+  if (speech[j+2] && !/[.!?…]$/u.test(final.text) && speech[j+2].at-final.end<.5) return;
-+  return final;
++  const suffix=unit(final.text) || unit(speech[j]?.text);
++  if (suffix && suffix!==currency || explicit && unit(last) && unit(last)!==currency) return;
++  if (suffix && !unit(final.text)) j++;
++  if (speech[j] && !/[.!?…]$/u.test(speech[j-1].text)) return;
++  return {at:final.at,text:final.text,explicit};
 +}
 diff --git a/frontend/src/studio/astra-caption-flow.ts b/frontend/src/studio/astra-caption-flow.ts
 new file mode 100644
@@ -14950,10 +14993,10 @@ index 0000000..f57e5db
 +}
 diff --git a/frontend/src/studio/astra-graphics.ts b/frontend/src/studio/astra-graphics.ts
 new file mode 100644
-index 0000000..590c410
+index 0000000..586ac61
 --- /dev/null
 +++ b/frontend/src/studio/astra-graphics.ts
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,136 @@
 +import type { Word } from "./auto-edit";
 +import type { AstraVisual } from "./astra-visual";
 +import { speechKeys, lineBeats, zeroTransition } from "./astra-beats";
@@ -15002,14 +15045,17 @@ index 0000000..590c410
 +    const starts=lineBeats(lines,tokens,trigger?.at ?? first[0],last[1]);
 +    const at=starts[0];
 +    const hold=Math.min(4.5,Math.max(1.25,lines.join(" ").length/17));
-+    const zero=["focus","list","stat","timeline"].includes(g.kind) &&
-+      zeroTransition(lines,speech.slice(g.cue,g.through+4).flat(),starts.at(-1)!);
++    const zero=["focus","list","stat","timeline","compare"].includes(g.kind) &&
++      zeroTransition(lines,speech.slice(g.cue,g.through+5).flat(),starts);
 +    let stop=duration;
 +    if (zero) {
 +      // Retain every word in the same editable layer. At the final beat
 +      // the contrasting value replaces the previous states in place.
-+      starts.push(zero.at);
-+      lines.push(displayCopy(zero.text));
++      if (zero.explicit) starts[starts.length-1]=zero.at;
++      else {
++        starts.push(zero.at);
++        lines.push(displayCopy(zero.text));
++      }
 +    } else if (g.kind==="focus" && !/сейчас|теперь|сегодня|now|today/iu.test(lines.join(" "))) {
 +      // A caption can span the spoken switch from past to present.
 +      for (const [j,w] of tokens.entries()) {
@@ -15089,14 +15135,15 @@ index 0000000..590c410
 +}
 diff --git a/frontend/src/studio/astra-only.ts b/frontend/src/studio/astra-only.ts
 new file mode 100644
-index 0000000..821c7cc
+index 0000000..ae82102
 --- /dev/null
 +++ b/frontend/src/studio/astra-only.ts
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,191 @@
 +import { addGraphics, checkEditorial, layoutGraphics, type Graphic } from "./astra-graphics";
 +import { reflowAstraCaptions } from "./astra-caption-flow";
 +import { instructions } from "./chat-plan";
 +import { sceneOptions } from "./scene-project";
++import { astraStyleMode } from "./chat-plan";
 +import { styleCaptions, type PersonalStyle } from "./personal-style";
 +import { placeSceneMaterials, type Placement, type SkippedMaterial, type measureMaterials, placePictures, type PublicPicture } from "./material-placement";
 +import { applyCameraPlan, type CameraBeat } from "./camera-plan";
@@ -15239,7 +15286,22 @@ index 0000000..821c7cc
 +  const fixed=plan.editorial && Array.isArray(plan.graphics)
 +    ? reconcileGraphicSpelling(spelling.edit,spelling.cues,plan.graphics) : spelling;
 +  const override=!!(intent.animation || intent.textScale || intent.textY || intent.textColor || intent.accentColor);
-+  const styled=styleCaptions(fixed.edit,context?.look?.caption ? context.look : override ? {caption:base} : undefined,intent);
++  const mode=context ? astraStyleMode(brief) : "off";
++  const saved=mode!=="off" ? context?.look?.caption : undefined;
++  const full=mode==="full" && !!saved;
++  const custom=saved?.style.font.startsWith("StudioFont") ? saved.style.font : undefined;
++  const chosen=full ? saved : custom ? {...base,style:{...base.style,font:custom}} : base;
++  const styled=styleCaptions(fixed.edit,override || full || custom ? {caption:chosen} : undefined,intent);
++  if(styled!==fixed.edit && !full) {
++    const original=new Map(fixed.cues.map(c=>[c.id,c]));
++    styled.layers=readLayers(styled).map(l=>{
++      const cue=original.get(l.id);
++      if(!cue) return l;
++      const accent=cue.style.color===a.accentColor && a.accentColor!==a.textColor;
++      return {...l,animation:intent.animation ?? cue.animation,style:{...l.style,
++        color:accent ? intent.accentColor ?? cue.style.color : l.style.color}};
++    });
++  }
 +  const style={caption:styled.captionAppearance ?? base};
 +  const direction={textColor:style.caption.style.color,accentColor:graphicAccent,textY:style.caption.pos.y};
 +  const locate=<T extends {cue:number; text:string}>(q:T)=>correctedLocator(q,fresh,fixed.cues);
@@ -15335,10 +15397,11 @@ index 0000000..8230833
 +}
 diff --git a/frontend/src/studio/astra-visual.ts b/frontend/src/studio/astra-visual.ts
 new file mode 100644
-index 0000000..a474fa7
+index 0000000..0d68bcf
 --- /dev/null
 +++ b/frontend/src/studio/astra-visual.ts
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,457 @@
++import {balancedRows} from "./typography";
 +import type { textFrame } from "./caption-motion";
 +import type { Layer } from "./layers";
 +import { sceneEnter } from "./scene-motion";
@@ -15488,6 +15551,7 @@ index 0000000..a474fa7
 +    c.fillStyle = fill;
 +    c.fill();
 +  };
++  if ("letterSpacing" in c) c.letterSpacing="-1.1px";
 +  const font = (size: number, weight: number) =>
 +    (style.italic ? "italic " : "") + (style.bold ? weight : 450) + " " + size +
 +    "px " + JSON.stringify(style.font) + ",sans-serif";
@@ -15535,24 +15599,24 @@ index 0000000..a474fa7
 +    const previous=anchored ? lines[moment-1] : "";
 +    const current=lines[moment];
 +    const label=current.match(/^(.*?)\s*(\d[\d ]*?)\s*(тысяч[аиу]?|миллион(?:а|ов)?)?\s*(доллар(?:а|ов)?|рубл(?:ь|я|ей)|евро|[$₽€])$/iu);
-+    const final=replace && /^(?:ноль|нуль|zero|0)$/iu.test(current);
++    const zero=replace && current.match(/^(.*?)(?:ноль|нуль|zero|0)(?:\s*(?:доллар(?:а|ов)?|рубл(?:ь|я|ей)|евро|[$₽€]))?$/iu);
++    const final=zero && !/[\d+−]/u.test(zero[1]);
 +    const cashUnit=final ? lines[moment-1]?.match(/(доллар(?:а|ов)?|рубл(?:ь|я|ей)|евро|[$₽€])$/iu)?.[0] : undefined;
 +    const unitSymbol=(s:string)=>/доллар/iu.test(s) ? "$" : /руб/iu.test(s) ? "₽" : /евро/iu.test(s) ? "€" : s;
 +    const currency=label?.[4];
 +    const value=label && Number(label[2].replace(/ /gu,""))*(label[3] ? /^тыс/iu.test(label[3]) ? 1e3 : 1e6 : 1);
 +    const showMoney=label && currency && value!=null && Number.isSafeInteger(value) &&
 +      !/[+−.,\d-]/u.test(label[1]);
-+    const heading=showMoney ? label[1].trim() : "";
++    const heading=showMoney ? label[1].trim() : final ? zero[1].trim() : "";
 +    const figure=showMoney ? String(value).replace(/\B(?=(\d{3})+(?!\d))/gu,' ')+" "+unitSymbol(currency) :
 +      final ? "0"+(cashUnit ? " "+unitSymbol(cashUnit) : "") : current;
 +    // Keep an approximation ("минимум") attached. The full string, including
 +    // all contextual words, stays in the editable layer and reflows on edits.
 +    const kicker=heading ? [previous,heading].filter(Boolean).join("  ·  ") : previous;
-+    const wrap=figure.split(/\s+/u);
-+    const pivot=wrap.slice(1).map((_,i)=>i+1).sort((a,b)=>
-+      Math.abs(wrap.slice(0,a).join(" ").length-figure.length/2)-
-+      Math.abs(wrap.slice(0,b).join(" ").length-figure.length/2))[0];
-+    const rows=!showMoney && pivot && figure.length>16 ? [wrap.slice(0,pivot).join(" "),wrap.slice(pivot).join(" ")] : [figure];
++    c.font=font(100,780);
++    const rows=!showMoney && figure.length>16
++      ? balancedRows(figure,Math.max(740,c.measureText(figure).width*.72),s=>c.measureText(s).width,2) ?? [figure]
++      : [figure];
 +    const symbol=!replace && rows.length===1 && figure.length<=12 && !showMoney && symbolFor(figure);
 +    const reserve=symbol ? symbol.two ? 258 : 150 : 0;
 +    const fs=fit(rows,rows.length>1 ? 108 : final ? 270 : showMoney ? 205 : 145,940-reserve,780);
@@ -17367,10 +17431,10 @@ index 0000000..a2124de
 +}
 diff --git a/frontend/src/studio/chat-plan.ts b/frontend/src/studio/chat-plan.ts
 new file mode 100644
-index 0000000..f098da1
+index 0000000..4413695
 --- /dev/null
 +++ b/frontend/src/studio/chat-plan.ts
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,133 @@
 +import { direction, type Brief, type BriefDirection, type Intent } from "./montage-brief";
 +import { selectReference, type ReferenceStyle } from "./reference-style";
 +export { referenceHint } from "./reference-style";
@@ -17400,6 +17464,22 @@ index 0000000..f098da1
 +  const messages = [...turns, input.trim()].filter(Boolean);
 +  const reference = selectReference(sample);
 +  return { text:messages.join(".\n"), materialIds:[], chat:{turns:messages, reference, model:model || undefined} };
++}
++
++// Shared by the request builder and the compositor. An opt-out applies to
++// this project only and survives unrelated revisions in the same chat.
++export function astraStyleMode(brief:Brief):"hint"|"full"|"off" {
++  let mode:"hint"|"full"|"off"="hint";
++  for (const turn of brief.chat?.turns.length ? brief.chat.turns : [brief.text]) {
++    const text=turn.toLowerCase().replaceAll("ё","е").replace(/[«»"“”]/gu,"").replace(/[ \t]+/g," ");
++    for (const line of text.split(/[.,;!?\n]+| (?:но|а) /u)) {
++      if (!/(?:мо[йе][амг]?о?|сохраненн[а-я]*|личн[а-я]*) стил[ьяею]/u.test(line)) continue;
++      if (/без (?:моего|мой|личн|сохраненн)|игнорируй|отключи|выключи|не (?:в|надо|применяй|используй|учитывай|бери|хочу|нужен|ориентируйся на) /u.test(line)) mode="off";
++      else if (/ориентир|отправн|как пример|за основу|подсказк|направлени/u.test(line)) mode="hint";
++      else if (/сохрани|оставь|используй|верни|включи|примени|повтори|не меняй|в моем стиле|строго|точно/u.test(line)) mode="full";
++    }
++  }
++  return mode;
 +}
 +
 +export function instructions(brief: Brief, cloud?: BriefDirection): Intent {
@@ -20019,7 +20099,7 @@ index 0000000..edd77f9
 +  };
 +}
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..47333a1 100644
+index 9b0b1c5..98c4185 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,11 @@
@@ -20173,7 +20253,7 @@ index 9b0b1c5..47333a1 100644
          if (v.paused) pending.push(v.play().catch(() => {}));
        } else v.pause();
      }
-@@ -172,70 +202,180 @@ function linesOf(
+@@ -172,70 +202,185 @@ function linesOf(
    }
    return result;
  }
@@ -20232,6 +20312,7 @@ index 9b0b1c5..47333a1 100644
 +  return [w,h];
 +}
 +
++import {balancedRows,lineRatio} from "./typography";
 +export function drawText(
    ctx: CanvasRenderingContext2D,
    l: Layer,
@@ -20239,6 +20320,7 @@ index 9b0b1c5..47333a1 100644
 -  activeIndex = -1,
 +  frame: ReturnType<typeof textFrame>,
 +  progress = .65,
++  typeset = false,
  ) {
 -  const style = l.style,
 -    fs = (ctx.canvas.width * style.size) / 100;
@@ -20263,6 +20345,7 @@ index 9b0b1c5..47333a1 100644
      JSON.stringify(style.font) +
      ", sans-serif";
 -  const lines = linesOf(ctx, l.text ?? "", Math.max(fs, width - fs * 0.4)),
+-    lineHeight = fs * 1.22;
 +  ctx.font = font(fs);
 +  // Keep the paired lines in separate editable boxes. Measure using the
 +  // loaded typeface and full phrase, so letter reveals never resize a row.
@@ -20272,8 +20355,11 @@ index 9b0b1c5..47333a1 100644
 +  }
 +  const card = l.kind==="text" && l.name.startsWith("Инфографика ");
 +  const padX = card ? .55 : .21;
-+  const lines = linesOf(ctx, frame.text, Math.max(fs, width - fs * padX * 2)),
-     lineHeight = fs * 1.22;
++  if(typeset && "letterSpacing" in ctx) ctx.letterSpacing=(-fs*(style.size >= 8 ? .024 : .014))+"px";
++  const available=Math.max(fs,width-fs*padX*2);
++  const lines=(typeset && !l.paired ? balancedRows(frame.text,available,s=>ctx.measureText(s).width) : undefined)
++      ?? linesOf(ctx,frame.text,available),
++    lineHeight = fs * (typeset ? lineRatio(style.size) : 1.22);
    const boxW =
 -      Math.max(fs, ...lines.map((s) => ctx.measureText(s).width)) + fs * 0.42,
 -    boxH = lineHeight * lines.length + fs * 0.17;
@@ -20395,7 +20481,7 @@ index 9b0b1c5..47333a1 100644
  export function paintScene(
    ctx: CanvasRenderingContext2D,
    p: Project,
-@@ -246,12 +386,29 @@ export function paintScene(
+@@ -246,12 +391,29 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -20430,7 +20516,7 @@ index 9b0b1c5..47333a1 100644
      dw = video.videoWidth * factor,
      dh = video.videoHeight * factor;
    const frame = e.gradePlan
-@@ -260,67 +417,174 @@ export function paintScene(
+@@ -260,67 +422,174 @@ export function paintScene(
    ctx.save();
    ctx.fillStyle = "#101010";
    ctx.fillRect(0, 0, w, h);
@@ -20563,7 +20649,7 @@ index 9b0b1c5..47333a1 100644
 +      shift = frame.shift * w;
 +      angle += frame.angle;
 +      const progress = l.id===editingId ? .65 : unit(((l.anchor ? source : t)-l.start)/Math.max(.001,l.end-l.start));
-+      [bw, bh] = drawText(ctx, l, width, frame, progress);
++      [bw, bh] = drawText(ctx, l, width, frame, progress, !!e.brief?.astraOnly);
 +      bw *= frame.scale;
 +      bh *= frame.scale;
      } else {
@@ -21193,7 +21279,7 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..2317565 100644
+index 7d7b963..3e8cafa 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,60 @@
@@ -21223,7 +21309,7 @@ index 7d7b963..2317565 100644
 +import { parseTimedRevision, reviseMoment, type Moment } from "./storyboard";
 +import { useFlowKeyboard } from "./useFlowKeyboard";
 +import { ChatComposer } from "./ChatComposer";
-+import { chatLimit, makeChat, chatRules, instructions, supportedLocally, needsWebImages, describeModel } from "./chat-plan";
++import { astraStyleMode, chatLimit, makeChat, chatRules, instructions, supportedLocally, needsWebImages, describeModel } from "./chat-plan";
 +import { projectModel, readModel, rememberModel } from "./model-choice";
 +import { Storyboard } from "./Storyboard";
 +import { ProjectMaterials } from "./ProjectMaterials";
@@ -21525,7 +21611,7 @@ index 7d7b963..2317565 100644
 +      allowPlan && !pending?.remote && wantsScenes(montageStyle,brief) && (direct ? "до 16 уменьшенных кадров видео" : "до 6 уменьшенных кадров видео"),
 +      direct && brief.chat?.reference && "параметры референса",
 +      allowPlan && !!brief.text.trim() && "задание", allowPlan && !!glossary.length && "словарь",
-+      allowPlan && !!planStyle(look) && "стиль",
++      allowPlan && (!direct || astraStyleMode(brief)!=="off") && !!planStyle(look) && "стиль",
 +      allowPlan && chat && !!brief.materialIds.length && "миниатюры и подписи вставок",
 +      allowGrade && "замеры цвета",
 +    ].filter(Boolean).join(", ");
@@ -21781,7 +21867,7 @@ index 7d7b963..2317565 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +786,485 @@ function App() {
+@@ -436,102 +786,486 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -22121,6 +22207,7 @@ index 7d7b963..2317565 100644
 +        const {signal}=controller;
 +        const source=prepareAstraSource(p,speech);
 +        const options=sceneOptions(brief);
++        const sceneLook=astraStyleMode(brief)==="off" ? undefined : look;
 +        if (brief.materialIds.length && options.media) {
 +          setStep("Находим действия во вставках…");
 +          materials=resolveMaterials(brief.materialIds,await listVisualMaterials(),false);
@@ -22138,7 +22225,7 @@ index 7d7b963..2317565 100644
 +        signal.throwIfAborted();
 +        const input:AstraInput=prior ?? {candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim()),
 +          context:{brief:brief.text,reference:referenceHint(brief.chat?.reference),assets:assets.length ? assets : undefined,
-+            glossary:glossary.length ? glossary : undefined,visualStyle:planStyle(look),
++            glossary:glossary.length ? glossary : undefined,visualStyle:planStyle(sceneLook),
 +            graphics:options.graphics,autoMedia:options.web && options.media && (options.graphics || needsWebImages(brief.text))}};
 +        setStep("Astra планирует монтаж…");
 +        let result;
@@ -22153,7 +22240,7 @@ index 7d7b963..2317565 100644
 +        setDirectRetry(undefined);
 +        if (result.frameCount!==frames.length) throw Error("Не удалось подтвердить анализ кадров в Astra");
 +        const skippedMaterials:SkippedMaterial[]=[];
-+        const edit=cutWithAstra(source,result,{brief,media,look,glossary,replacements,skipped:skippedMaterials});
++        const edit=cutWithAstra(source,result,{brief,media,look:sceneLook,glossary,replacements,skipped:skippedMaterials});
 +        edit.sceneVoiceGain=sceneVoiceGain(p.file!);
 +        const usedMaterialIds=media.filter(m=>edit.layers?.some(l=>l.materialId===m.id && !l.hidden)).map(m=>m.id);
 +        const noPicture=options.web && options.media && needsWebImages(brief.text) && !edit.layers?.some(l=>l.webCredit);
@@ -22320,7 +22407,7 @@ index 7d7b963..2317565 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1280,30 @@ function App() {
+@@ -547,14 +1281,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -22353,7 +22440,7 @@ index 7d7b963..2317565 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1311,11 @@ function App() {
+@@ -562,10 +1312,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -22366,7 +22453,7 @@ index 7d7b963..2317565 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1325,29 @@ function App() {
+@@ -575,21 +1326,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -22400,7 +22487,7 @@ index 7d7b963..2317565 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1356,89 @@ function App() {
+@@ -598,29 +1357,89 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -22503,7 +22590,7 @@ index 7d7b963..2317565 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1458,16 @@ function App() {
+@@ -640,13 +1459,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -22521,7 +22608,7 @@ index 7d7b963..2317565 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,13 +1478,29 @@ function App() {
+@@ -657,13 +1479,29 @@ function App() {
              {message} ×
            </button>
          )}
@@ -22553,7 +22640,7 @@ index 7d7b963..2317565 100644
          projects={sorted}
          open={(p) => {
            if (!busy) void reopen(p);
-@@ -697,94 +1534,107 @@ function App() {
+@@ -697,94 +1535,107 @@ function App() {
              </button>
            ))}
          start={start}
@@ -28167,10 +28254,10 @@ index 0000000..e73e603
 +}
 diff --git a/frontend/src/studio/scene-plan.ts b/frontend/src/studio/scene-plan.ts
 new file mode 100644
-index 0000000..747654f
+index 0000000..9a9ad4e
 --- /dev/null
 +++ b/frontend/src/studio/scene-plan.ts
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,281 @@
 +import { measurement } from "./spoken-facts";
 +import { usefulCallout } from "./generated-copy";
 +import { wordTimeline } from "./caption-motion";
@@ -28410,7 +28497,8 @@ index 0000000..747654f
 +      continue;
 +    }
 +    const hold=Math.min(3.4,Math.max(role==="term"?2.65:2.1,.7+text.length/14,until-at+.35));
-+    const end=Math.min(length,at+hold, (points[i+1]?.at ?? Infinity)-.15);
++    const nextGraphic=strict ? spans.reduce((atNext,s)=>s.layer.kind!=="caption" && s.start>at ? Math.min(atNext,s.start-.1) : atNext,Infinity) : Infinity;
++    const end=Math.min(length,at+hold,nextGraphic, (points[i+1]?.at ?? Infinity)-.15);
 +    if (end-at<Math.max(1,text.length/19) || end<until-.1) continue;
 +    // Never move a caption to 72% just to accommodate a lower title.
 +    const bottomFree=!spans.some(s=>s.start<end+.08 && s.end>at-.08 &&
@@ -28428,9 +28516,9 @@ index 0000000..747654f
 +      .filter(j=>Math.min(j,text.length-j-1)>=4 && !orphan.test(key(text.slice(0,j).split(" ").at(-1)!)))
 +      .sort((a,b)=>Math.abs(a-text.length/2)-Math.abs(b-text.length/2)) : [];
 +    const line=options[0];
-+    const title=line ? text.slice(0,line)+"\n"+text.slice(line+1) : text;
++    const title=!strict && line ? text.slice(0,line)+"\n"+text.slice(line+1) : text;
 +    const scale=d.textScale ?? 1;
-+    const size=role==="fact" && !/^(?:минимум|максимум)/u.test(text) ? Math.min(18,15*scale) : Math.max(4,Math.min((term || series ? 9.2 : 7.6)*scale, 124/Math.max(...text.split(/\s+/u).map(w=>w.length)),280/text.length));
++    const size=strict && role!=="fact" ? Math.min(13,(edit.captionAppearance?.style.size ?? 6.4)*1.65,137/Math.max(...text.split(/\s+/u).map(w=>w.length)),280/text.length) : role==="fact" && !/^(?:минимум|максимум)/u.test(text) ? Math.min(18,15*scale) : Math.max(4,Math.min((term || series ? 9.2 : 7.6)*scale, 124/Math.max(...text.split(/\s+/u).map(w=>w.length)),280/text.length));
 +    const ink=d.accentColor ?? look?.caption?.style.highlight ?? d.textColor ?? look?.caption?.style.color ?? "#ffffff";
 +    const dark=parseInt(ink.slice(1,3),16)*.299+parseInt(ink.slice(3,5),16)*.587+parseInt(ink.slice(5,7),16)*.114<115;
 +    const branded=role==="fact" && (d.accentColor || look?.caption?.style.highlight);
@@ -32146,6 +32234,41 @@ index 0000000..db486db
 +    return [bound*fit,(total*1.44+size*.24)*fit];
 +  }
 +  return [boxW*fit,boxH*fit];
++}
+diff --git a/frontend/src/studio/typography.ts b/frontend/src/studio/typography.ts
+new file mode 100644
+index 0000000..e112425
+--- /dev/null
++++ b/frontend/src/studio/typography.ts
+@@ -0,0 +1,29 @@
++// Plan line breaks against the loaded font. Use the smallest feasible number
++// of rows, then minimize width variance without stranding a preposition.
++const glue=/^(?:в|во|к|ко|на|для|у|по|о|об|обо|от|ото|из|из-за|за|под|с|со|без|через|около|над|до|про|при|не|ни|а|и|но|или|между|перед|после|вместо|поэтому|the|of|to|in|a|an|for|and)$/iu;
++export function balancedRows(text:string, width:number, measure:(s:string)=>number, maxRows=Infinity) {
++  const tokens=text.trim().split(/\s+/u);
++  const n=tokens.length;
++  if (!text.trim() || n>36 || text.includes("\n")) return;
++  if (measure(text)<=width) return [text];
++  const costs=Array(n+1).fill(Infinity),next=Array(n),rows=Array(n+1).fill(0);
++  costs[n]=0;
++  for(let i=n-1;i>=0;i--) {
++    let line="";
++    for(let j=i;j<n;j++){
++      line+=(line?" ":"")+tokens[j];
++      const used=measure(line);
++      if(used>width) break;
++      const bound=j<n-1 && (glue.test(tokens[j]) || /^(?:тысяч[аиу]?|млн|миллион[а-я]*)$/iu.test(tokens[j]) && /^(?:руб|доллар|евро|[₽$€])/iu.test(tokens[j+1]) || /\d$/u.test(tokens[j]) && /^(?:\d|тыс|млн|миллион|руб|доллар|евро|процент|кг|км|[₽$€%])/iu.test(tokens[j+1]));
++      const cost=costs[j+1]+2+(1-used/width)**2+(bound?12:0);
++      if(cost<costs[i]) {costs[i]=cost;next[i]=j+1;rows[i]=1+rows[j+1];}
++    }
++  }
++  if(!Number.isFinite(costs[0]) || rows[0]>maxRows) return;
++  const lines:string[]=[];
++  for(let i=0;i<n;i=next[i]) lines.push(tokens.slice(i,next[i]).join(" "));
++  return lines;
++}
++export function lineRatio(size:number) {
++  return Math.max(1.04,Math.min(1.27,1.43-size*.04));
 +}
 diff --git a/frontend/src/studio/upload-art.tsx b/frontend/src/studio/upload-art.tsx
 new file mode 100644
@@ -43311,6 +43434,32 @@ index 0000000..36afc18
 +
 +if __name__ == "__main__":
 +    check(sys.argv[1], sys.argv[2] if len(sys.argv)>2 else "webkit")
+diff --git a/frontend/tests/typography.test.mjs b/frontend/tests/typography.test.mjs
+new file mode 100644
+index 0000000..eec5e38
+--- /dev/null
++++ b/frontend/tests/typography.test.mjs
+@@ -0,0 +1,20 @@
++import {test,after} from 'node:test';
++import {strict as assert} from 'node:assert';
++import {createServer} from 'vite';
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const {balancedRows,lineRatio}=await server.ssrLoadModule('/src/studio/typography.ts');
++test("Typesetting protects prepositions, amounts and manual line breaks",()=>{
++ const width=s=>s.length;
++ assert.deepEqual(balancedRows("проект для команды",11,width),["проект","для команды"]);
++ assert.deepEqual(balancedRows("итого 25 тысяч",9,width),["итого","25 тысяч"]);
++ assert.deepEqual(balancedRows("и доход в 7 тысяч долларов",18,width),["и доход","в 7 тысяч долларов"]);
++ assert.equal(balancedRows("два\nслова",20,width),undefined);
++ assert.ok(lineRatio(5)>lineRatio(10));
++});
++test("Balance actual advances and preserve the text",()=>{
++ const text="пример на всю ширину";
++ const result=balancedRows(text,14,s=>s.length);
++ assert.deepEqual(result,["пример на всю","ширину"]);
++ assert.equal(result.join(' '),text);
++});
 diff --git a/frontend/tests/voice-flow.py b/frontend/tests/voice-flow.py
 new file mode 100644
 index 0000000..4d7f5dc
