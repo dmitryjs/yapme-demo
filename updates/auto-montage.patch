@@ -25217,23 +25217,21 @@ index 97ef32a..72ff861 100644
 +  return result.adjustments ?? null;
  }
 diff --git a/frontend/src/studio/source-controls.tsx b/frontend/src/studio/source-controls.tsx
-index 2e8c3c1..2e1bc06 100644
+index 2e8c3c1..8d66dba 100644
 --- a/frontend/src/studio/source-controls.tsx
 +++ b/frontend/src/studio/source-controls.tsx
-@@ -1,6 +1,9 @@
--import { useState } from "react";
+@@ -1,6 +1,8 @@
+ import { useState } from "react";
 -import { LoaderCircle, Plus, Upload } from "lucide-react";
 -import { Dropzone } from "../components/kibo-ui/dropzone";
-+import { useEffect, useState } from "react";
 +import { Plus } from "lucide-react";
 +import { FileUpload, FileUploadContent, FileUploadTrigger } from "@/components/prompt-kit/file-upload";
 +import { CircularLoader } from "@/components/prompt-kit/loader";
-+import { listMaterials, type VisualMaterial } from "./studio-materials";
 +import { UploadArt } from "./upload-art";
  import { hosted } from "./service";
  import hero from "./assets/hero.webp";
  
-@@ -24,47 +27,67 @@ export function Hero({ start }: { start: () => void }) {
+@@ -24,47 +26,48 @@ export function Hero({ start }: { start: () => void }) {
    );
  }
  export function UploadCard({
@@ -25249,22 +25247,12 @@ index 2e8c3c1..2e1bc06 100644
 +  cancel: () => void;
  }) {
    const [msg, setMsg] = useState("");
-+  const [recent, setRecent] = useState<VisualMaterial[]>([]);
-+  useEffect(() => {
-+    if (!grade) return;
-+    let active = true;
-+    listMaterials().then(rows => {
-+      if (active) setRecent(rows.filter((item): item is VisualMaterial =>
-+        item.kind === "video" && !!item.poster && (!hosted || item.file.type !== "video/webm")).slice(0, 8));
-+    }).catch(() => { /* Device import is independent of the optional local library. */ });
-+    return () => { active = false; };
-+  }, [grade]);
 +  const formats = hosted ? "MP4 или MOV · SDR · до 100 МиБ" : "MP4, MOV или WebM";
 +  const accept = "video/mp4,.mp4,video/quicktime,.mov" + (hosted ? "" : ",video/webm,.webm");
 +  const reject = () => setMsg(hosted ? "Выбери один MP4 или MOV до 100 МиБ" : "Выбери один файл MP4, MOV или WebM");
 +  const choose = (file: File) => {
 +    if (busy) return;
-+    // The native accept filter is only a picker hint. Check drops and library files too.
++    // The native accept filter is only a picker hint. Check drops too.
 +    const supported = accept.split(",").some(type => type.startsWith(".")
 +      ? file.name.toLowerCase().endsWith(type) : file.type.toLowerCase() === type);
 +    if (!supported || (hosted && file.size > 100 * 1024 * 1024)) return reject();
@@ -25311,22 +25299,13 @@ index 2e8c3c1..2e1bc06 100644
 +      onMultipleRejected={reject}>
 +      <FileUploadContent>Отпусти, чтобы добавить видео</FileUploadContent>
 +      <div className="mp-import-body">
-+        {grade && !busy && recent.length ? <>
-+          <h2>Из библиотеки</h2>
-+          <div className="mp-import-grid">
-+            {recent.map(item => <button key={item.id} aria-label={"Выбрать видео «" + item.name + "»"}
-+              onClick={() => choose(item.file)}>
-+              <img src={item.poster} alt="" />
-+              {item.duration && <span>{Math.floor(item.duration / 60)}:{String(Math.floor(item.duration % 60)).padStart(2, "0")}</span>}
-+            </button>)}
-+          </div>
-+        </> : <div className="mp-import-empty">
++        <div className="mp-import-empty">
 +          {busy ? <UploadArt grade={grade}/> :
 +            <FileUploadTrigger aria-label="Открыть видео с устройства"><UploadArt grade={grade}/></FileUploadTrigger>}
 +          {busy ? <p role="status"><CircularLoader as="span" className="ypk-spinner"/>{step}</p> :
 +            <p>{grade ? "Сравни цвет до и после, затем настрой силу коррекции" :
 +                "Выбери запись, а затем задай стиль монтажа"}</p>}
-+        </div>}
++        </div>
 +      </div>
 +      <div className="mp-actions">
 +        {!busy && (msg || message) && <p className="st-error" role="alert">{msg || message}</p>}
@@ -34116,10 +34095,10 @@ index 0000000..a55ddc6
 +});
 diff --git a/frontend/tests/studio-navigation.py b/frontend/tests/studio-navigation.py
 new file mode 100644
-index 0000000..4236b8b
+index 0000000..57307d2
 --- /dev/null
 +++ b/frontend/tests/studio-navigation.py
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,131 @@
 +"""Check studio navigation, media viewer, primary import buttons, and Telegram BackButton fallback.
 +CHROMIUM_PATH=/usr/bin/chromium python tests/studio-navigation.py <url> [chromium|webkit]
 +"""
@@ -34217,8 +34196,14 @@ index 0000000..4236b8b
 +        button(label).tap()
 +        expect(button("Выбрать видео")).to_be_in_viewport(ratio=.99)
 +        fits()
-+        if host in ("browser", "ios") and label == "Загрузить ролик":
-+            expect(page.get_by_text("Из библиотеки", exact=True)).to_have_count(0)
++        expect(page.get_by_text("Из библиотеки", exact=True)).to_have_count(0)
++        expect(button("Открыть видео с устройства")).to_be_visible()
++        if label == "ИИ цветокор":
++            expect(page.get_by_role("heading", name="Видео для цветокора")).to_be_visible()
++            with page.expect_file_chooser() as picker:
++                button("Открыть видео с устройства").tap()
++            picker.value.set_files([])
++        elif host in ("browser", "ios"):
 +            with page.expect_file_chooser() as picker:
 +                button("Открыть видео с устройства").tap()
 +            picker.value.set_files(sources[1])
