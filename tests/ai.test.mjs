@@ -648,3 +648,44 @@ test('One multimodal Astra plan binds camera, contrast, retakes and title zone t
   state.response=()=>message({...data,pairs:[],camera:[],retakes:[],scenes:[],point:[]});
   assert.equal((await state.plan({...options,clock:cues.map((_,i)=>[i*2500,(i+1)*2500])})).data.error,'plan_empty');
 });
+
+test('Astra only receives the source clock and cut options, never saved styles, stock or a brief',async t=>{
+  const state=fixture(t,1027);
+  const model='openai/gpt-6.3-astra';
+  const input={style:undefined,astraOnly:true,model,runId:'abc-run-1',director:true,allowRetakes:true,cutPlan:true,
+    candidates:[['pause',1500,2200]],cues:['Мой новый проект','Два часа','а теперь пять минут'],
+    frames:[{cue:1,image:asImage(jpg)}],clock:[[0,1300],[2300,3700],[7900,9410]]};
+  const appearance={size:7.5,y:72,font:'Georgia',textColor:'#ffffff',accentColor:'#ffffaa',animation:'words',background:'none'};
+  const answer={cuts:[0],appearance,camera:[{cue:1,through:1,move:'push',zoom:14}],pairs:[],scenes:[],retakes:[],
+    emphasis:[{cue:2,through:2,animation:'rise'}],corrections:[]};
+  const respond=(answer,id=model)=>Response.json({model:id,choices:[{message:{parsed:answer}}]});
+  state.response=()=>respond(answer);
+  for (const bad of [{style:'clean'},{brief:'Не делай зумы'},{assets:[]},{glossary:['Личное']},{frames:[]},
+    {visualStyle:{}},{autoMedia:true},{model:'google/gemini-3.8-flash'},{runId:null},{candidates:[['pause',10,1]]}])
+    assert.equal((await state.plan({...input,...bad})).code,400);
+  assert.equal(state.calls.length,0);
+  const {data,code}=await state.plan(input);
+  assert.equal(code,200);
+  assert.equal(data.astraOnly,true);
+  assert.equal(data.modelVerified,true);
+  for (const k of Object.keys(answer)) assert.deepEqual(data[k],answer[k]);
+  const body=state.calls[0];
+  assert.equal(body.model,model);
+  assert.deepEqual(body.provider,{only:['openai'],allow_fallbacks:false});
+  assert.equal(JSON.stringify(body).includes(input.runId),false);
+  assert.deepEqual(JSON.parse(body.messages[1].content[0].text),{speech:input.cues.map((s,i)=>[i,...input.clock[i],s]),edits:[[0,'pause',1500,2200]]});
+  assert.equal(body.messages[1].content.at(-1).type,'image_url');
+  assert.equal((await state.plan(input)).code,200);
+  assert.equal(state.calls.length,1);
+  let i=2;
+  for (const [result,error] of [[respond(answer,''),'plan_model'],[respond(answer,'openai/other'),'plan_model'],
+    [respond({...answer,cuts:[9]}),'plan_invalid'],[respond({...answer,appearance:{...appearance,size:100}}),'plan_invalid'],
+    [respond({...answer,camera:[]}), 'plan_empty']]){
+    state.response=()=>result;
+    const run={...input,runId:'abc-run-'+i++};
+    assert.deepEqual((await state.plan(run)).data,{error,retryable:true});
+    state.response=()=>respond(answer);
+    assert.equal((await state.plan({...run,retry:true})).code,200);
+  }
+  assert.equal(state.calls.length,11);
+});
