@@ -194,7 +194,7 @@ function planStyle(raw) {
   return {caption,insert};
 }
 
-export function prepare(action, model, input) {
+function prepare(action, model, input) {
   if (action === 'asr') {
     // One fixed-bitrate mono recording, maximum ten minutes. Reject arbitrary
     // URLs, ID3 blocks, containers and variable rate files before any charge.
@@ -493,7 +493,7 @@ function unpack({iv,bytes,tag}, body, id) {
   return JSON.parse(Buffer.concat([cipher.update(bytes),cipher.final()]).toString('utf8'));
 }
 
-export function decode(action, model, input, result) {
+function decode(action, model, input, result) {
   if (action === 'asr') return speech(model,input,result);
   const data = completion(action,result);
   if (action === 'grade') {
@@ -584,7 +584,7 @@ export function decode(action, model, input, result) {
   return output;
 }
 
-export async function invoke(path, body, key, action) {
+async function invoke(path, body, key, action) {
   const signal = AbortSignal.timeout(action==='plan' ? 105000 : action==='asr' ? 98000 : 45000);
   try {
     const response = await fetch('https://polza.ai/api/v1/'+path,{

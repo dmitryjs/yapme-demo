@@ -142,3 +142,13 @@ test('Invalid subject, search outages, unknown rights or untrusted URLs cannot i
     assert.equal(new URL(calls[1]).searchParams.get('pageids'),'58798558');
   }
 });
+
+test('No literal stock for a team name, occupied comparison, or unsolicited opening shot',async()=>{
+  const cues=['Мой ноутбук','мы купили','мою дизайн','команду сократили','смартфон','резюме'];
+  const output={pairs:[{first:{cue:4},second:{cue:5}}],illustrations:[
+    {cue:0,subject:'laptop'},{cue:2,subject:'design'},{cue:4,subject:'smartphone'}]};
+  const calls=[];
+  await illustrate(output,{...auto,cutPlan:true,cues,clock:cues.map((_,i)=>[i*2000,i*2000+1900])},
+    publicImageSubjects,async subject=>{calls.push(subject);return {subject}});
+  assert.deepEqual(calls,[]);
+});
