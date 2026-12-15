@@ -269,7 +269,7 @@ test('Labels only, omitted, duplicate and out-of-bounds placements retain scorin
     const result=await cuePlan([{label:'Фото '+rev++},{label:'Видео'}],703);
     assert.equal(result.code,200);
     assert.equal(result.data.scores[0].point,1);
-    if (rows?.length===2) assert.deepEqual(result.data.placements,[{asset:0,cue:2}]);
+    if (rows?.length===2) assert.deepEqual(result.data.placements,rows[1].asset===0 ? [rows[0]] : rows);
     else assert.equal('placements' in result.data,false);
   }
   assert.equal(typeof state.calls[0].body.messages[1].content,'string');
@@ -580,4 +580,30 @@ test('Public illustrations require a request, exact topic and spoken object, nev
   state.response=()=>message({point:[],question:[],reaction:[],fact:[],illustrations:[]});
   assert.deepEqual((await state.plan({cues,brief})).data.pictures,[]);
   assert.equal((await state.plan({cues})).data.error,'plan_empty');
+});
+
+test('Verified solo status, final-cut clock, grouped uploads and sparse scenes in one provider call',async t=>{
+  const state=fixture(t,917);
+  assert.equal((await call('status',{includePlanModels:true},launch(917))).data.soloTest,true);
+  assert.equal((await call('status',{includePlanModels:true,soloTest:true},launch(918))).data.soloTest,undefined);
+  const cues=['Восемь лет','Покажу экраны','Финал'];
+  const placements=[{asset:0,cue:1},{asset:1,cue:1}];
+  const clock=[[0,820],[1150,2010],[3900,4700]];
+  const scenes=[{cue:0,role:'fact',text:'Восемь лет'}];
+  state.response=()=>message({point:[],question:[],reaction:[],fact:[0],placements,scenes,illustrations:[]});
+  const args={style:'note',cues,clock,assets:[{label:'Один'},{label:'Два'}],director:true,autoMedia:true};
+  const first=await state.plan(args);
+  assert.equal(first.code,200);
+  assert.deepEqual(first.data.placements,placements);
+  assert.deepEqual(first.data.scenes,scenes);
+  assert.deepEqual(JSON.parse(state.calls[0].messages[1].content).clock,clock);
+  assert.equal((await state.plan(args)).code,200);
+  assert.equal(state.calls.length,1);
+  assert.equal((await state.plan({...args,clock:[clock[0],[1310,2400],clock[2]]})).code,200);
+  assert.equal(state.calls.length,2);
+  for (const bad of [null,[clock[0]],[[1,0],...clock.slice(1)],[[1300,1400],...clock.slice(1)],
+    [['0',100],...clock.slice(1)], [clock[0],clock[1],[3900,1e15]]]) {
+    assert.equal((await state.plan({...args,clock:bad})).code,400);
+  }
+  assert.equal(state.calls.length,2);
 });
