@@ -19,7 +19,7 @@ export default async function integration(req,res){
   used.add(id);
   const start=Date.now();
   try{
-    const action=id?'plan':'asr', model=id?'openai/gpt-6.3-astra':models('max').asr;
+    const action=id?'plan':'asr', model=id?'openai/gpt-6.3-astra':'openai/whisper-1';
     const {path,body}=prepare(action,model,input);
     const result=await invoke(path,JSON.stringify(body),process.env.POLZA_API_KEY.trim(),action,!!id);
     const plan=decode(action,model,input,result);
