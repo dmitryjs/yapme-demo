@@ -17842,7 +17842,7 @@ index 0000000..064696f
 +.ya-direct p+p { max-width:42ch; margin-top:14px; font-size:12px; color:var(--sub); }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..68b6fd0
+index 0000000..25825fe
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
 @@ -0,0 +1,287 @@
@@ -17866,7 +17866,7 @@ index 0000000..68b6fd0
 +}
 +
 +export class PlanError extends Error {
-+  constructor(message:string, readonly retryable=false) { super(message); }
++  constructor(message:string, readonly retryable=false, readonly retryToken?:string) { super(message); }
 +}
 +
 +const reasons:Record<string,string> = {
@@ -17892,10 +17892,10 @@ index 0000000..68b6fd0
 +};
 +
 +async function planError(reply:Response, action:string) {
-+  const {error, retryable} = await reply.json().catch(()=>({})) ?? {};
++  const {error, retryable, retryToken} = await reply.json().catch(()=>({})) ?? {};
 +  const reason = typeof error==="string" && Object.hasOwn(reasons,error) ? reasons[error] : undefined;
 +  const retry = action==="plan" && retryable===true;
-+  if (reason) return new PlanError(reason, retry);
++  if (reason) return new PlanError(reason, retry, retry && typeof retryToken==="string" ? retryToken : undefined);
 +  switch (reply.status) {
 +    case 400: case 413: return new PlanError(action==="asr" ? "Не удалось передать звук" : "Проверь размер задания и вложений");
 +    case 401: return new PlanError("Открой YAPme заново из Telegram для подтверждения входа");
@@ -18123,14 +18123,14 @@ index 0000000..68b6fd0
 +}
 +
 +// Send context only for the current project. No project IDs or raw reference files.
-+export function requestAstra(input:import("./astra-cut").AstraInput, retry:boolean, signal:AbortSignal) {
++export function requestAstra(input:import("./astra-cut").AstraInput, retry:boolean, signal:AbortSignal, retryToken?:string) {
 +  const {runId,cues,clock,frames,candidates,context}=input;
 +  return request<import("./astra-cut").AstraResult>("plan", {
 +    model:ASTRA_MODEL,astraOnly:true,editorial:true,director:true,cutPlan:true,allowRetakes:true,
 +    ...(context ? {sceneVersion:2,approach:context.approach,brief:context.brief,reference:context.reference,graphics:context.graphics,
 +      autoMedia:context.autoMedia,visualStyle:context.visualStyle,glossary:context.glossary,
 +      assets:context.assets?.map(({label,image,durationMs,framesMs})=>({label,image,durationMs,framesMs}))} : {}),
-+    runId,cues,clock,frames,candidates,retry:retry || undefined,
++    runId,cues,clock,frames,candidates,retry:retry || undefined,retryToken:retry ? retryToken : undefined,
 +  },signal);
 +}
 diff --git a/frontend/src/studio/cloud-media.tsx b/frontend/src/studio/cloud-media.tsx
@@ -21791,7 +21791,7 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..837b83b 100644
+index 7d7b963..fe5fb85 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,61 @@
@@ -22054,7 +22054,7 @@ index 7d7b963..837b83b 100644
 +  const [previous, setPrevious] = useState<{project:Project; movie:Movie|null; note:string}>();
 +  const planModels = availableModels?.planModels ?? [];
 +  const [refining, setRefining] = useState(false);
-+  const [directRetry,setDirectRetry] = useState<{input:AstraInput; speech:Recognition; key:string}>();
++  const [directRetry,setDirectRetry] = useState<{input:AstraInput; speech:Recognition; key:string; retryToken?:string}>();
 +  const model = chat ? projectModel(availableModels,planModel,preferredModel) : "";
 +  const direct = model===ASTRA_MODEL && !!pending?.file && !pending.remote && !pending.demo && pending.mode!=="trial";
 +  const requestedModel = planModel ?? (availableModels?.soloTest ? preferredModel : undefined);
@@ -22854,10 +22854,10 @@ index 7d7b963..837b83b 100644
 +        setStep("Astra планирует монтаж…");
 +        let result;
 +        try {
-+          result=await requestAstra(input,!!prior,signal);
++          result=await requestAstra(input,!!prior,signal,directRetry?.retryToken);
 +        } catch (error) {
 +          signal.throwIfAborted();
-+          setDirectRetry(!command && error instanceof PlanError && error.retryable ? {input,speech,key:boardKey} : undefined);
++          setDirectRetry(!command && error instanceof PlanError && error.retryable ? {input,speech,key:boardKey,retryToken:error.retryToken} : undefined);
 +          throw error;
 +        }
 +        signal.throwIfAborted();
@@ -34175,7 +34175,7 @@ index 0000000..b5349d4
 +});
 diff --git a/frontend/tests/astra-direct.py b/frontend/tests/astra-direct.py
 new file mode 100644
-index 0000000..67b5781
+index 0000000..ef1ef86
 --- /dev/null
 +++ b/frontend/tests/astra-direct.py
 @@ -0,0 +1,312 @@
@@ -34282,7 +34282,7 @@ index 0000000..67b5781
 +                if len(plans) == 3 and not replay:
 +                    return route.fulfill(status=401, json={})
 +                if len(plans) == 1:
-+                    return route.fulfill(status=502, json=dict(error="plan_empty", retryable=True))
++                    return route.fulfill(status=502, json=dict(error="plan_empty", retryable=True, retryToken="test-proof"))
 +                return route.fulfill(json=replay or plan(len(data["frames"])))
 +            return route.abort()
 +        if target.path.startswith("/api/"):
@@ -34340,7 +34340,7 @@ index 0000000..67b5781
 +    expect(board).to_contain_text("GPT-6.3 Astra")
 +    expect(page.get_by_label("Правки ко всему ролику", exact=True)).to_have_count(1)
 +    expect(board.locator(".yd-notice")).to_have_count(0)
-+    assert plans[1] == dict(request, retry=True)
++    assert plans[1] == dict(request, retry=True, retryToken="test-proof")
 +    assert calls == ["asr", "plan", "plan"], calls
 +    assert not errors, errors
 +    print(board.inner_text()[:250], flush=True)

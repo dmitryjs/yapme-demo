@@ -1,6 +1,6 @@
 // Optional closed pilot. Only this function sees the model provider credential.
 // Never send Telegram launch data, project IDs or uploaded video to Polza.
-import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { verifyTelegram } from '../lib/telegram.mjs';
 
 import { editorialSchema, editNotes, readGraphics } from '../lib/editorial.mjs';
@@ -20,6 +20,16 @@ const stages = ['asr', 'grade', 'plan'];
 const categories = ['fact', 'question', 'reaction', 'point'];
 const gradeBounds = { exposure:.15, warmth:.025, contrast:.08, saturation:.08 };
 const numericDirection = { textScale:[.7,1.4], cameraZoom:[0,35], memes:[0,6], interval:[1,60] };
+// A failed Astra request may be retried on a different Vercel instance.
+// Authorize the exact verified account, run and provider payload for 30 min.
+function retryProof(key,id,expiry) {
+  return createHmac('sha256',key).update('yapme:retry:v1:'+id+':'+expiry).digest('hex');
+}
+function validRetry(key,id,token,now) {
+  if(typeof token!=='string' || !/^\d{13}\.[a-f0-9]{64}$/.test(token)) return false;
+  const [expires,mac]=token.split('.');
+  return Number(expires)>now && timingSafeEqual(Buffer.from(mac),Buffer.from(retryProof(key,id,expires)));
+}
 const attempts = new Map();
 const planLimits = { cues:3000, characters:45000, brief:6000, assets:12, images:525000, accents:80 };
 // Cache only validated, encrypted outputs. Never store raw provider payloads.
@@ -937,7 +947,8 @@ export default async function handler(req,res) {
   }
   const prior = attempts.get(requestId);
   const retry = action==='plan' && input.retry===true;
-  if (retry && !prior?.retryable) return fail(429,'repeat');
+  if (retry && !(prior ? prior.retryable : run && validRetry(key,requestId,input.retryToken,now)))
+    return fail(429,'repeat');
   if (prior && !retry) return fail(429,'repeat',prior.retryable && used<Number(limit));
   if (used>=Number(limit)) return fail(429,'limit');
   // Only an explicit retry of this exact failed request may run once.
@@ -969,6 +980,12 @@ export default async function handler(req,res) {
     diagnose(action,failure.code,failure.status);
     attempt.retryable = action==='plan' && !retry && used+1<Number(limit) &&
       !['provider_auth','provider_balance','provider_rejected','plan_refused'].includes(failure.code);
-    return fail(failure.code==='provider_timeout' ? 504 : 502,failure.code,attempt.retryable);
+    const status=failure.code==='provider_timeout' ? 504 : 502;
+    if (run && attempt.retryable) {
+      const expires=Date.now()+1800000;
+      return res.status(status).json({error:failure.code,retryable:true,
+        retryToken:expires+'.'+retryProof(key,requestId,expires)});
+    }
+    return fail(status,failure.code,attempt.retryable);
   }
 }

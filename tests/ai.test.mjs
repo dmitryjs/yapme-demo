@@ -23,13 +23,13 @@ function launch(id,age=0) {
   params.append('signature',sign(null,Buffer.from(payload),privateKey).toString('base64url'));
   return params.toString();
 }
-async function call(action, data={}, initData=launch(101),headers={}) {
+async function call(action, data={}, initData=launch(101),headers={},serve=handler) {
   const response = {
     setHeader(name,value) { assert.equal(name,'Cache-Control'); assert.match(value,/no-store/); },
     status(code){this.code=code;return this;},
     json(body){this.data=body;},
   };
-  await handler({method:'POST',headers:{'content-type':'application/json',...headers},body:{initData,action,...data}},response);
+  await serve({method:'POST',headers:{'content-type':'application/json',...headers},body:{initData,action,...data}},response);
   return response;
 }
 const stats = {low:.2,mid:.4,high:.73,neutrals:.4,saturation:.23,redGreen:1,blueGreen:1,
@@ -688,7 +688,10 @@ test('Astra only receives the source clock and cut options, never saved styles, 
     [respond({...answer,camera:[]}), 'plan_empty']]){
     state.response=()=>result;
     const run={...input,runId:'abc-run-'+i++};
-    assert.deepEqual((await state.plan(run)).data,{error,retryable:true});
+    const failure=(await state.plan(run)).data;
+    assert.equal(failure.error,error);
+    assert.equal(failure.retryable,true);
+    assert.match(failure.retryToken,/^\d{13}\.[a-f0-9]{64}$/);
     state.response=()=>respond(answer);
     assert.equal((await state.plan({...run,retry:true})).code,200);
   }
@@ -877,4 +880,23 @@ test('Auto accepts different compositions, including no reference layouts, with 
     assert.equal(result.data.appearance.accentColor,caption.accentColor);
     assert.match(state.calls.at(-1).messages[0].content,/Обе композиции необязательны/);
   }
+});
+
+test('Astra retry can cross instances only with proof of this failed run',async t=>{
+  const state=fixture(t,1177);
+  const model='openai/gpt-6.3-astra';
+  const input={style:undefined,astraOnly:true,model,runId:'cold-run-1',director:true,allowRetakes:true,cutPlan:true,
+    candidates:[],cues:['Результат'],frames:[{cue:0,image:asImage(jpg)}],clock:[[0,1800]]};
+  state.response=()=>{throw Error('connection reset')};
+  const first=await state.plan(input);
+  assert.equal(first.data.error,'provider_unavailable');
+  const cold=(await import(moduleURL(ai+'\n// cold worker'))).default;
+  const retry=patch=>call('plan',{...input,retry:true,retryToken:first.data.retryToken,...patch},launch(1177),{},cold);
+  for(const patch of [{retryToken:undefined},{retryToken:'bad'},{runId:'cold-run-2'},{cues:['Другой текст']}])
+    assert.equal((await retry(patch)).code,429);
+  assert.equal(state.calls.length,1);
+  assert.equal((await retry({})).data.error,'provider_unavailable');
+  assert.equal((await retry({})).code,429);
+  assert.equal(state.calls.length,2);
+  assert.deepEqual(state.calls[0],state.calls[1]);
 });
