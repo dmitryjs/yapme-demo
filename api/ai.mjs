@@ -3,7 +3,7 @@
 import { timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { verifyTelegram } from '../lib/telegram.mjs';
 
-import { editorialSchema, editNotes, readGraphics } from '../lib/editorial.mjs';
+import { editorialSchema, editNotes, readGraphics, pressDirection } from '../lib/editorial.mjs';
 import { directorPrompt, readScenes, readCutPlan, illustrate, requestsMedia } from '../lib/director.mjs';
 import { publicSubjectsFor, findPublicImage } from '../lib/public-media.mjs';
 
@@ -209,6 +209,7 @@ function planStyle(raw) {
   if (caption) {
     const c=raw.caption;
     if (typeof c.animated==='boolean') caption.animated=c.animated;
+    if (between(c.size,2,18)) caption.size=Math.round(c.size*10)/10;
     for (const key of ['textColor','accentColor','background']) {
       const color=c[key];
       if (typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)) caption[key]=color.toLowerCase();
@@ -276,7 +277,15 @@ function scenePlacements(input,rows) {
     if (videoOffset!==undefined) item.offsetMs=videoOffset;
     if (Number.isSafeInteger(holdMs) && between(holdMs,500,10000)) item.holdMs=holdMs;
     if (phrase) item.phrase=phrase.trim();
+    if (input.artDirection===1 && !duration && row.pair===true) item.pair=true;
     placed.push(item);
+  }
+  // A pair must survive grounding as two different photographs at the same
+  // spoken moment. A lost item never changes the placement of another.
+  const paired=placed.filter(p=>p.pair);
+  for (const p of paired) {
+    const group=paired.filter(q=>q.cue===p.cue);
+    if (group.length!==2 || group.some(q=>q.phrase!==p.phrase || q.holdMs!==p.holdMs)) delete p.pair;
   }
   return placed;
 }
@@ -309,16 +318,20 @@ function directRequest(model,input) {
   const list=properties=>({type:'array',items:objectSchema(properties)});
   const label=objectSchema({cue:item,text:str});
   const zone=choice(['top','lower']);
+  // Old mini-apps cannot render a magazine spread. Advertise the expanded
+  // vocabulary only to clients that share the compositor and speech clock.
+  const art=!!context && input.artDirection===1;
+  const treatment=art && context.data.graphics ? {treatment:choice(['auto','plain','cover','strip','mark','note','paper'])} : {};
   const schema=objectSchema({
-    ...(editorial ? editorialSchema(list,choice,publicSubjectsFor(input)) : {}),
-    ...(context?.assets.length ? {placements:list({asset:item,cue:item,phrase:str,offsetMs:item,holdMs:item})} : {}),
+    ...(editorial ? editorialSchema(list,choice,publicSubjectsFor(input),treatment) : {}),
+    ...(context?.assets.length ? {placements:list({asset:item,cue:item,phrase:str,offsetMs:item,holdMs:item,...(art ? {pair:{type:'boolean'}} : {})})} : {}),
     cuts:{type:'array',items:item},
     retakes:list({cue:item,through:item,repeat:item}),
     appearance:objectSchema({font:choice(faceFonts),size:{type:'number'},y:item,
       animation:choice(['still',...faceAnimations]),textColor:str,accentColor:str,background:choice(backings)}),
     camera:list({cue:item,through:item,move:choice(['push','punch','release']),zoom:item}),
     emphasis:list({cue:item,through:item,animation:choice(faceAnimations)}),
-    scenes:list({role:choice(['series','term','step','question','fact','list','thesis']),cue:item,text:str,zone}),
+    scenes:list({role:choice(['series','term','step','question','fact','list','thesis']),cue:item,text:str,zone,...treatment}),
     pairs:list({kind:choice(['contrast','progression']),first:label,second:label,zone}),
     corrections:list({cue:item,from:str,to:str}),
   });
@@ -336,8 +349,11 @@ speech: [номер реплики, начало мс, конец мс, текс
 ` : '';
   const attach=context?.assets.length ? `
 Сначала распредели materials в placements. Указания автора по порядку, словам и времени обязательны. asset — индекс материала с нуля, cue — индекс исходной реплики, phrase — точное слово или фраза внутри неё, иначе пустая строка. holdMs 500–10000. У фото offsetMs=0. У видео кадры framesMs идут слева направо по 3 в ряд, затем вниз. Выбери нужное действие, offsetMs в исходном видео за 200–400 мс до действия. Одно фото используй один раз. Разрешено до трёх разных диапазонов одного видео. По просьбе показать все скрины ставь последовательно, отводи время каждому. Не ставь поверх них другую графику. При отсутствии подходящего материала оставь лицо.` : '';
+  const staging=art ? (context.data.graphics ?
+    '\n'+pressDirection+'\nПри top учитывай свободное место именно на исходном кадре. Базовые субтитры идут фразами, solo только по просьбе автора или кратко в emphasis. Размер visualStyle.caption.size указан в процентах ширины. Цвет бренда используй и в графике.' : '') +
+    (context.assets.length ? '\nВ placements ставь pair=true только для двух уместных фотографий рядом с одинаковыми cue, phrase и holdMs, когда они дополняют друг друга. Для видео, скриншотов, последовательности и остальных случаев pair=false.' : '') : '';
   const directions=editorial ? prompt
-    +"\n"+editNotes(duration,cues.length,!!context)+guidance+attach : prompt;
+    +"\n"+editNotes(duration,cues.length,!!context,art)+guidance+attach+staging : prompt;
   const plan=chat(model,directions,data,schema,editorial ? (duration>120000 ? 10000 : 5400) : duration>120000 ? 6144 : 3200);
   // A single short request. Do not retry on a different model or mix in
   // another creative pass while waiting for the result.
@@ -382,6 +398,7 @@ function readDirect(input,model,result,data) {
     ...readCutPlan(input,data),scenes:readScenes(input,data.scenes),
     corrections:proofread(input,data.corrections)};
   const contextual=input.sceneVersion===2;
+  if (contextual && input.artDirection===1) output.artDirection=1;
   const quiet=contextual && input.graphics===false;
   if (contextual) {
     output.sceneVersion=2;
@@ -964,6 +981,7 @@ export default async function handler(req,res) {
       event:'director', version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
       costRub:Number.isFinite(result.usage?.cost_rub) ? result.usage.cost_rub : undefined,
       materials:input.assets?.length??0, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
+      composed:(output.graphics??[]).concat(output.scenes??[]).filter(s=>s.treatment && !['plain','auto'].includes(s.treatment)).length,
       graphics:output.graphics?.length??0, shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
       retakes:output.retakes?.length??0, pictures:output.pictures?.length??0, inserts:output.placements?.length??0,
     }));

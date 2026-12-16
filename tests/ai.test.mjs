@@ -900,3 +900,47 @@ test('Astra retry can cross instances only with proof of this failed run',async 
   assert.equal(state.calls.length,2);
   assert.deepEqual(state.calls[0],state.calls[1]);
 });
+
+test('Direct clients opt in to composable art and paired photos without a second plan request',async t=>{
+  const state=fixture(t,1251);
+  const model='openai/gpt-6.3-astra';
+  const cues=['Мой новый проект','Вот две фотографии','Мы открыли студию','Новый этап','Заходим в приложение','Шаг за шагом'];
+  const input={style:undefined,editorial:true,astraOnly:true,model,director:true,sceneVersion:2,artDirection:1,
+    brief:'Покажи две фотографии рядом',reference:'',autoMedia:false,graphics:true,
+    visualStyle:{caption:{x:50,y:70,width:64,size:6.25,asset:'PRIVATE'}},
+    allowRetakes:true,cutPlan:true,candidates:[],cues,frames:[{cue:0,image:asImage(jpg)}],
+    assets:[{label:'Фото слева',image:asImage(jpg)},{label:'Фото справа',image:asImage(jpg)}],
+    clock:cues.map((_,i)=>[i*2300,i*2300+2200])};
+  const intro={role:'thesis',zone:'top',cue:0,text:'Мой новый проект',treatment:'cover'};
+  const quote={cue:2,through:2,trigger:'Мы',kind:'quote',zone:'top',theme:'light',lines:[cues[2]],values:[],treatment:'paper'};
+  const photos=[0,1].map(asset=>({cue:1,asset,pair:true,phrase:'фотографии',holdMs:2000}));
+  const answer={cuts:[],camera:[],pairs:[],scenes:[intro],retakes:[],emphasis:[],corrections:[],graphics:[quote],illustrations:[],
+    placements:photos,appearance:{size:7,y:70,font:'Inter',textColor:'#ffffff',accentColor:'#3344ff',animation:'words',background:'none'}};
+  state.response=()=>Response.json({model,choices:[{message:{parsed:answer}}]});
+  const first=await state.plan({...input,runId:'press-run-01'});
+  assert.equal(first.code,200);
+  assert.equal(state.calls.length,1);
+  const {messages,response_format}=state.calls[0];
+  const schema=response_format.json_schema.schema.properties;
+  assert.ok(schema.placements.items.required.includes('pair'));
+  for (const k of ['graphics','scenes']) {
+    assert.ok(schema[k].items.required.includes('treatment'));
+    for (const option of ['plain','cover','strip','mark','note','paper'])
+      assert.ok(schema[k].items.properties.treatment.enum.includes(option));
+  }
+  assert.match(messages[0].content,/Журнальный коллаж/);
+  assert.doesNotMatch(JSON.stringify(messages),/PRIVATE/);
+  assert.equal(JSON.parse(messages[1].content[0].text).visualStyle.caption.size,6.3);
+  assert.deepEqual(first.data.placements,photos);
+  assert.deepEqual(first.data.graphics,[quote]);
+  assert.deepEqual(first.data.scenes,[intro]);
+  assert.equal(first.data.artDirection,1);
+  answer.placements[1].cue=2;
+  answer.placements[1].phrase='';
+  const other=await state.plan({...input,runId:'press-run-02'});
+  assert.ok(other.data.placements.every(p=>!p.pair));
+  const quiet=await state.plan({...input,graphics:false,runId:'press-run-03'});
+  assert.deepEqual(quiet.data.scenes,[]);
+  assert.deepEqual(quiet.data.graphics,[]);
+  assert.doesNotMatch(state.calls.at(-1).messages[0].content,/Журнальный коллаж/);
+});

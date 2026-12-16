@@ -20,3 +20,11 @@ test('Illustrated speech layout survives validation without authorizing unrelate
   }
   assert.deepEqual(readGraphics(data,[{...row,zone:'bad'}]),[]);
 });
+
+test('A paper quote preserves the complete spoken claim, including negation and word boundaries',()=>{
+  const data={artDirection:1,clock:[[0,2200]],cues:['Это не получилось сегодня']};
+  const read=text=>readGraphics(data,[{...row,through:0,zone:'top',kind:'quote',lines:[text],treatment:'paper'}]);
+  assert.equal(read('получилось сегодня').length,0);
+  assert.equal(read('лучилось сегодня').length,0);
+  assert.equal(read('не получилось сегодня')[0].treatment,'paper');
+});
