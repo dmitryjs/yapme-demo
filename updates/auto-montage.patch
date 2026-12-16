@@ -14903,10 +14903,10 @@ index 0000000..26c88f7
 +}
 diff --git a/frontend/src/studio/astra-caption-flow.ts b/frontend/src/studio/astra-caption-flow.ts
 new file mode 100644
-index 0000000..5988d92
+index 0000000..2206d08
 --- /dev/null
 +++ b/frontend/src/studio/astra-caption-flow.ts
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,215 @@
 +import type { Word } from "./auto-edit";
 +import { displayCopy } from "./generated-copy";
 +import { layerRange, sequence, type CaptionAppearance, type Layer } from "./layers";
@@ -15066,7 +15066,7 @@ index 0000000..5988d92
 +  const duration=slots.at(-1)?.end ?? 0;
 +  const offset=new Map(slots.map(s=>[s.clip.id,s.start-s.clip.start]));
 +  const onsets=edit.layers.flatMap(l=>{
-+    if (l.kind!=="text" || l.hidden || l.opacity<=0 || !(l.press || l.paired || l.astraVisual)) return [];
++    if (l.kind!=="text" || l.hidden || l.opacity<=0 || !(l.press || l.paired || l.astraVisual || l.name==="Показатель")) return [];
 +    const span=layerRange(l,slots,duration);
 +    if (!span) return [];
 +    // A verified literal title can end in the middle of a longer ASR cue.
@@ -15113,7 +15113,8 @@ index 0000000..5988d92
 +      const prev=run.at(-1);
 +      const at=u.start+(offset.get(layer.anchor!) ?? 0);
 +      if (prev && (prev.stop || u.start-prev.end>.45 || u.start<prev.end-.001 ||
-+          run.length>=2 && index+1<units.length && onsets.some(t=>Math.abs(t-at)<.045) &&
++          (run.length>=2 || run.length===1 && prev.end-prev.start>=.56 && prev.text.length>=5) &&
++          index+1<units.length && onsets.some(t=>Math.abs(t-at)<.045) &&
 +          boundary(prev,u,run.at(-2))<30)) flush();
 +      run.push(u);
 +    }
@@ -15221,10 +15222,10 @@ index 0000000..a0f6ba2
 +}
 diff --git a/frontend/src/studio/astra-graphics.ts b/frontend/src/studio/astra-graphics.ts
 new file mode 100644
-index 0000000..8934adf
+index 0000000..e6514c5
 --- /dev/null
 +++ b/frontend/src/studio/astra-graphics.ts
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,172 @@
 +import {pressFor, type Treatment} from "./press-art";
 +import {composition, type Arrangement} from "./editorial-frame";
 +import type { Word } from "./auto-edit";
@@ -15273,6 +15274,20 @@ index 0000000..8934adf
 +      }
 +    }
 +    const starts=lineBeats(lines,tokens,trigger?.at ?? first[0],last[1]);
++    // A literal quote is one utterance. A numeral inside it (e.g. «я хотел
++    // один кусочек») must not delay the start to the middle of the sentence.
++    if (g.kind==="quote") {
++      let from=0;
++      for (const [i,line] of lines.entries()) {
++        const part=line.split(/\s+/u).map(clean).filter(Boolean);
++        if (!part.length) break;
++        const index=tokens.findIndex((t,k)=>k>=from && (!i ? t.at>=(trigger?.at ?? first[0])-.035 : true) &&
++          part.every((p,j)=>tokens[k+j]?.key===p));
++        if (index<0 || (i>0 && index!==from)) break;
++        starts[i]=tokens[index].at;
++        from=index+part.length;
++      }
++    }
 +    const at=starts[0];
 +    const spread=g.zone==="split" || g.zone==="inset" || g.treatment==="cover";
 +    const hold=Math.min(4.5,Math.max(spread ? 2.15 : 1.25,lines.join(" ").length/17));
@@ -15299,11 +15314,11 @@ index 0000000..8934adf
 +    const lastBeat=starts.at(-1)!;
 +    const reading=Math.max(.86,Math.min(1.8,(lines.at(-1)?.length ?? 0)/17));
 +    const end=Math.min(stop,at+9,Math.max(at+hold,last[1],lastBeat+reading));
-+    return [{g,at,lines,end,beats:starts.map(t=>t-at),replaceLast:!!zero}];
++    return [{g,at,lines,end,tokens,beats:starts.map(t=>t-at),replaceLast:!!zero}];
 +  }).sort((a,b)=>a.at-b.at);
 +
 +  const added:Layer[]=[];
-+  for (const [i,{g,at,lines,end,beats,replaceLast}] of events.entries()) {
++  for (const [i,{g,at,lines,end,tokens,beats,replaceLast}] of events.entries()) {
 +    const until=Math.min(duration,end,(events[i+1]?.at ?? Infinity)-.12);
 +    // Wait long enough for the final spoken line. Don't flash a number
 +    // or a quote for a few frames when the next graphic starts too early.
@@ -15322,7 +15337,8 @@ index 0000000..8934adf
 +    const compact=lines.every(s=>s.length<=15) && g.kind!=="flow";
 +    const width=full ? 84 : compact ? 68 : 82;
 +    const y=full ? Math.max(30,Math.min(39,edit.caption.y-29)) : floating ? 17 : compact ? 19 : 21;
-+    added.push({...layer,anchor:slot?.clip.id,name:labels[g.kind],press,animation:"Появление",
++    const keyword=press==="mark" && tokens.find(w=>w.at>=at-.035 && w.at<until && w.key===clean(lines[0].split(/\s+/u).at(-1)!));
++    added.push({...layer,anchor:slot?.clip.id,name:labels[g.kind],press,...(keyword ? {markAt:Math.max(0,keyword.at-at)} : {}),animation:"Появление",
 +      astraVisual:{kind:g.kind,theme:g.theme,full,layout,floating,accent,values:g.values,beats,replaceLast},
 +      text:lines.join("\n"),width,pos:{x:50,y},
 +      style:{...layer.style,font:edit.captionAppearance?.style.font ?? layer.style.font,color:g.theme==="light"?"#101215":"#FFFFFF",background:"transparent"},
@@ -15384,10 +15400,10 @@ index 0000000..8934adf
 +}
 diff --git a/frontend/src/studio/astra-only.ts b/frontend/src/studio/astra-only.ts
 new file mode 100644
-index 0000000..de7de56
+index 0000000..f37bee4
 --- /dev/null
 +++ b/frontend/src/studio/astra-only.ts
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,207 @@
 +import { addGraphics, checkEditorial, layoutGraphics, type Graphic } from "./astra-graphics";
 +import { reflowAstraCaptions, readableAstraCaption } from "./astra-caption-flow";
 +import { sceneIntent, sceneOptions, sceneWeb } from "./scene-project";
@@ -15521,6 +15537,12 @@ index 0000000..de7de56
 +  const font=saved?.style.font || a.font;
 +  const appearance=(animation?:Animation)=>{
 +    const row=typography(saved ? {...a,size:saved.style.size}:a,intent,font,animation);
++    // A saturated dark emphasis over unmeasured footage needs a backing.
++    // Avoid the thin white halo around dark-blue letters on a blue frame.
++    if (plan.artDirection===1 && animation && mode!=="full" && a.background==="none" &&
++        row.style.color===a.accentColor && row.style.strokeColor==="#fafafa") {
++      row.style={...row.style,outline:false,background:"#fafafa",bubble:"box"};
++    }
 +    const placed=saved ? {...row,width:saved.width,pos:{...row.pos,x:saved.pos.x}} : row;
 +    return context && plan.editorial ? readableAstraCaption(placed,brief,mode,saved,!!animation) : placed;
 +  };
@@ -20774,7 +20796,7 @@ index 0000000..edd77f9
 +  };
 +}
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..21dfe5c 100644
+index 9b0b1c5..10c3c69 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,13 @@
@@ -21296,7 +21318,7 @@ index 9b0b1c5..21dfe5c 100644
 +  // Keep the editable caption and SRT, but don't typeset an exact quote
 +  // twice in the same frame. Hidden, moved-in-time or edited titles release it.
 +  const words=(s?:string)=>s?.toLowerCase().replaceAll("ё","е").replace(/[^\p{L}\p{N}]+/gu," ").trim();
-+  const quotes=new Set(layers.filter(l=>l.kind==="text" && (l.name==="Тезис" || l.press || l.paired || l.astraVisual) &&
++  const quotes=new Set(layers.filter(l=>l.kind==="text" && (l.name==="Тезис" || l.name==="Показатель" || l.press || l.paired || l.astraVisual) &&
 +    l.opacity>.9 && activeLayer(l,clip,source,t)).flatMap(l=>{
 +      const beats=l.astraVisual?.beats;
 +      const lines=l.text?.split("\n") ?? [];
@@ -21460,7 +21482,7 @@ index 9b0b1c5..21dfe5c 100644
    return bounds;
  }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..81c3a34 100644
+index 897144b..5f3d955 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
 @@ -1,13 +1,17 @@
@@ -21481,7 +21503,7 @@ index 897144b..81c3a34 100644
  
  export type TextStyle = {
    highlight?: string;
-@@ -15,16 +19,32 @@ export type TextStyle = {
+@@ -15,16 +19,33 @@ export type TextStyle = {
    size: number;
    color: string;
    background: string;
@@ -21496,6 +21518,7 @@ index 897144b..81c3a34 100644
  };
  export type Layer = {
 +  photoPair?:boolean;
++  markAt?:number;
 +  press?: import("./press-art").Press;
 +  astraVisual?: import("./astra-visual").AstraVisual;
 +  paired?: {id:string; kind:"contrast"|"progression"; part:"first"|"second"};
@@ -21515,7 +21538,7 @@ index 897144b..81c3a34 100644
    anchor?: string;
    start: number;
    end: number;
-@@ -33,11 +53,15 @@ export type Layer = {
+@@ -33,11 +54,15 @@ export type Layer = {
    angle: number;
    opacity: number;
    hidden: boolean;
@@ -21531,7 +21554,7 @@ index 897144b..81c3a34 100644
    assetId?: string;
  };
  export type Sound = {
-@@ -106,6 +130,46 @@ export function readLayers(edit: Edit): Layer[] {
+@@ -106,6 +131,46 @@ export function readLayers(edit: Edit): Layer[] {
        });
    return layers;
  }
@@ -21578,7 +21601,7 @@ index 897144b..81c3a34 100644
  export function sequence(clips: Clip[]) {
    let offset = 0;
    return clips.map((clip) => {
-@@ -140,9 +204,83 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
+@@ -140,9 +205,83 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
      cursor < l.end
    );
  }
@@ -21664,7 +21687,7 @@ index 897144b..81c3a34 100644
    const right = { ...clip, id: uid(), start: source, flag: undefined };
    const clips = [...edit.clips];
    clips.splice(index, 1, { ...clip, end: source }, right);
-@@ -150,9 +288,21 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
+@@ -150,9 +289,21 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
      if (l.anchor !== clip.id) return [l];
      if (l.end <= source) return [l];
      if (l.start >= source) return [{ ...l, anchor: right.id }];
@@ -21687,7 +21710,7 @@ index 897144b..81c3a34 100644
      ];
    });
    return { ...edit, clips, layers };
-@@ -165,8 +315,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
+@@ -165,8 +316,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
    clips.splice(i + 1, 0, copy);
    const layers = readLayers(edit);
    return {
@@ -21697,7 +21720,7 @@ index 897144b..81c3a34 100644
      layers: [
        ...layers,
        ...layers
-@@ -178,8 +327,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
+@@ -178,8 +328,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
  export function removeClip(edit: Edit, id: string): Edit {
    if (edit.clips.length < 2) return edit;
    return {
@@ -21707,7 +21730,7 @@ index 897144b..81c3a34 100644
      layers: readLayers(edit).filter((l) => l.anchor !== id),
    };
  }
-@@ -198,18 +346,18 @@ export function trimClip(
+@@ -198,18 +347,18 @@ export function trimClip(
            ...c,
            [edge]:
              edge === "start"
@@ -21730,7 +21753,7 @@ index 897144b..81c3a34 100644
    const fresh = edit.clips.flatMap((c) =>
      cues
        .filter((q) => q.end > c.start && q.start < c.end)
-@@ -221,9 +369,7 @@ export function importCaptions(
+@@ -221,9 +370,7 @@ export function importCaptions(
          ),
          anchor: c.id,
          text: q.text,
@@ -21741,7 +21764,7 @@ index 897144b..81c3a34 100644
        })),
    );
    return {
-@@ -231,18 +377,25 @@ export function importCaptions(
+@@ -231,18 +378,25 @@ export function importCaptions(
      layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
    };
  }
@@ -27253,10 +27276,10 @@ index 0000000..454acfd
 +.me-extra-track .me-cue-edge.end { transform: translateX(-8%); }
 diff --git a/frontend/src/studio/paired-scenes.ts b/frontend/src/studio/paired-scenes.ts
 new file mode 100644
-index 0000000..49fb7a5
+index 0000000..c89114e
 --- /dev/null
 +++ b/frontend/src/studio/paired-scenes.ts
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,110 @@
 +import { wordTimeline } from "./caption-motion";
 +import { displayCopy, usefulCallout } from "./generated-copy";
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
@@ -27330,7 +27353,11 @@ index 0000000..49fb7a5
 +    if (!a || !b || b.start-a.start<.6-1e-6 || b.start-a.start>6 || b.start<a.end-.02 ||
 +        key(a.text)===key(b.text) || seen.has(key(a.text)) || seen.has(key(b.text))) continue;
 +    const end=Math.min(length,Math.max(b.end+.6,b.start+1.6,b.start+.6+b.text.length/14));
-+    if (end-b.start<Math.max(1.1,b.text.length/16) || taken.some(([s,e])=>s<end+.6 && e>a.start-.6)) continue;
++    // A final answer can end right at the cut. Allow a short, completely
++    // spoken phrase to land there without cutting a word or overlapping.
++    const spacing=edit.brief?.astraOnly ? .12 : .6;
++    const minRead=edit.brief?.astraOnly && end===length ? Math.max(.9,b.text.length/17) : Math.max(1.1,b.text.length/16);
++    if (end-b.start<minRead || taken.some(([s,e])=>s<end+spacing && e>a.start-spacing)) continue;
 +    const overlap=occupied.filter(row=>row.start<end+.1 && row.end>a.start-.1);
 +    // Keep uploaded footage, manual edits and the author's caption position.
 +    if (overlap.some(({l})=>l.kind!=="caption" || l.treatment)) continue;
@@ -27348,6 +27375,7 @@ index 0000000..49fb7a5
 +      const color=i===0 ? normal : accent;
 +      const rgb=parseInt(color.slice(1),16);
 +      const dark=(rgb>>16)*.299+((rgb>>8)&255)*.587+(rgb&255)*.114<115;
++      const plate=i===1 && edit.brief?.astraOnly && dark;
 +      added.push({...layer, anchor:slot?.clip.id, text:q.text,
 +        name:pair.kind==="progression" ? "Последовательность" : "Сопоставление",
 +        paired:{id:first.id,kind:pair.kind,part:i===0?"first":"second"},
@@ -27355,8 +27383,8 @@ index 0000000..49fb7a5
 +        animation:d.animation==="Без анимации" ? "Без анимации" : i===0?"Появление":"Подъём",
 +        style:{...layer.style, size:Math.min(i===0?8:11,(i===0?6.9:9.5)*(d.textScale ?? 1)),
 +          font:saved?.font ?? "Inter", color, bold:i===1, italic:saved?.italic ?? false,
-+          background:"transparent",outline:true,strokeWidth:3.5,
-+          strokeColor:dark?"#ffffff":"#101015",shadowColor:dark?"#ffffff":"#11111b"}});
++          background:plate ? "#fafafa" : "transparent",outline:!plate,strokeWidth:3.5,
++          strokeColor:dark?"#ffffff":"#101015",shadowColor:plate?"transparent":dark?"#ffffff":"#11111b"}});
 +      seen.add(key(q.text));
 +    }
 +  }
@@ -28088,10 +28116,10 @@ index 0000000..b64badf
 +}
 diff --git a/frontend/src/studio/press-art.ts b/frontend/src/studio/press-art.ts
 new file mode 100644
-index 0000000..fe36f18
+index 0000000..4bc4640
 --- /dev/null
 +++ b/frontend/src/studio/press-art.ts
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,178 @@
 +import { sceneEnter } from "./scene-motion";
 +import { contrast, defaultAccent, legible } from "./style-ink";
 +import { balancedRows } from "./typography";
@@ -28114,7 +28142,7 @@ index 0000000..fe36f18
 +    role==="thesis" || role==="focus" ? "strip" : undefined;
 +  if (kind==="cover" && (seconds<1.9 || seconds>4.5)) return "strip";
 +  if (kind==="paper" && (role==="focus" || text.length<5)) return;
-+  if (kind==="mark" && lines[0].length>24) return "strip";
++  if (kind==="mark" && lines[0].length>32) return "strip";
 +  if (kind && ["mark","strip","note","paper","cover"].includes(kind)) return kind;
 +}
 +
@@ -28201,7 +28229,7 @@ index 0000000..fe36f18
 +    const rows=balancedRows(label,avail,measure,rowsAllowed) ?? [label];
 +    size*=Math.min(1,avail/Math.max(1,...rows.map(measure)));
 +    set();
-+    const leading=size*(big ? 1.02 : 1.16);
++    const leading=size*(big ? 1.02 : mark ? 1.32 : 1.16);
 +    const height=rows.length*leading+u*(paper ? 3.75 : i ? 1.3 : 2.2);
 +    return {set,rows,size,leading,height,width:Math.min(maxW-2*quotePad,Math.max(...rows.map(measure))+2*inset)};
 +  });
@@ -28246,11 +28274,12 @@ index 0000000..fe36f18
 +      const wordWidth=Math.min(measure(word),avail);
 +      const x=(Math.min(avail,measure(row))-wordWidth)/2;
 +      const cy=(b.rows.length-1)*b.leading/2;
-+      const stroke=still ? 1 : sceneEnter(time-.16,.48);
++      const start=Math.min(l.markAt ?? .16,Math.max(0,duration-.35));
++      const stroke=still ? 1 : sceneEnter(time-start,Math.min(.44,duration-start-.06));
 +      c.strokeStyle=legible(accent,bg);
 +      c.lineWidth=.46*u; c.lineCap="round";
 +      c.beginPath();
-+      c.ellipse(x,cy,wordWidth/2+1.24*u,b.size*.61,-.028,-.95,-.95+6.27*stroke);
++      c.ellipse(x,cy,wordWidth/2+1.24*u,b.size*.605,-.012,-.95,-.95+6.27*stroke);
 +      c.stroke();
 +    }
 +    if (paper && (i===0 || i===lines.length-1)) {
@@ -29440,10 +29469,10 @@ index 0000000..e73e603
 +}
 diff --git a/frontend/src/studio/scene-plan.ts b/frontend/src/studio/scene-plan.ts
 new file mode 100644
-index 0000000..1010467
+index 0000000..7ffe26a
 --- /dev/null
 +++ b/frontend/src/studio/scene-plan.ts
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,306 @@
 +import { pressFor, type Treatment } from "./press-art";
 +import { measurement } from "./spoken-facts";
 +import { usefulCallout } from "./generated-copy";
@@ -29572,11 +29601,11 @@ index 0000000..1010467
 +  const certainty=(i:number,n:number)=> /^(?:100%|100 процентов|сто процентов)$/iu.test(
 +    tokens.slice(i,i+n).map(t=>t.raw).join(" ").replace(/[.,!?]+$/u,"")) &&
 +    /^(?:есть|будет|были|уверен|точно|да|нет|знаю|прав|так|получится|согласен)$/u.test(tokens[i+n]?.word);
-+  function amount(i:number) {
++  function amount(i:number,literal=false) {
 +    // Preserve an explicit lower/upper bound. Never turn a qualified amount
 +    // into an exact one when the model sends only the numeric fragment.
 +    const qualifier=tokens[i]?.word;
-+    if (qualifier!=="минимум" && qualifier!=="максимум") return measurement(tokens,i);
++    if (qualifier!=="минимум" && qualifier!=="максимум") return measurement(tokens,i,literal);
 +    if (/^(?:не|ни|без)$/u.test(tokens[i-1]?.word)) return;
 +    const value=measurement(tokens.slice(i+1,i+7),0);
 +    if (value) return {count:value.count+1,label:qualifier+" "+value.label};
@@ -29614,9 +29643,21 @@ index 0000000..1010467
 +    const at=list[0].at, last=list.at(-1)!;
 +    let text=list.map(t=>t.raw).join(" ").replace(/^[«"“]+|[»"”,.;:!]+$/gu,"");
 +    if (row.role==="fact") {
-+      const measure=amount(start);
++      const measure=amount(start,!!strict && list.length===2);
 +      if (d.facts===false || !measure || measure.count!==list.length || certainty(start,list.length)) return [];
 +      text=measure.label;
++    }
++    if (strict && row.role==="question" && !text.endsWith("?") &&
++        /^(?:зачем|почему|куда|откуда|кто|что|когда|где|как|сколько|какой|какая|какие|какое|можно ли|стоит ли)\s/iu.test(text)) {
++      // A question can span several ASR cues. Use the actual words and
++      // punctuation from the same utterance, never a later unrelated question.
++      const tail=tokens.slice(start+list.length,start+list.length+6);
++      let prior=last;
++      for (const token of tail) {
++        if (token.at-prior.until>.48 || /[.!?…]$/u.test(prior.raw)) break;
++        if (/\?$/u.test(token.raw)) {text+="?";break;}
++        prior=token;
++      }
 +    }
 +    const numericItem=row.role==="list" && /\d/u.test(text);
 +    if (numericItem) {
@@ -29631,7 +29672,7 @@ index 0000000..1010467
 +        row.role==="question" && (!text.endsWith("?") || match.length<2) ||
 +        row.role==="step" && match.length<2 || row.role==="list" && text.length>19) return [];
 +    if (last.until-at>3.5) return [];
-+    return [{at,until:last.until,text,role:row.role,zone:row.zone,treatment:row.treatment}];
++    return [{at,until:last.until,keyword:last.at-at,text,role:row.role,zone:row.zone,treatment:row.treatment}];
 +  }).sort((a,b)=>a.at-b.at).filter((row,i,all)=>!i || row.at!==all[i-1].at);
 +  const reserved=new Set<string>();
 +  const pinned=look?.caption || d.textY!==undefined;
@@ -29648,7 +29689,7 @@ index 0000000..1010467
 +  const added:Layer[]=[];
 +  const seen=new Set<string>();
 +  let next=0;
-+  for (const [i,{at,text,until,role,zone,treatment}] of points.entries()) {
++  for (const [i,{at,text,until,keyword,role,zone,treatment}] of points.entries()) {
 +    if (at<next || seen.has(key(text))) continue;
 +    if (added.length>=12) break;
 +    if (role==="list") {
@@ -29721,6 +29762,7 @@ index 0000000..1010467
 +    const branded=role==="fact" && (d.accentColor || look?.caption?.style.highlight);
 +    added.push({...layer, anchor:slot?.clip.id, text:title, name:names[role], width:below ? 72 : 84, pos:below ? {x:44,y:67} : {x:50,y},
 +      press:below && press==="cover" ? "strip" : press,
++      ...(press==="mark" ? {markAt:keyword} : {}),
 +      animation:d.animation==="Без анимации" ? "Без анимации" : press ? "Появление" : role==="thesis" ? "Проявка" : term ? "Наезд" : step ? "Слева" : "Подъём",
 +      style:{...layer.style, size, highlight:press ? d.accentColor : role==="fact" ? ink : undefined, font:look?.caption?.style.font ?? (series ? "Playfair Display" : "Inter"), color:press ? "#ffffff" : branded ? (dark ? "#ffffff" : "#121218") : ink,
 +        italic:role==="question" || (series && !look?.caption), outline:!step && !branded, strokeWidth:3.5, strokeColor:dark?"#ffffff":"#101015", shadowColor:"#11111b",
@@ -31872,10 +31914,10 @@ index 6d1edcc..bfa39b0 100644
      URL.revokeObjectURL(url);
 diff --git a/frontend/src/studio/spoken-facts.ts b/frontend/src/studio/spoken-facts.ts
 new file mode 100644
-index 0000000..29f56dc
+index 0000000..f317f08
 --- /dev/null
 +++ b/frontend/src/studio/spoken-facts.ts
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,47 @@
 +// Display only complete spoken measurements. Numbers are reformatted for the
 +// callout; the original words, captions and ASR alignment remain untouched.
 +const ones:Record<string,number> = {
@@ -31889,7 +31931,7 @@ index 0000000..29f56dc
 +const magnitude=/^(?:тысяч[аиу]?|миллион(?:а|ов)?|млн|миллиард(?:а|ов)?)$/u;
 +const partial=/^(?:свыше|почти|порядка|больше|более|меньше|менее|около|примерно|минимум|максимум|лишь|всего|до|от|между|без|не|ни|минус|плюс|ста|сто|двести|триста|четыреста|пятьсот|шестьсот|семьсот|восемьсот|девятьсот|запятая|целых|целая)$/u;
 +type Token={word:string;raw:string};
-+export function measurement(tokens:Token[], i:number) {
++export function measurement(tokens:Token[], i:number, literalCount=false) {
 +  const t=tokens[i], before=tokens[i-1];
 +  if (!t || !/^[\p{L}\d]/u.test(t.raw) || (before && /^[+−–—-]$/u.test(before.raw))) return;
 +  if (before && !/[.!?]$/u.test(before.raw) &&
@@ -31907,7 +31949,16 @@ index 0000000..29f56dc
 +  if (/^(?:19|20)\d\d$/u.test(value) && /^год/u.test(part)) return;
 +  if (magnitude.test(part)) j++;
 +  if (unit.test(tokens[j]?.word) || /^[%₽€$][.,!?]?$/u.test(tokens[j]?.raw)) j++;
-+  else if (!magnitude.test(part)) return;
++  else if (!magnitude.test(part)) {
++    // When the director selected an exact, complete count, keep the noun
++    // heard in the source. Never mine arbitrary nouns for offline highlights.
++    if (!literalCount || !/^\d{1,7}$/u.test(t.word) || !/^[\p{L}][\p{L}–-]{2,23}$/u.test(part) ||
++        /^(?:декабр|январ|феврал|марта|апрел|мая|июн|июл|август|сентябр|октябр|ноябр|тысяч|миллион|миллиард|год|лет$)/u.test(part) ||
++        /^(?:или|для|про|без|как|тут|вот|это|уже|был[аио]?|есть|всего|раза?|дней|там|нас|что|надо|ещ[её]|только|чтобы|будет|стало|нет|разных|новых)$/u.test(part) ||
++        /(?:ых|их|ого|его|ую|ые|ие|ая|ое|ее|ый|лась|лись|ать|ить|ют)$/u.test(part) ||
++        partial.test(part) || ones[part] || tens[part]) return;
++    j++;
++  }
 +  const words=tokens.slice(i,j);
 +  if (words.slice(0,-1).some(t=>/[.,;:!?]$/u.test(t.raw))) return;
 +  const label=value+" "+tokens.slice(firstUnit,j)
@@ -34588,10 +34639,10 @@ index 8a41cce..4ef7357 100644
    </body>
 diff --git a/frontend/tests/astra-art.test.mjs b/frontend/tests/astra-art.test.mjs
 new file mode 100644
-index 0000000..b8b4925
+index 0000000..6c68457
 --- /dev/null
 +++ b/frontend/tests/astra-art.test.mjs
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,297 @@
 +import {after,test} from "node:test";
 +import {strict as assert} from "node:assert";
 +import {createServer} from "vite";
@@ -34689,6 +34740,205 @@ index 0000000..b8b4925
 +  const prior={insert:{x:50,y:28,width:70}};
 +  edit.layers.unshift({...makeLayer("image",1,3),materialId:"left",photoPair:true,pos:{x:29,y:21}});
 +  assert.deepEqual(captureLook(edit,prior).insert,prior.insert);
++});
++
++// Speech, timing and answer from a synthetic production contract check.
++// This fixture never calls the provider, generates media or reads user data.
++test("All five verified scenes survive normal speech boundaries without losing caption words",()=>{
++  const texts=[
++  "Зачем я закрыл кондитерскую",
++  "в самый прибыльный месяц?",
++  "За неделю мы испекли 300 тортов",
++  "и выбросили 90 из них",
++  "Я спросил покупателя почему он ушёл",
++  "Он сказал: «Я хотел один кусочек»",
++  "Тогда мы убрали целые торты с витрины",
++  "и начали продавать по кусочку",
++  "Теперь к вечеру пусто",
++  "и впервые это хорошая новость"
++];
++  const plan={
++  "astraOnly": true,
++  "model": "openai/gpt-6.3-astra",
++  "modelVerified": true,
++  "frameCount": 4,
++  "cuts": [],
++  "appearance": {
++    "font": "Inter",
++    "size": 6,
++    "y": 70,
++    "animation": "words",
++    "textColor": "#ffffff",
++    "accentColor": "#3052ee",
++    "background": "none"
++  },
++  "emphasis": [
++    {
++      "cue": 3,
++      "through": 3,
++      "animation": "rise"
++    },
++    {
++      "cue": 5,
++      "through": 5,
++      "animation": "rise"
++    },
++    {
++      "cue": 8,
++      "through": 8,
++      "animation": "words"
++    },
++    {
++      "cue": 9,
++      "through": 9,
++      "animation": "rise"
++    }
++  ],
++  "retakes": [],
++  "camera": [
++    {
++      "cue": 0,
++      "through": 1,
++      "move": "push",
++      "zoom": 10
++    },
++    {
++      "cue": 3,
++      "through": 3,
++      "move": "punch",
++      "zoom": 14
++    },
++    {
++      "cue": 4,
++      "through": 4,
++      "move": "release",
++      "zoom": 8
++    },
++    {
++      "cue": 5,
++      "through": 5,
++      "move": "push",
++      "zoom": 12
++    },
++    {
++      "cue": 6,
++      "through": 7,
++      "move": "release",
++      "zoom": 9
++    },
++    {
++      "cue": 8,
++      "through": 9,
++      "move": "push",
++      "zoom": 15
++    }
++  ],
++  "pairs": [
++    {
++      "kind": "contrast",
++      "first": {
++        "cue": 6,
++        "text": "целые торты"
++      },
++      "second": {
++        "cue": 7,
++        "text": "по кусочку"
++      },
++      "zone": "top"
++    },
++    {
++      "kind": "progression",
++      "first": {
++        "cue": 8,
++        "text": "к вечеру пусто"
++      },
++      "second": {
++        "cue": 9,
++        "text": "хорошая новость"
++      },
++      "zone": "top"
++    }
++  ],
++  "scenes": [
++    {
++      "cue": 0,
++      "role": "question",
++      "text": "Зачем я закрыл кондитерскую",
++      "treatment": "mark",
++      "zone": "top"
++    },
++    {
++      "cue": 2,
++      "role": "fact",
++      "text": "300 тортов",
++      "zone": "top"
++    }
++  ],
++  "corrections": [],
++  "artDirection": 1,
++  "sceneVersion": 2,
++  "placements": [],
++  "editorial": true,
++  "graphics": [
++    {
++      "cue": 5,
++      "through": 5,
++      "kind": "quote",
++      "zone": "top",
++      "theme": "light",
++      "lines": [
++        "Я хотел один кусочек"
++      ],
++      "trigger": "«Я",
++      "values": [],
++      "treatment": "paper"
++    }
++  ],
++  "illustrations": []
++};
++  const cues=texts.map((text,i)=>({...makeLayer("caption",i*2.65,i*2.65+2.48),anchor:"a",text}));
++  const words=cues.flatMap(c=>{
++    const parts=c.text.split(" ");
++    return parts.map((text,i)=>({text,start:c.start+i*2.48/parts.length,end:c.start+(i+1)*2.48/parts.length}));
++  });
++  const edit={...makeEdit(false,26.5,defaults,.5),clips:[{id:"a",start:0,end:26.5}]};
++  const brief={...makeChat([],"",ASTRA_MODEL),astraOnly:true};
++  const out=composeAstra({edit,words,rules:defaults},cues,brief,plan,{brief,media:[],skipped:[]});
++  assert.equal(out.planning.planned,5);
++  assert.equal(out.planning.placed,5);
++  const title=out.layers.find(l=>l.press==="mark");
++  assert.ok(title.text.endsWith("?"));
++  assert.equal(title.markAt,words[3].start);
++  assert.ok(out.layers.some(l=>l.name==="Показатель" && l.text==="300 тортов"));
++  const paper=out.layers.find(l=>l.press==="paper");
++  assert.ok(Math.abs(paper.start-words.find(w=>w.text==="«Я").start)<.001);
++  assert.equal(out.layers.filter(l=>l.kind==="caption").map(l=>l.text).join(" "),texts.join(" "));
++  const pairs=out.layers.filter(l=>l.paired);
++  assert.equal(pairs.length,4);
++  assert.ok(pairs[1].end<pairs[2].start);
++  assert.equal(pairs[3].end,26.5);
++  for(const t of [2.2,7.44,15.25,17.4,25.9]) {
++    const frame=draw({edit:out,words},t);
++    assert.ok(frame.bounds.length>0);
++    assert.equal(frame.bounds.length,t>25?2:1,JSON.stringify([t,frame.text]));
++  }
++});
++
++test("An unfamiliar noun requires the literal whole count, with date, qualifier and sign protection",async()=>{
++  const {addScenes}=await load("scene-plan");
++  function run(phrase,text=phrase) {
++    const edit={...makeEdit(false,4,defaults,.5),brief:{astraOnly:true},clips:[{id:"a",start:0,end:4}]};
++    const cue={...makeLayer("caption",0,2.4),anchor:"a",text:phrase};
++    const result=addScenes(edit,[cue],[],[{cue:0,role:"fact",text}],{});
++    return result.layers?.find(l=>l.kind==="text")?.text;
++  }
++  assert.equal(run("102 велосипеда"),"102 велосипеда");
++  assert.equal(run("20 фотографий"),"20 фотографий");
++  assert.equal(run("6 декабря"),undefined);
++  assert.equal(run("более 20 фотографий","20 фотографий"),undefined);
++  assert.equal(run("минус 300 тортов","300 тортов"),undefined);
++  assert.equal(run("300 новых клиентов","300 новых"),undefined);
++  assert.equal(run("300 тортов","300 столов"),undefined);
 +});
 diff --git a/frontend/tests/astra-caption-flow.test.mjs b/frontend/tests/astra-caption-flow.test.mjs
 new file mode 100644
