@@ -28,3 +28,11 @@ test('A paper quote preserves the complete spoken claim, including negation and 
   assert.equal(read('лучилось сегодня').length,0);
   assert.equal(read('не получилось сегодня')[0].treatment,'paper');
 });
+
+test('Illustrated props are a closed vocabulary on a validated statement, opt-in per project',()=>{
+  const read=(extra={},prop='applications')=>readGraphics({...data,sceneVersion:2,...extra},[{...row,prop}]);
+  assert.equal(read()[0].prop,undefined);
+  assert.equal(read({storyVersion:1})[0].prop,'applications');
+  assert.equal(read({storyVersion:1},'https://example.org/a.png')[0].prop,undefined);
+  assert.deepEqual(read({storyVersion:1,cues:['12 рублей','за месяц']}),[]);
+});

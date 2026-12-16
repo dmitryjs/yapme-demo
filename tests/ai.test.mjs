@@ -941,7 +941,14 @@ test('Direct clients opt in to composable art and paired photos without a second
   answer.placements[1].phrase='';
   const other=await state.plan({...input,runId:'press-run-02'});
   assert.ok(other.data.placements.every(p=>!p.pair));
-  const quiet=await state.plan({...input,graphics:false,runId:'press-run-03'});
+  const illustrated=await state.plan({...input,storyVersion:1,runId:'story-run-01'});
+  assert.equal(illustrated.data.storyVersion,1);
+  const schemaV2=state.calls.at(-1).response_format.json_schema.schema.properties;
+  assert.ok(schemaV2.graphics.items.properties.prop.enum.includes('applications'));
+  assert.ok(!schema.graphics.items.properties.prop);
+  assert.match(state.calls.at(-1).messages[0].content,/склейку видеодорожки/);
+  const quiet=await state.plan({...input,storyVersion:1,graphics:false,runId:'press-run-03'});
+  assert.equal(quiet.data.storyVersion,undefined);
   assert.deepEqual(quiet.data.scenes,[]);
   assert.deepEqual(quiet.data.graphics,[]);
   assert.doesNotMatch(state.calls.at(-1).messages[0].content,/Журнальный коллаж/);

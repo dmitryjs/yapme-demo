@@ -5,7 +5,7 @@ import {readStream} from '../lib/polza-stream.mjs';
 import {serveJob,ticketFor,validTicket} from '../lib/ai-jobs.mjs';
 import { verifyTelegram } from '../lib/telegram.mjs';
 
-import { editorialSchema, editNotes, readGraphics, pressDirection } from '../lib/editorial.mjs';
+import { editorialSchema, editNotes, readGraphics, pressDirection, storyDirection } from '../lib/editorial.mjs';
 import { directorPrompt, readScenes, readCutPlan, illustrate, requestsMedia } from '../lib/director.mjs';
 import { publicSubjectsFor, findPublicImage } from '../lib/public-media.mjs';
 
@@ -323,9 +323,10 @@ function directRequest(model,input) {
   // Old mini-apps cannot render a magazine spread. Advertise the expanded
   // vocabulary only to clients that share the compositor and speech clock.
   const art=!!context && input.artDirection===1;
+  const story=art && input.storyVersion===1 && context.data.graphics;
   const treatment=art && context.data.graphics ? {treatment:choice(['auto','plain','cover','strip','mark','note','paper'])} : {};
   const schema=objectSchema({
-    ...(editorial ? editorialSchema(list,choice,publicSubjectsFor(input),treatment) : {}),
+    ...(editorial ? editorialSchema(list,choice,publicSubjectsFor(input),treatment,story) : {}),
     ...(context?.assets.length ? {placements:list({asset:item,cue:item,phrase:str,offsetMs:item,holdMs:item,...(art ? {pair:{type:'boolean'}} : {})})} : {}),
     cuts:{type:'array',items:item},
     retakes:list({cue:item,through:item,repeat:item}),
@@ -355,7 +356,7 @@ speech: [номер реплики, начало мс, конец мс, текс
     '\n'+pressDirection+'\nПри top учитывай свободное место именно на исходном кадре. Базовые субтитры идут фразами, solo только по просьбе автора или кратко в emphasis. Размер visualStyle.caption.size указан в процентах ширины. Цвет бренда используй и в графике.' : '') +
     (context.assets.length ? '\nВ placements ставь pair=true только для двух уместных фотографий рядом с одинаковыми cue, phrase и holdMs, когда они дополняют друг друга. Для видео, скриншотов, последовательности и остальных случаев pair=false.' : '') : '';
   const directions=editorial ? prompt
-    +"\n"+editNotes(duration,cues.length,!!context,art)+guidance+attach+staging : prompt;
+    +"\n"+editNotes(duration,cues.length,!!context,art,story)+guidance+attach+staging+(story ? '\n'+storyDirection : '') : prompt;
   const plan=chat(model,directions,data,schema,editorial ? (duration>120000 ? 10000 : 5400) : duration>120000 ? 6144 : 3200);
   // A single short request. Do not retry on a different model or mix in
   // another creative pass while waiting for the result.
@@ -401,6 +402,7 @@ function readDirect(input,model,result,data) {
     corrections:proofread(input,data.corrections)};
   const contextual=input.sceneVersion===2;
   if (contextual && input.artDirection===1) output.artDirection=1;
+  if (output.artDirection && input.storyVersion===1 && input.graphics!==false) output.storyVersion=1;
   const quiet=contextual && input.graphics===false;
   if (contextual) {
     output.sceneVersion=2;
@@ -875,6 +877,7 @@ async function perform(request,body,key,action,input,model,now,background) {
       event:'director', stream:background, version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
       costRub:Number.isFinite(result.usage?.cost_rub) ? result.usage.cost_rub : undefined,
       materials:input.assets?.length??0, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
+      story:output.storyVersion, vectors:output.graphics?.filter(g=>g.prop).length,
       composed:(output.graphics??[]).concat(output.scenes??[]).filter(s=>s.treatment && !['plain','auto'].includes(s.treatment)).length,
       graphics:output.graphics?.length??0, shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
       retakes:output.retakes?.length??0, pictures:output.pictures?.length??0, inserts:output.placements?.length??0,
