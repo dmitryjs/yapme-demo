@@ -13,3 +13,10 @@ test('Reconcile graphic numerals with speech and reject invented facts, unsuppor
   assert.deepEqual(read({kind:'quote',lines:['на рекламу.']})[0].lines,['на рекламу']);
   assert.equal(read({kind:'chart',through:2,lines:['12 тыс. $','Ноль'],values:[12000,0]}).length,1);
 });
+test('Illustrated speech layout survives validation without authorizing unrelated content',()=>{
+  for (const zone of ['split','inset']) {
+    assert.equal(readGraphics(data,[{...row,zone}])[0].zone,zone);
+    assert.deepEqual(readGraphics(data,[{...row,zone,lines:['За 100 000 $']}]),[]);
+  }
+  assert.deepEqual(readGraphics(data,[{...row,zone:'bad'}]),[]);
+});

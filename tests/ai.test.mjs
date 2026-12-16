@@ -17,19 +17,19 @@ const ai = readFileSync(new URL('../api/ai.mjs',import.meta.url),'utf8')
   .replace('../lib/public-media.mjs',new URL('../lib/public-media.mjs',import.meta.url).href);
 const {default:handler} = await import(moduleURL(ai));
 const bot = '999888777';
-function launch(id) {
-  const params = new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id})});
+function launch(id,age=0) {
+  const params = new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)-age),user:JSON.stringify({id})});
   const payload = bot+':WebAppData\n'+[...params.entries()].map(([k,v])=>k+'='+v).join('\n');
   params.append('signature',sign(null,Buffer.from(payload),privateKey).toString('base64url'));
   return params.toString();
 }
-async function call(action, data={}, initData=launch(101)) {
+async function call(action, data={}, initData=launch(101),headers={}) {
   const response = {
     setHeader(name,value) { assert.equal(name,'Cache-Control'); assert.match(value,/no-store/); },
     status(code){this.code=code;return this;},
     json(body){this.data=body;},
   };
-  await handler({method:'POST',headers:{'content-type':'application/json'},body:{initData,action,...data}},response);
+  await handler({method:'POST',headers:{'content-type':'application/json',...headers},body:{initData,action,...data}},response);
   return response;
 }
 const stats = {low:.2,mid:.4,high:.73,neutrals:.4,saturation:.23,redGreen:1,blueGreen:1,
@@ -666,7 +666,7 @@ test('Astra only receives the source clock and cut options, never saved styles, 
   const respond=(answer,id=model)=>Response.json({model:id,choices:[{message:{parsed:answer}}]});
   state.response=()=>respond(answer);
   for (const bad of [{style:'clean'},{brief:'Не делай зумы'},{assets:[]},{glossary:['Личное']},{frames:[]},
-    {visualStyle:{}},{autoMedia:true},{model:'google/gemini-3.8-flash'},{runId:null},{candidates:[['pause',10,1]]}])
+    {visualStyle:{}},{approach:'punchy'},{autoMedia:true},{model:'google/gemini-3.8-flash'},{runId:null},{candidates:[['pause',10,1]]}])
     assert.equal((await state.plan({...input,...bad})).code,400);
   assert.equal(state.calls.length,0);
   const {data,code}=await state.plan(input);
@@ -754,7 +754,8 @@ test('Astra v2 routes user instructions, style and timed footage together with g
   const first={asset:0,cue:1,offsetMs:17600,holdMs:2400,phrase:'стиль'};
   const second={asset:0,cue:2,offsetMs:20700,holdMs:2100,phrase:'цвет'};
   const answer={cuts:[],appearance,camera:[],pairs:[],scenes:[],retakes:[],emphasis:[],corrections:[],graphics:[],illustrations:[],
-    placements:[first,second,second,{asset:1,cue:4,offsetMs:999,phrase:'XX'},{asset:2,cue:5},{asset:8,cue:1},{asset:0,cue:6}]};
+    placements:[first,second,second,{asset:1,cue:4,offsetMs:999,phrase:'XX'},
+      {asset:1,cue:2,phrase:'версия'},{asset:2,cue:4,phrase:'Вторая версия'},{asset:8,cue:1},{asset:0,cue:6}]};
   state.response=()=>Response.json({model,choices:[{message:{parsed:answer}}]});
   for (const bad of [{assets:[{...video,framesMs:[5,4]}]},{assets:[{...video,framesMs:[40001]}]},
       {reference:'x'.repeat(401)},{glossary:['\n']},{autoMedia:'true'},{brief:'a'.repeat(6001)}]) {
@@ -763,10 +764,12 @@ test('Astra v2 routes user instructions, style and timed footage together with g
   assert.equal(state.calls.length,0);
   const r=await state.plan(input);
   assert.equal(r.code,200);
-  assert.deepEqual(r.data.placements,[first,second,{asset:1,cue:4},{asset:2,cue:5}]);
+  assert.deepEqual(r.data.placements,[first,second,{asset:2,cue:5,phrase:"Вторая версия"}]);
   const payload=state.calls[0];
   const choices=payload.response_format.json_schema.schema;
   assert.ok(choices.required.includes('placements') && choices.required.includes('graphics'));
+  assert.ok(payload.messages[0].content.includes("zone=inset"));
+  assert.deepEqual(choices.properties.graphics.items.properties.zone.enum,['top','full','split','inset']);
   const [message]=payload.messages[1].content;
   const data=JSON.parse(message.text);
   assert.equal(data.brief,input.brief);
@@ -778,6 +781,44 @@ test('Astra v2 routes user instructions, style and timed footage together with g
   assert.deepEqual(clean.data.placements,[]);
 });
 
+test('Astra v2 picks one optional direction per edit while keeping the author palette and cache boundaries',async t=>{
+  const state=fixture(t,1147);
+  const model='openai/gpt-6.3-astra';
+  const caption={x:50,y:68,width:78,textColor:'#ffffff',accentColor:'#304bff'};
+  const input={style:undefined,editorial:true,astraOnly:true,model,runId:'same-run-1',director:true,
+    sceneVersion:2,brief:'Сохрани паузу в начале',reference:'Жёлтый акцент',visualStyle:{caption},
+    autoMedia:false,allowRetakes:true,cutPlan:true,candidates:[],cues:['Привет'],clock:[[0,2200]],
+    frames:[{cue:0,image:asImage(jpg)}]};
+  const appearance={size:7,y:70,font:'Inter',textColor:'#ffffff',accentColor:'#304bff',animation:'words',background:'none'};
+  const answer={cuts:[],appearance,camera:[],pairs:[],scenes:[],retakes:[],emphasis:[],corrections:[],graphics:[],illustrations:[]};
+  state.response=()=>Response.json({model,choices:[{message:{parsed:answer}}]});
+  for (const approach of [null,false,'','auto','punchy\nPRIVATE','__proto__','toString',['calm'],{name:'explain'}]) {
+    const r=await state.plan({...input,approach});
+    assert.equal(r.code,400);
+    assert.equal(r.data.error,'invalid_brief');
+  }
+  assert.equal((await state.plan({...input,editorial:'true',approach:'calm'})).code,400);
+  assert.equal(state.calls.length,0);
+  for (const [approach,name] of [[undefined],['calm','Спокойно'],['punchy','Динамично'],['explain','Наглядно']]) {
+    const before=state.calls.length;
+    for (let i=0;i<2;i++) assert.equal((await state.plan({...input,approach})).code,200);
+    assert.equal(state.calls.length,before+1);
+    const [system,user]=state.calls.at(-1).messages;
+    const data=JSON.parse(user.content[0].text);
+    assert.equal(data.approach,approach);
+    assert.deepEqual(data.visualStyle.caption,caption);
+    assert.equal(data.brief,input.brief);
+    assert.match(system.content,/textColor и accentColor из visualStyle\.caption/);
+    assert.doesNotMatch(system.content,/Жёлтый акцент|Сохрани паузу в начале/);
+    for (const label of ['Спокойно','Динамично','Наглядно'])
+      assert.equal(system.content.includes(label+'.'),label===name);
+  }
+  const cues=Array(6).fill('Говорю спокойно');
+  const calm=await state.plan({...input,approach:'calm',graphics:false,cues,clock:cues.map((_,i)=>[i*2300,i*2300+2200])});
+  assert.equal(calm.code,200);
+  assert.deepEqual(calm.data.graphics,[]);
+});
+
 test('Legacy Scribe setting requests word timecodes once through the tested verbose endpoint',async t=>{
   const state=fixture(t,1146);
   process.env.POLZA_ASR_MODEL='elevenlabs/scribe-v2';
@@ -787,4 +828,53 @@ test('Legacy Scribe setting requests word timecodes once through the tested verb
   assert.equal(result.data.model,'elevenlabs/speech-to-text');
   assert.equal(state.calls[0].response_format,'verbose_json');
   assert.equal(state.calls.length,1);
+});
+
+test('Long draft sessions require signed launch, same owner and an active Supabase session',async t=>{
+  const orig=process.env;
+  t.after(()=>{process.env=orig});
+  process.env={TELEGRAM_BOT_ID:bot,SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co'};
+  const headers={'x-yapme-session':'b'.repeat(64)};
+  let uid=101;
+  const fetch=t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,process.env.SUPABASE_URL+'/functions/v1/yapme-sync');
+    assert.equal(options.headers['x-yapme-session'],headers['x-yapme-session']);
+    assert.deepEqual(JSON.parse(options.body),{action:'session'});
+    return Response.json({uid},{status:uid?200:401});
+  });
+  const old=launch(101,4000);
+  assert.equal((await call('status',{},old)).code,401);
+  assert.equal((await call('status',{},launch(101,30000),headers)).code,401);
+  assert.equal((await call('status',{},'invalid',headers)).code,401);
+  assert.equal((await call('status',{},launch(101),headers)).code,200);
+  assert.equal(fetch.mock.callCount(),0);
+  assert.equal((await call('status',{},old,headers)).code,200);
+  uid=102;
+  assert.equal((await call('status',{},old,headers)).code,401);
+  uid=null;
+  assert.equal((await call('status',{},old,headers)).code,401);
+  assert.equal(fetch.mock.callCount(),3);
+});
+
+test('Auto accepts different compositions, including no reference layouts, with the same blog and reference',async t=>{
+  const state=fixture(t,1148);
+  const model='openai/gpt-6.3-astra';
+  const cues=['Открыл статистику','Первый месяц','Было 50 заявок','В этом месяце','Стало 70 заявок','Разберём причины'];
+  const caption={x:50,y:68,width:78,textColor:'#ffffff',accentColor:'#304bff'};
+  const input={style:undefined,editorial:true,astraOnly:true,model,director:true,sceneVersion:2,
+    brief:'',reference:'Ведущий над схемой',visualStyle:{caption},autoMedia:false,graphics:true,
+    allowRetakes:true,cutPlan:true,candidates:[],cues,frames:[{cue:0,image:asImage(jpg)}],
+    clock:cues.map((_,i)=>[i*2300,i*2300+2200])};
+  for (const zone of ['top','full','split','inset']) {
+    const row={cue:2,through:4,trigger:'Было',kind:'compare',zone,theme:'light',
+      lines:['Было 50 заявок','Стало 70 заявок'],values:[]};
+    const answer={cuts:[],camera:[],pairs:[],scenes:[],retakes:[],emphasis:[],corrections:[],graphics:[row],illustrations:[],
+      appearance:{size:7,y:68,font:'Inter',textColor:caption.textColor,accentColor:caption.accentColor,animation:'words',background:'none'}};
+    state.response=()=>Response.json({model,choices:[{message:{parsed:answer}}]});
+    const result=await state.plan({...input,runId:'auto-blog-'+zone});
+    assert.equal(result.code,200);
+    assert.deepEqual(result.data.graphics,[row]);
+    assert.equal(result.data.appearance.accentColor,caption.accentColor);
+    assert.match(state.calls.at(-1).messages[0].content,/Обе композиции необязательны/);
+  }
 });
