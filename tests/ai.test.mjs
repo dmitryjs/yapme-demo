@@ -12,6 +12,8 @@ const telegram = readFileSync(new URL('../lib/telegram.mjs',import.meta.url),'ut
 const moduleURL = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 const ai = readFileSync(new URL('../api/ai.mjs',import.meta.url),'utf8')
   .replace('../lib/telegram.mjs',moduleURL(telegram))
+  .replace('../lib/ai-jobs.mjs',new URL('../lib/ai-jobs.mjs',import.meta.url).href)
+  .replace('../lib/polza-stream.mjs',new URL('../lib/polza-stream.mjs',import.meta.url).href)
   .replace('../lib/editorial.mjs',new URL('../lib/editorial.mjs',import.meta.url).href)
   .replace('../lib/director.mjs',new URL('../lib/director.mjs',import.meta.url).href)
   .replace('../lib/public-media.mjs',new URL('../lib/public-media.mjs',import.meta.url).href);
@@ -943,4 +945,114 @@ test('Direct clients opt in to composable art and paired photos without a second
   assert.deepEqual(quiet.data.scenes,[]);
   assert.deepEqual(quiet.data.graphics,[]);
   assert.doesNotMatch(state.calls.at(-1).messages[0].content,/Журнальный коллаж/);
+});
+
+// Capture Vercel's background task and simulate shared storage across
+// separate imports of the handler. No network or real launch signatures.
+function jobFixture(t,id) {
+  const prior=process.env;
+  const symbol=Symbol.for('@vercel/request-context'), old=globalThis[symbol];
+  t.after(()=>{process.env=prior;if(old)globalThis[symbol]=old;else delete globalThis[symbol]});
+  process.env={TELEGRAM_BOT_ID:bot,POLZA_API_KEY:'fixture',PILOT_TELEGRAM_IDS:String(id),
+    SUPABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',YAPME_JOBS_KEY:'d'.repeat(64)};
+  const tasks=[],calls=[],storage=[],records=new Map();
+  globalThis[symbol]={get:()=>({waitUntil(task){tasks.push(task)}})};
+  const state={tasks,calls,storage,records};
+  t.mock.method(globalThis,'fetch',async(url,params)=>{
+    const row=JSON.parse(params.body);
+    if(url.endsWith('/functions/v1/yapme-jobs')){
+      storage.push(row);
+      assert.match(params.headers['x-job-access'],/^[0-9a-f]{64}$/);
+      const key=row.actor+row.job;
+      const record=records.get(key);
+      if(row.op==='finish') {
+        if(state.failSave){state.failSave=false;throw Error('lost write')}
+        Object.assign(record,{state:row.ok?'done':'failed',payload:row.payload});
+        return Response.json({state:'saved'});
+      }
+      if(!record && row.op==='claim'||record?.state==='failed' && row.op==='retry' && record.attempt===1){
+        const attempt=row.op==='retry'?2:1;
+        records.set(key,{state:'running',attempt});
+        return Response.json({state:'claimed',attempt});
+      }
+      return Response.json(record??{state:'missing'});
+    }
+    assert.ok(url.startsWith('https://polza.ai/api/v1/'));
+    calls.push(row);
+    return state.response();
+  });
+  const direct={model:'openai/gpt-6.3-astra',sceneVersion:2,artDirection:1,astraOnly:true,editorial:true,
+    runId:'synthetic-run',director:true,allowRetakes:true,cutPlan:true,candidates:[],cues:['PRIVATE'],
+    clock:[[0,2200]],frames:[{cue:0,image:asImage(jpg)}],background:1};
+  state.plan=(changes={},fn)=>call('plan',{...direct,...changes},launch(id),{},fn);
+  state.poll=(job,fn)=>call('poll',{job},launch(id),{},fn);
+  return state;
+}
+test('Cold-start replay, lost write and concurrent polls reuse the same streamed Astra result',async t=>{
+  const state=jobFixture(t,1341);
+  let release;
+  state.response=()=>new Promise(resolve=>{release=resolve});
+  const first=await state.plan();
+  assert.equal(first.code,202);
+  const job=first.data.job;
+  const cold=(await import(moduleURL(ai+'\n// reconnect worker'))).default;
+  assert.equal((await state.poll(job,cold)).code,202);
+  assert.deepEqual((await state.plan({},cold)).data,{job});
+  assert.equal(state.tasks.length,1);
+  assert.equal(state.calls.length,1);
+  assert.equal(state.calls[0].stream,true);
+  assert.equal(state.calls[0].stream_options.include_usage,true);
+  const answer={cuts:[],camera:[],pairs:[],scenes:[],retakes:[],emphasis:[],corrections:[],graphics:[],illustrations:[],
+    appearance:{size:7,y:70,font:'Inter',textColor:'#ffffff',accentColor:'#3344ff',animation:'words',background:'none'}};
+  state.failSave=true;
+  const chunk={model:'openai/gpt-6.3-astra',choices:[{delta:{content:JSON.stringify(answer)},finish_reason:'stop'}]};
+  release(new Response('data: '+JSON.stringify(chunk)+'\n\ndata: [DONE]\n\n'));
+  await state.tasks[0];
+  const final=await state.poll(job,cold);
+  assert.equal(final.code,200);
+  assert.equal(final.data.modelVerified,true);
+  assert.deepEqual((await state.plan()).data,final.data);
+  assert.equal(state.calls.length,1);
+  assert.doesNotMatch(JSON.stringify(state.storage),/PRIVATE|signature|appearance|data:image|initData|modelVerified/);
+  assert.equal((await state.poll('8'.repeat(64))).code,410);
+  assert.equal((await call('poll',{job},launch(1342))).code,403);
+  const row=state.records.values().next().value;
+  row.payload='AA'+row.payload.slice(3);
+  assert.equal((await state.poll(job)).code,503);
+  assert.equal(state.calls.length,1);
+});
+test('Disconnected upstream does not run twice. Only one explicit failed-plan retry can be claimed',async t=>{
+  const state=jobFixture(t,1343);
+  state.response=()=>new Response('data: {"choices":[{"delta":{"content":"{}"}}]}\n\n');
+  const first=await state.plan();
+  await state.tasks[0];
+  const failure=await state.poll(first.data.job);
+  assert.equal(failure.data.error,'provider_interrupted');
+  assert.equal(failure.data.retryable,true);
+  assert.deepEqual((await state.plan()).data,failure.data);
+  const changes={retry:true,retryToken:failure.data.retryToken};
+  assert.equal((await state.plan({...changes,runId:'different-case'})).code,429);
+  assert.equal(state.calls.length,1);
+  const repeated=await Promise.all([state.plan(changes),state.plan(changes)]);
+  await Promise.all(state.tasks);
+  assert.ok(repeated.every(r=>[202,502].includes(r.code)));
+  assert.equal((await state.poll(first.data.job)).data.retryable,undefined);
+  await state.plan(changes);
+  assert.equal(state.calls.length,2);
+});
+test('105 second recording gets more than 44s. ASR result can be read from a new launch',async t=>{
+  const state=jobFixture(t,1345);
+  const timers=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{timers.push(ms);return new AbortController().signal});
+  const bytes=Buffer.alloc(2917*144);
+  for(let i=0;i<bytes.length;i+=144)bytes.writeUInt32BE(0xfff348c4,i);
+  const input={audio:bytes.toString('base64'),duration:bytes.length/4000,background:1};
+  state.response=()=>Response.json({words:[{text:'PRIVATE',start:1,end:1.55,logprob:-.1}]});
+  const first=await call('asr',input,launch(1345));
+  assert.equal(first.code,202);
+  await state.tasks[0];
+  assert.ok(timers.includes(117000));
+  assert.equal((await call('asr',input,launch(1345,100))).data.words[0].text,'PRIVATE');
+  assert.equal(state.calls.length,1);
+  assert.doesNotMatch(JSON.stringify(state.storage),/PRIVATE|base64/);
 });

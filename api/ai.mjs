@@ -1,6 +1,8 @@
 // Optional closed pilot. Only this function sees the model provider credential.
 // Never send Telegram launch data, project IDs or uploaded video to Polza.
 import { timingSafeEqual, createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import {readStream} from '../lib/polza-stream.mjs';
+import {serveJob,ticketFor,validTicket} from '../lib/ai-jobs.mjs';
 import { verifyTelegram } from '../lib/telegram.mjs';
 
 import { editorialSchema, editNotes, readGraphics, pressDirection } from '../lib/editorial.mjs';
@@ -819,17 +821,26 @@ function decode(action, model, input, result) {
   return output;
 }
 
-async function invoke(path, body, key, action, direct=false, duration=600) {
-  // Avoid blocking short clips behind the ten-minute transcription deadline.
-  // Duration has been checked against the number of decoded MP3 frames.
-  const timeout=action==='asr' ? Math.min(98000,30000+Math.ceil(duration/60)*7000)
+async function invoke(path, body, key, action, direct=false, duration=600, background=false) {
+  // Keep the old foreground clients inside their original deadlines.
+  // Leave the job time to verify the result, fetch pictures and save it.
+  const timeout=background ? (direct ? 238000 : Math.min(205000,95000+Math.ceil(duration/60)*11000))
+    : action==='asr' ? Math.min(98000,30000+Math.ceil(duration/60)*7000)
     : direct ? 180000 : action==='plan' ? 105000 : 45000;
+  const streaming=background && direct;
   const signal = AbortSignal.timeout(timeout);
   try {
     const response = await fetch('https://polza.ai/api/v1/'+path,{
       method:'POST', redirect:'error', signal,
-      headers:{'Content-Type':'application/json', Authorization:'Bearer '+key},body,
+      headers:{'Content-Type':'application/json', Authorization:'Bearer '+key,
+        ...(streaming ? {Accept:'text/event-stream'} : {})},
+      body:streaming ? JSON.stringify({...JSON.parse(body),stream:true,stream_options:{include_usage:true}}) : body,
     });
+    if (streaming && response.ok) {
+      const result=await readStream(response);
+      if(result.error) throw providerFailure(response.status,result.error.code);
+      return result;
+    }
     const chunks = [];
     let length = 0;
     for await (const chunk of response.body ?? []) {
@@ -850,8 +861,34 @@ async function invoke(path, body, key, action, direct=false, duration=600) {
   } catch (error) {
     if (error instanceof Failure) throw error;
     if (signal.aborted || error?.name==='TimeoutError') throw new Failure('provider_timeout');
-    throw new Failure('provider_unavailable');
+    if (streaming && ['plan_json','plan_truncated'].includes(error?.code)) throw new Failure(error.code);
+    throw new Failure(streaming ? 'provider_interrupted' : 'provider_unavailable');
   }
+}
+
+async function perform(request,body,key,action,input,model,now,background) {
+    const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true,input.duration,background);
+    const output = decode(action,model,input,result);
+    if (action==='plan' && !input.astraOnly) await illustrate(output,input,publicSubjectsFor(input),findPublicImage);
+    if (output.editorial) await illustrate(output,input.sceneVersion===2 ? input : {...input,autoMedia:true,brief:''},publicSubjectsFor(input),findPublicImage);
+    if (action==='plan' && input.cutPlan) console.info(JSON.stringify({
+      event:'director', stream:background, version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
+      costRub:Number.isFinite(result.usage?.cost_rub) ? result.usage.cost_rub : undefined,
+      materials:input.assets?.length??0, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
+      composed:(output.graphics??[]).concat(output.scenes??[]).filter(s=>s.treatment && !['plain','auto'].includes(s.treatment)).length,
+      graphics:output.graphics?.length??0, shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
+      retakes:output.retakes?.length??0, pictures:output.pictures?.length??0, inserts:output.placements?.length??0,
+    }));
+    return output;
+}
+
+// A resume can retrieve a completed attempt after a disconnect. Only a
+// separate explicit retry of an authenticated failure can reserve attempt 2.
+function jobError(code,job,key,attempt) {
+  const retryable=attempt===1 && !['provider_auth','provider_balance','provider_rejected','plan_refused'].includes(code);
+  if (!retryable) return {error:code};
+  const expires=Date.now()+86400000;
+  return {error:code,retryable:true,retryToken:expires+'.'+retryProof(key,'job:'+job,expires)};
 }
 
 export default async function handler(req,res) {
@@ -916,6 +953,11 @@ export default async function handler(req,res) {
     }
     return res.status(200).json(status);
   }
+  if (action==='poll') {
+    if(!enabled || !validTicket(input.job))return fail(403);
+    return serveJob({uid,job:input.job,op:'poll',limit:Number(limit),
+      expired:n=>jobError('job_expired',input.job,key,n)},res);
+  }
   if (!enabled || !stages.includes(action) || !supported[action]) return fail(403);
   let model = supported[action];
   if (action === 'plan' && Object.hasOwn(input,'model')) {
@@ -939,6 +981,26 @@ export default async function handler(req,res) {
   if (action==='plan' && input.astraOnly===true) {
     if (typeof input.runId!=='string' || !/^[a-zA-Z0-9-]{8,48}$/.test(input.runId)) return fail(400,'invalid_input');
     run=input.runId+'\0';
+  }
+  if (input.background===1 && (action==='asr' || run)) {
+    if(!validTicket(process.env.YAPME_JOBS_KEY))return fail(503,'job_busy');
+    const job=ticketFor(uid,model,input);
+    const retry=!!run && input.retry===true;
+    if(retry && !validRetry(key,'job:'+job,input.retryToken,Date.now()))return fail(429,'repeat');
+    return serveJob({uid,job,limit:Number(limit),op:retry?'retry':'claim',
+      expired:n=>jobError('job_expired',job,key,n),
+      async work(attempt) {
+        const start=Date.now();
+        try {
+          const output=await perform(request,body,key,action,input,model,start,true);
+          if(action==='asr')console.info(JSON.stringify({event:'speech',ms:Date.now()-start,words:output.words.length}));
+          return {status:200,body:output};
+        } catch(e) {
+          const failure=e instanceof Failure ? e : new Failure('provider_unavailable');
+          console.warn(JSON.stringify({event:'polza',action,code:failure.code,status:failure.status,attempt,ms:Date.now()-start}));
+          return {status:failure.code==='provider_timeout'?504:502,body:jobError(failure.code,job,key,run ? attempt : 2)};
+        }
+      }},res);
   }
   const hash = createHash('sha256').update(uid+'\0'+action+'\0'+run+body).digest('hex');
   const now = Date.now();
@@ -973,18 +1035,7 @@ export default async function handler(req,res) {
   const attempt = prior ? {at:prior.at,retried:now} : {at:now};
   attempts.set(requestId,attempt);
   try {
-    const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true,input.duration);
-    const output = decode(action,model,input,result);
-    if (action==='plan' && !input.astraOnly) await illustrate(output,input,publicSubjectsFor(input),findPublicImage);
-    if (output.editorial) await illustrate(output,input.sceneVersion===2 ? input : {...input,autoMedia:true,brief:''},publicSubjectsFor(input),findPublicImage);
-    if (action==='plan' && input.cutPlan) console.info(JSON.stringify({
-      event:'director', version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
-      costRub:Number.isFinite(result.usage?.cost_rub) ? result.usage.cost_rub : undefined,
-      materials:input.assets?.length??0, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
-      composed:(output.graphics??[]).concat(output.scenes??[]).filter(s=>s.treatment && !['plain','auto'].includes(s.treatment)).length,
-      graphics:output.graphics?.length??0, shots:output.camera?.length??0, titles:output.scenes?.length??0, pairs:output.pairs?.length??0,
-      retakes:output.retakes?.length??0, pictures:output.pictures?.length??0, inserts:output.placements?.length??0,
-    }));
+    const output=await perform(request,body,key,action,input,model,now,false);
     // Re-uploading exactly the same audio for another cut needs the same
     // transcript. Reuse the encrypted output instead of failing with 429
     // and forcing the device to run a second, lower-quality transcription.

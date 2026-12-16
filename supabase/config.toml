@@ -5,3 +5,7 @@ entrypoint = "./functions/yapme-sync/index.mjs"
 [functions.yapme-funnel]
 verify_jwt = false
 entrypoint = "./functions/yapme-funnel/index.mjs"
+
+[functions.yapme-jobs]
+verify_jwt = false
+entrypoint = "./functions/yapme-jobs/index.mjs"

@@ -1,10 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "",
+  "installCommand": "npm ci --ignore-scripts --no-audit --no-fund",
   "buildCommand": "node tools/build-vercel.mjs",
   "outputDirectory": "dist",
-  "functions": { "api/ai.mjs": { "maxDuration": 210 } },
+  "functions": { "api/ai.mjs": { "maxDuration": 300 } },
   "headers": [
     { "source": "/(.*)", "headers": [
       { "key": "Referrer-Policy", "value": "no-referrer" },

@@ -13317,6 +13317,72 @@ index 0000000..3e7f800
 +  stack: "По словам", focus: "По словам", italic: "Подъём",
 +  warning: "Из центра", number: "Пружина", underline: "Появление", brackets: "Проявка",
 +};
+diff --git a/frontend/src/studio/ai-job.ts b/frontend/src/studio/ai-job.ts
+new file mode 100644
+index 0000000..ecc5325
+--- /dev/null
++++ b/frontend/src/studio/ai-job.ts
+@@ -0,0 +1,60 @@
++export class PlanError extends Error {
++  constructor(message:string, readonly retryable=false, readonly retryToken?:string, readonly resume=false) { super(message); }
++}
++
++const disconnected=()=>new PlanError("Не удалось проверить результат. Продолжи монтаж, когда появится связь",false,undefined,true);
++
++function pause(ms:number,signal:AbortSignal) {
++  signal.throwIfAborted();
++  return new Promise<void>((resolve,reject)=>{
++    const cancel=()=>{clearTimeout(timer);reject(signal.reason)};
++    const timer=setTimeout(()=>{signal.removeEventListener("abort",cancel);resolve()},ms);
++    signal.addEventListener("abort",cancel,{once:true});
++  });
++}
++
++// After acknowledgement only the opaque ticket crosses the wire. If the
++// acknowledgement itself is lost, the exact same start is idempotent.
++export async function awaitJob<T>(send:(ticket:string|undefined,signal:AbortSignal)=>Promise<Response>,
++  failure:(reply:Response)=>Promise<PlanError>, signal:AbortSignal,
++  sleep=pause):Promise<T> {
++  let job:string|undefined, failures=0, polls=0;
++  const deadline=Date.now()+345000;
++  while (Date.now()<deadline) {
++    signal.throwIfAborted();
++    if (failures || job) await sleep(failures ? Math.min(8000,600*2**failures) : Math.min(4500,850+polls*280),signal);
++    signal.throwIfAborted();
++    const ctrl=new AbortController();
++    const cancel=()=>ctrl.abort();
++    const timer=setTimeout(cancel,job ? 12000 : 40000);
++    signal.addEventListener("abort",cancel,{once:true});
++    try {
++      const reply=await send(job,ctrl.signal);
++      if (!reply.ok) {
++        const err=await failure(reply.clone());
++        // A provider or validation error is final. A missing gateway
++        // response is ambiguous. Never turn either into a new paid retry.
++        if (reply.status>=500 && !err.retryable) {
++          const code=(await reply.json().catch(()=>null))?.error;
++          if (!code || code==="job_busy" || code==="session_busy" || typeof code!=="string") throw Error();
++        }
++        throw err;
++      }
++      const result=await reply.json();
++      signal.throwIfAborted();
++      if (reply.status===200) return result;
++      if (reply.status!==202 || typeof result?.job!=="string" || !/^[a-f0-9]{64}$/.test(result.job) ||
++          job && job!==result.job) throw disconnected();
++      job=result.job;
++      failures=0; polls++;
++    } catch (e) {
++      signal.throwIfAborted();
++      if (e instanceof PlanError) throw e;
++      if (++failures>=5) throw disconnected();
++    } finally {
++      clearTimeout(timer);
++      signal.removeEventListener("abort",cancel);
++    }
++  }
++  throw disconnected();
++}
 diff --git a/frontend/src/studio/analytics.ts b/frontend/src/studio/analytics.ts
 new file mode 100644
 index 0000000..e7d08df
@@ -18045,10 +18111,10 @@ index 0000000..064696f
 +.ya-direct p+p { max-width:42ch; margin-top:14px; font-size:12px; color:var(--sub); }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..0a3f40d
+index 0000000..c7724f4
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,299 @@
 +import { aiSessionHeaders } from "./cloud";
 +import { ASTRA_MODEL } from "./astra-only";
 +import type { PersonalStyle } from "./personal-style";
@@ -18068,11 +18134,14 @@ index 0000000..0a3f40d
 +  return app?.initData || new URLSearchParams(location.hash.slice(1)).get("tgWebAppData");
 +}
 +
-+export class PlanError extends Error {
-+  constructor(message:string, readonly retryable=false, readonly retryToken?:string) { super(message); }
-+}
++import {awaitJob, PlanError} from "./ai-job";
++export {PlanError};
 +
 +const reasons:Record<string,string> = {
++  job_missing:"Срок хранения ответа истёк. Запусти новый монтаж",
++  job_expired:"Сервер не успел завершить обработку. Автоматического повтора не было",
++  job_busy:"Не удалось проверить результат. Продолжи монтаж чуть позже",
++  provider_interrupted:"Astra прервала ответ. Автоматического повтора не было",
 +  session_busy:"Не удалось проверить вход. Попробуй отправить ещё раз",
 +  provider_timeout:"ИИ не успел ответить",
 +  provider_busy:"Сервис ИИ сейчас перегружен",
@@ -18098,10 +18167,10 @@ index 0000000..0a3f40d
 +  const {error, retryable, retryToken} = await reply.json().catch(()=>({})) ?? {};
 +  const reason = typeof error==="string" && Object.hasOwn(reasons,error) ? reasons[error] : undefined;
 +  const retry = action==="plan" && retryable===true;
-+  if (reason) return new PlanError(reason, retry, retry && typeof retryToken==="string" ? retryToken : undefined);
++  if (reason) return new PlanError(reason, retry, retry && typeof retryToken==="string" ? retryToken : undefined,error==="job_busy" || error==="session_busy");
 +  switch (reply.status) {
 +    case 400: case 413: return new PlanError(action==="asr" ? "Не удалось передать звук" : "Проверь размер задания и вложений");
-+    case 401: return new PlanError("Открой YAPme заново из Telegram для подтверждения входа");
++    case 401: return new PlanError("Открой YAPme заново из Telegram для подтверждения входа",false,undefined,true);
 +    case 403: return new PlanError("Выбранная модель недоступна для твоего профиля");
 +    case 429: return new PlanError(error==="repeat"
 +      ? "Этот запрос уже отправлялся" : "Лимит запросов на сегодня исчерпан", retry);
@@ -18120,9 +18189,17 @@ index 0000000..0a3f40d
 +  signal.throwIfAborted();
 +  const endpoint = aiEndpoint();
 +  if (!initData || !endpoint) throw Error("Нет доступа к сервису ИИ");
++  if (action==="asr" || (action==="plan" && "astraOnly" in data && data.astraOnly)) {
++    const start=JSON.stringify({ initData, action, ...data, background:1 });
++    return awaitJob<T>((job,attempt)=>fetch(endpoint,{
++      method:"POST",cache:"no-store",credentials:"omit",redirect:"error",signal:attempt,
++      headers:{"Content-Type":"application/json",...(endpoint==="/api/ai" ? aiSessionHeaders() : {})},
++      body:job ? JSON.stringify({initData,action:"poll",job}) : start,
++    }),reply=>planError(reply,action),signal);
++  }
 +  const ctrl = new AbortController();
 +  const cancel = () => ctrl.abort();
-+  const timer = setTimeout(cancel, action === "status" ? 6000 : action==="plan" ? ("astraOnly" in data && data.astraOnly ? 200000 : 115000) : action==="asr" ? 108000 : 55000);
++  const timer = setTimeout(cancel, action === "status" ? 6000 : action==="plan" ? 115000 : 55000);
 +  signal.addEventListener("abort", cancel, { once: true });
 +  try {
 +    const reply = await fetch(endpoint, {
@@ -18137,7 +18214,6 @@ index 0000000..0a3f40d
 +    return result;
 +  } catch (error) {
 +    signal.throwIfAborted();
-+    if (action==="asr" && ctrl.signal.aborted) throw new PlanError("Распознавание речи заняло слишком много времени");
 +    if (action !== "plan" || error instanceof PlanError) throw error;
 +    if (ctrl.signal.aborted) throw new PlanError("Модель не успела подготовить план монтажа");
 +    if (error instanceof SyntaxError) throw new PlanError("Не удалось прочитать ответ модели");
@@ -18239,6 +18315,7 @@ index 0000000..0a3f40d
 +    return {window:duration,words:alignToVoice(words, voice, true),voice,hesitations:local.hesitations,quiet:gapsBetween(voice,duration),engine:"polza",model};
 +  } catch (error) {
 +    signal.throwIfAborted();
++    if (error instanceof PlanError && error.resume) throw error;
 +    onError?.(error instanceof PlanError ? error.message : "Облачное распознавание недоступно");
 +  }
 +}
@@ -19148,22 +19225,36 @@ index 0000000..58a68b9
 +}
 diff --git a/frontend/src/studio/draft-cache.ts b/frontend/src/studio/draft-cache.ts
 new file mode 100644
-index 0000000..da13ff1
+index 0000000..e20dea3
 --- /dev/null
 +++ b/frontend/src/studio/draft-cache.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,159 @@
 +import type { DraftState } from "./draft-state";
 +import type { Recognition } from "./auto-edit";
 +import type { Rules } from "./model";
 +import type { ExportSettings } from "./export-settings";
 +import type { ReferenceSample } from "./reference-video";
 +import type { Memory } from "./personal-style";
++import type { AstraInput } from "./astra-cut";
 +
++// "resume" reads an already submitted plan. Only a separate, explicit
++// user action on a confirmed failure may send a retry proof.
++export type PendingPlan = {
++  input:AstraInput; key:string; speech:Recognition; resume:boolean; started:number; retryToken?:string;
++};
++// The server forgets a job 24 h after accepting it. A replay beyond that
++// window can start a fresh generation, so require a new explicit action.
++export function expiredPlan(plan?:PendingPlan) {
++  if (!plan) return false;
++  const age=Date.now()-plan.started;
++  return !Number.isFinite(age) || age < 0 || age >= 24*60*60*1000;
++}
 +export type Checkpoint = {
 +  board:DraftState; previous?:DraftState; sample?:ReferenceSample; memory:Memory;
-+  rules:Rules; format:ExportSettings; model:string; speech?:Recognition;
++  rules:Rules; format:ExportSettings; model:string; speech?:Recognition; speechSettings?:string;
++  setup?:{reviewDraft:boolean;refining:boolean}; plan?:PendingPlan;
 +};
-+export type Resume = {id:string; name:string; poster:string; updated:number};
++export type Resume = {id:string; name:string; poster:string; updated:number; setup?:boolean};
 +type Store = "sources"|"boards"|"index"|"input";
 +const names:Store[]=["sources","boards","index","input"];
 +
@@ -19218,22 +19309,27 @@ index 0000000..da13ff1
 +    const {id,file,name,poster}=data.board.project;
 +    if(!file?.size)throw Error("Нет видео");
 +    const board={...data,board:compact(data.board),previous:data.previous && compact(data.previous)};
-+    const info:Resume={id,name,poster,updated:Date.now()};
-+    const write=(source:Blob|{bytes:ArrayBuffer;type:string},value:typeof board)=>run(owner,names,true,tx=>{
-+      const sources=tx.objectStore("sources");
-+      const has=sources.getKey(id);
-+      has.onsuccess=()=>{if(!has.result)try{sources.add(source,id)}catch{tx.abort()}};
++    const info:Resume={id,name,poster,updated:Date.now(),setup:!!data.setup};
++    // Queue media first in the write transaction. WebKit can fail to fire
++    // onabort for a rejected File write scheduled inside getKey.onsuccess,
++    // leaving the whole draft queue waiting before speech recognition.
++    const stored=await run(owner,["sources"],false,tx=>{
++      const req=tx.objectStore("sources").getKey(id);
++      return ()=>req.result!==undefined;
++    });
++    const write=(source:Blob|{bytes:ArrayBuffer;type:string}|undefined,value:typeof board)=>run(owner,names,true,tx=>{
++      if(source)tx.objectStore("sources").put(source,id);
 +      tx.objectStore("index").put(info,id);
 +      tx.objectStore("boards").put(value,id);
 +      tx.objectStore("input").put(text,id);
 +      return ()=>info;
 +    });
-+    try{return await write(file,board)}
++    try{return await write(stored ? undefined : file,board)}
 +    catch(e){
 +      if(!["DataCloneError","UnknownError","AbortError"].includes((e as Error)?.name))throw e;
 +      // WebKit can also reject media embedded in the base edit or its undo snapshot.
 +      const bytes=await pack(board);
-+      return write({bytes:await file.arrayBuffer(),type:file.type},bytes);
++      return write(stored ? undefined : {bytes:await file.arrayBuffer(),type:file.type},bytes);
 +    }
 +  });
 +}
@@ -22028,7 +22124,7 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..8dd0060 100644
+index 7d7b963..207f505 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,62 @@
@@ -22069,7 +22165,7 @@ index 7d7b963..8dd0060 100644
 +import { ReferenceInput, type ReferenceSample } from "./ReferenceInput";
 +import { QuoteLine } from "./QuoteLine";
 +import { track } from "./analytics";
-+import { checkpoint, saveInput, restoreDraft, drafts, discardDraft, type Resume } from "./draft-cache";
++import { checkpoint, saveInput, restoreDraft, drafts, discardDraft, expiredPlan, type PendingPlan, type Resume } from "./draft-cache";
 +import { Delete, ChevronDown } from "react-iconly";
 +import { readPreferences, storePreferences, tunedBook } from "./template-tuning";
 +import { loadBook, type Rulebook } from "./reference-rules";
@@ -22208,7 +22304,7 @@ index 7d7b963..8dd0060 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +371,276 @@ function App() {
+@@ -280,31 +371,279 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -22292,7 +22388,7 @@ index 7d7b963..8dd0060 100644
 +  const [previous, setPrevious] = useState<{project:Project; movie:Movie|null; note:string}>();
 +  const planModels = availableModels?.planModels ?? [];
 +  const [refining, setRefining] = useState(false);
-+  const [directRetry,setDirectRetry] = useState<{input:AstraInput; speech:Recognition; key:string; retryToken?:string}>();
++  const [directRetry,setDirectRetry] = useState<PendingPlan>();
 +  const model = chat ? projectModel(availableModels,planModel,preferredModel) : "";
 +  const direct = model===ASTRA_MODEL && !!pending?.file && !pending.remote && !pending.demo && pending.mode!=="trial";
 +  const requestedModel = planModel ?? (availableModels?.soloTest ? preferredModel : undefined);
@@ -22309,6 +22405,7 @@ index 7d7b963..8dd0060 100644
 +  function resetDirect() { setDirectRetry(undefined); }
 +  function resetChat() {
 +    resetDirect();
++    setSaveError("");
 +    setMemory(readMemory(owner));
 +    setBoard(undefined);
 +    setVersions([]);
@@ -22369,7 +22466,9 @@ index 7d7b963..8dd0060 100644
 +    ].filter(Boolean).join(", ");
 +    const cloudLevel: Edit["processing"] = !usePolza || !sharedData ? undefined :
 +      availableModels?.maxPlanModel && paidModel === availableModels.maxPlanModel ? "max" : "plus";
-+    const boardKey = JSON.stringify([pending?.id,brief,template,rules,tuning[template as keyof typeof tuning],cloudLevel,profile.enabled ? profile.look : null,profile.vocabulary]);
++    // Template preferences do not take part in an Astra run. Restoring from
++    // another session must still select the same immutable planner input.
++    const boardKey = JSON.stringify([pending?.id,brief,direct ? "clean" : template,rules,direct ? undefined : tuning[template as keyof typeof tuning],cloudLevel,profile.enabled ? profile.look : null,profile.vocabulary]);
 +    return {brief,rules,canStart,needsText,allowPlan,allowAsr,allowGrade,sharedData,cloudLevel,boardKey};
 +  }
 +  const settings = planFor(turns,draft,overrides);
@@ -22491,7 +22590,7 @@ index 7d7b963..8dd0060 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +648,18 @@ function App() {
+@@ -312,16 +651,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -22512,7 +22611,7 @@ index 7d7b963..8dd0060 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +669,12 @@ function App() {
+@@ -331,11 +672,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -22526,7 +22625,7 @@ index 7d7b963..8dd0060 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +689,85 @@ function App() {
+@@ -350,9 +692,99 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -22543,6 +22642,7 @@ index 7d7b963..8dd0060 100644
 +  const [removing,setRemoving]=useState<string>();
 +  const draftWrite=useRef(Promise.resolve());
 +  const draftIssue="Не удалось сохранить черновик на устройстве. Не закрывай приложение, проверь свободное место";
++  const planExpired="Срок хранения ответа истёк. Следующая отправка запустит новый монтаж";
 +  useEffect(()=>{
 +    if(!chat || signingIn || stage!=="home") return;
 +    let live=true;
@@ -22560,7 +22660,7 @@ index 7d7b963..8dd0060 100644
 +    setSaveError("");
 +    writeDraft(checkpoint(owner,{board,previous:versions.at(-1),format,rules:baseRules,
 +      model:board.project.edit.brief?.chat?.model ?? "",sample:sample && {...sample,name:"Референс"},
-+      memory,speech},correction));
++      memory,speech,plan:directRetry},correction));
 +  },[owner,board,versions,stage,format]);
 +  function storeFrameText(shot:Moment,text:string){
 +    if(!board?.project.file || board.project.remote || board.project.demo)return;
@@ -22601,21 +22701,34 @@ index 7d7b963..8dd0060 100644
 +      setDraft(b.draft);
 +      setOverrides(b.overrides);
 +      setCorrection(data.text);
-+      lastSpeech.current=speech ? {id,data:speech,settings:"restored"} : null;
++      lastSpeech.current=speech ? {id,data:speech,settings:data.speechSettings ?? "restored"} : null;
 +      cloudSpeech.current=speech?.engine==="polza" ? {id,data:speech} : null;
 +      lastGrade.current=undefined;
 +      lastPlan.current=null;
++      const expired=expiredPlan(data.plan);
++      setDirectRetry(expired ? undefined : data.plan);
++      if (data.setup) {
++        // A setup checkpoint has a source, but no finished timeline.
++        // Wait for a fresh Telegram session + model availability and a tap.
++        setBoard(data.previous);
++        setReviewDraft(data.setup.reviewDraft);
++        setRefining(data.setup.refining);
++        setStage("settings");
++        say(expired ? planExpired : "");
++        return;
++      }
 +      setBoard(b);
 +      setVersions(data.previous?[data.previous]:[]);
 +      setStage("board");
-+      say(data.text.trim()?"Правка ещё не применена. Проверь текст и отправь её":"");
++      say(expired ? planExpired : data.plan?.resume ? "Отправь ту же правку, чтобы получить результат" :
++        data.text.trim()?"Правка ещё не применена. Проверь текст и отправь её":"");
 +    }catch{say("Не удалось открыть черновик. Проверь доступ к хранилищу устройства")}
 +    finally{setOpening(false)}
 +  }
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +784,28 @@ function App() {
+@@ -369,8 +801,29 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -22625,7 +22738,8 @@ index 7d7b963..8dd0060 100644
 +    setBusy(false);
 +    setPreparingFrames(false);
 +    setStep("");
-+    say(api.hosted && stage === "settings" ? "Ожидание остановлено. Уже начатый анализ может завершиться на сервере" : "");
++    say(direct && directRetry?.resume ? "Ожидание остановлено. Монтаж можно продолжить" :
++      api.hosted && stage === "settings" ? "Ожидание остановлено. Уже начатый анализ может завершиться на сервере" : "");
 +  }
    function start(mode: "upload" | "grade" = "upload") {
 +    stopTask();
@@ -22644,7 +22758,7 @@ index 7d7b963..8dd0060 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +827,31 @@ function App() {
+@@ -392,35 +845,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -22697,7 +22811,7 @@ index 7d7b963..8dd0060 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +867,523 @@ function App() {
+@@ -436,102 +885,564 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -22860,7 +22974,7 @@ index 7d7b963..8dd0060 100644
 +      reviseFrame(edit,shot,single[2]);
 +      setCorrection("");
 +      return;
-     }
++    }
 +    const local=directPatch(command,board.project.edit,memory.enabled ? memory.look : undefined);
 +    if(local){
 +      const current=board.project.edit;
@@ -22878,7 +22992,7 @@ index 7d7b963..8dd0060 100644
 +      setCorrection("");
 +      say("Правка применена к текущему монтажу");
 +      return;
-+    }
+     }
 +    if (board.project.edit.brief?.chat?.model && !model)
 +      return say(checkingModels?"Проверяем доступ к модели. Отправь правку через несколько секунд":
 +        modelIssue || "Модель недоступна. Вернись к настройкам, чтобы выбрать другую");
@@ -22907,6 +23021,11 @@ index 7d7b963..8dd0060 100644
 +    }
 +    const {brief:nextBrief, rules, canStart, needsText, allowPlan, allowAsr, allowGrade, cloudLevel, boardKey} =
 +      command ? planFor(nextTurns,nextDraft,nextOverrides) : settings;
++    const prior=direct && directRetry?.key===boardKey ? directRetry : undefined;
++    if (expiredPlan(prior)) {
++      resetDirect();
++      return say(planExpired);
++    }
 +    if (!canStart) return say("Сократи задание, чтобы добавить правку");
 +    if (settingsReady && !revising) {
 +      if (reviewDraft) setStage("board");
@@ -22945,6 +23064,29 @@ index 7d7b963..8dd0060 100644
          updated: Date.now(),
          edit: makeEdit(pending.demo, pending.duration, rules, pending.light),
        };
++      // Save before each external handoff. The owner's IndexedDB stores the
++      // video once, even when both speech and plan are checkpointed. During
++      // a revision the previous working board and pending message stay intact.
++      const sourceProject=pending;
++      async function saveRun(plan?:PendingPlan) {
++        if (!direct || !p.file || !owner) return;
++        const speech=lastSpeech.current?.id===p.id ? lastSpeech.current : undefined;
++        const setup:DraftState={
++          project:{...sourceProject,edit:{...sourceProject.edit,brief,
++            sceneVoiceGain:sceneVoiceGain(p.file) ?? sourceProject.edit.sceneVoiceGain}},base:sourceProject.edit,key:boardKey,
++          shots:[],messages:[],patches:[],notice:"",turns:nextTurns,draft:nextDraft,overrides:nextOverrides,
++        };
++        const revision=command && board;
++        const task=checkpoint(owner,{
++          board:revision || setup,previous:revision ? versions.at(-1) : board,
++          setup:revision ? undefined : {reviewDraft,refining},plan,
++          format,rules:baseRules,model,memory,speech:speech?.data,speechSettings:speech?.settings,
++          sample:sample && {...sample,name:"Референс"},
++        },command ?? "");
++        writeDraft(task);
++        await draftWrite.current;
++        controller.signal.throwIfAborted();
++      }
 +      let rawSpeech:Recognition|undefined;
 +      let asrFallback = false;
 +      let speechProblem = "";
@@ -22960,7 +23102,7 @@ index 7d7b963..8dd0060 100644
 +        const speech = needsText || rules.pauses;
 +        const settings = JSON.stringify([rules.takes, rules.fillers, rules.pauses, needsText, usePolza && allowAsr]);
 +        const previousSpeech = lastSpeech.current;
-+        const cached = direct && retry && directRetry?.key===boardKey ? directRetry.speech
++        const cached = prior ? prior.speech
 +          : usePolza && allowAsr && cloudSpeech.current?.id===p.id ? cloudSpeech.current.data
 +          : previousSpeech?.id === p.id && (previousSpeech.settings === settings ||
 +              (revising && previousSpeech.data.words.length && !p.remote))
@@ -22992,6 +23134,7 @@ index 7d7b963..8dd0060 100644
 -              data = localRecognition(cues, kept, p.duration);
 -            } finally {
 -              URL.revokeObjectURL(url);
++          if (direct && !command) await saveRun();
 +          const { readSpeechAudio } = await import("./speech-audio");
 +          const pcm = await readSpeechAudio(p.file, p.duration, setStep, controller.signal);
 +          const window = pcm && speechWindow(pcm);
@@ -23029,9 +23172,9 @@ index 7d7b963..8dd0060 100644
          }
 +        controller.signal.throwIfAborted();
          if (data) {
-+          if (!p.remote && !textUnavailable && !controller.signal.aborted)
++          if (!prior && !p.remote && !textUnavailable && !controller.signal.aborted)
 +            lastSpeech.current = { id: p.id, settings, data };
-+          if (!direct || !retry) data = { ...data, words: normalizeCaptionWords(data.words, glossary, replacements) };
++          if (!prior) data = { ...data, words: normalizeCaptionWords(data.words, glossary, replacements) };
 +          rawSpeech=data;
            p.words = data.words;
            p.quiet = data.quiet;
@@ -23061,6 +23204,7 @@ index 7d7b963..8dd0060 100644
 +      async function planScenes(speech:Recognition|undefined) {
 +        if (!speech?.words.length) throw Error("Для монтажа в Astra нужна разборчивая речь. Проверь звук в исходном видео");
 +        const {signal}=controller;
++        if (!prior && !command) await saveRun();
 +        const source=prepareAstraSource(p,speech);
 +        const options=sceneOptions(brief);
 +        const sceneLook=astraStyleMode(brief)==="off" ? undefined : look;
@@ -23072,12 +23216,12 @@ index 7d7b963..8dd0060 100644
 +        }
 +        const media=await measureMaterials(materials,signal);
 +        const {candidates,clock,cues}=source;
-+        const prior=retry && directRetry?.key===boardKey ? directRetry.input : undefined;
++        const saved=prior?.input;
 +        setStep("Выбираем кадры для Astra…");
-+        const frames=prior?.frames ?? await sourceFrames(source.project,cues,clock,signal,"editorial");
++        const frames=saved?.frames ?? await sourceFrames(source.project,cues,clock,signal,"editorial");
 +        signal.throwIfAborted();
 +        if (!frames.length) throw Error("Не удалось прочитать кадры. Повтори попытку или выбери другой файл");
-+        const assets=prior?.context?.assets ?? (media.length ? await planAssets(media,brief.materialLabels ?? {},signal,true) : []);
++        const assets=saved?.context?.assets ?? (media.length ? await planAssets(media,brief.materialLabels ?? {},signal,true) : []);
 +        signal.throwIfAborted();
 +        const mode=astraStyleMode(brief);
 +        const visualStyle=planStyle(sceneLook?.caption ? {...sceneLook,
@@ -23087,25 +23231,34 @@ index 7d7b963..8dd0060 100644
 +          visualStyle.caption.textColor=ink.textColor;
 +          visualStyle.caption.accentColor=ink.accentColor;
 +        }
-+        const input:AstraInput=prior ?? {candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim()),
++        const input:AstraInput=saved ?? {candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim()),
 +          context:{brief:brief.text,approach:brief.approach,reference:referenceHint(brief.chat?.reference),assets:assets.length ? assets : undefined,
 +            glossary:glossary.length ? glossary : undefined,visualStyle,
 +            graphics:options.graphics,autoMedia:sceneWeb(brief,options)}};
-+        setStep("Astra планирует монтаж…");
-+        let result;
++        const active={input,speech,key:boardKey,resume:true,started:prior?.started ?? Date.now()};
++        setDirectRetry(active);
++        await saveRun(active);
++        setStep(prior?.resume ? "Проверяем готовность плана монтажа…" : "Astra планирует монтаж…");
++        let edit:Edit;
++        const skippedMaterials:SkippedMaterial[]=[];
 +        try {
-+          result=await requestAstra(input,!!prior,signal,directRetry?.retryToken);
++          const result=await requestAstra(input,prior?.resume===false,signal,prior?.retryToken);
++          signal.throwIfAborted();
++          if (result.frameCount!==frames.length) throw Error("Не удалось подтвердить анализ кадров в Astra");
++          edit=cutWithAstra(source,result,{brief,media,look:sceneLook,glossary,replacements,skipped:skippedMaterials});
 +        } catch (error) {
 +          signal.throwIfAborted();
-+          setDirectRetry(!command && error instanceof PlanError && error.retryable ? {input,speech,key:boardKey,retryToken:error.retryToken} : undefined);
++          // Transport failure leaves the paid outcome unknown. Reuse the
++          // original request without spending a one-time retry permission.
++          if (!(error instanceof PlanError && error.resume)) {
++            const failed=error instanceof PlanError && error.retryable
++              ? {...active,resume:false,retryToken:error.retryToken} : undefined;
++            setDirectRetry(failed);
++            await saveRun(failed);
++          }
 +          throw error;
 +        }
-+        signal.throwIfAborted();
-+        setDirectRetry(undefined);
-+        if (result.frameCount!==frames.length) throw Error("Не удалось подтвердить анализ кадров в Astra");
-+        const skippedMaterials:SkippedMaterial[]=[];
-+        const edit=cutWithAstra(source,result,{brief,media,look:sceneLook,glossary,replacements,skipped:skippedMaterials});
-+        edit.sceneVoiceGain=sceneVoiceGain(p.file!);
++        edit.sceneVoiceGain=sceneVoiceGain(p.file!) ?? sourceProject.edit.sceneVoiceGain;
 +        const usedMaterialIds=media.filter(m=>edit.layers?.some(l=>l.materialId===m.id && !l.hidden)).map(m=>m.id);
 +        const noPicture=options.web && options.media && needsWebImages(brief.text) && !edit.layers?.some(l=>l.webCredit);
 +        return {edit,analysis:"polza/"+ASTRA_MODEL,usedMaterialIds,skippedMaterials,noPicture};
@@ -23235,12 +23388,14 @@ index 7d7b963..8dd0060 100644
 +        const messages = revising && board ? (command ? [...board.messages,command] : board.messages)
 +          : brief.chat?.turns ?? [];
 +        const base = {...edit,gradePlan:p.edit.gradePlan,processing:p.edit.processing,exportSettings:format};
++        resetDirect();
 +        setBoard({key:boardKey,project:p,base,variant,patches,messages,materials,...preview,notice,retry:repeat,
 +          turns:nextTurns,draft:nextDraft,overrides:nextOverrides});
 +        setTarget(undefined);
 +        if (!revising) track("draft_ready",mode);
 +        setStage("board");
 +      } else {
++        resetDirect();
 +        say(notice);
 +        await deliver(p,controller);
 +      }
@@ -23274,7 +23429,7 @@ index 7d7b963..8dd0060 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1399,30 @@ function App() {
+@@ -547,14 +1458,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -23307,7 +23462,7 @@ index 7d7b963..8dd0060 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1430,11 @@ function App() {
+@@ -562,10 +1489,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -23320,7 +23475,7 @@ index 7d7b963..8dd0060 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1444,29 @@ function App() {
+@@ -575,21 +1503,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -23354,7 +23509,7 @@ index 7d7b963..8dd0060 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1475,89 @@ function App() {
+@@ -598,29 +1534,89 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -23457,7 +23612,7 @@ index 7d7b963..8dd0060 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1577,16 @@ function App() {
+@@ -640,13 +1636,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -23475,7 +23630,7 @@ index 7d7b963..8dd0060 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,17 +1597,48 @@ function App() {
+@@ -657,17 +1656,48 @@ function App() {
              {message} ×
            </button>
          )}
@@ -23517,7 +23672,7 @@ index 7d7b963..8dd0060 100644
 +            </> : <>
 +              <button disabled={opening} className="ms-job" onClick={()=>void resumeDraft(r.id)}>
 +                <img src={r.poster || designPoster} alt=""/>
-+                <span>Продолжить черновик<small>{r.name}</small></span>
++                <span>{r.setup ? "Продолжить монтаж" : "Продолжить черновик"}<small>{r.name}</small></span>
 +                <ArrowRight size={16}/>
 +              </button>
 +              {page==="Проекты" && <button aria-label="Удалить черновик" onClick={()=>setRemoving(r.id)}><Delete set="bold" size={20}/></button>}
@@ -23526,7 +23681,7 @@ index 7d7b963..8dd0060 100644
          work={entries
            .filter((e) => e.job?.kind === "render")
            .slice(0, 1)
-@@ -697,94 +1668,109 @@ function App() {
+@@ -697,94 +1727,110 @@ function App() {
              </button>
            ))}
          start={start}
@@ -23703,6 +23858,7 @@ index 7d7b963..8dd0060 100644
 +        {pending.mode === "trial" && <p className="mp-message">Пробный проект · до 30 секунд готового видео</p>}
 +      </>}
 +      {stage === "settings" && <div className="mp-actions">
++        {saveError && <p className="mp-message st-error" role="alert">{saveError}</p>}
 +        {message && <p className="mp-message st-error" role="status">{message}</p>}
 +        {busy && <p role="status">{step}</p>}
 +        {invalidTerms && <p className="mp-message">Сократи словарь в разделе «Мой стиль»</p>}
@@ -23710,7 +23866,7 @@ index 7d7b963..8dd0060 100644
 +        {busy
 +          ? <button className="mp-edit" onClick={stopTask}>{pending?.remote ? "Прекратить ожидание" : "Отменить обработку"}</button>
 +          : <button className="mp-primary" disabled={busy || !canStart} onClick={()=>void apply({retry:canRetry})}>{direct
-+            ? settingsReady ? "Вернуться к черновику" : canRetry ? "Повторить в Astra" : "Смонтировать в Astra"
++            ? settingsReady ? "Вернуться к черновику" : canRetry ? directRetry.resume ? "Продолжить монтаж" : "Повторить в Astra" : "Смонтировать в Astra"
 +            : chat && reviewDraft ? settingsReady ? "Вернуться к черновику" : "Собрать черновик" : refining ? "Пересобрать ролик" : "Смонтировать"}</button>}
 +      </div>}
 +    </main>
@@ -34637,6 +34793,48 @@ index 8a41cce..4ef7357 100644
      <div id="root"></div>
      <script type="module" src="/src/studio/main.tsx"></script>
    </body>
+diff --git a/frontend/tests/ai-job.test.mjs b/frontend/tests/ai-job.test.mjs
+new file mode 100644
+index 0000000..bb3d358
+--- /dev/null
++++ b/frontend/tests/ai-job.test.mjs
+@@ -0,0 +1,36 @@
++import {test,after} from 'node:test';
++import {strict as assert} from 'node:assert';
++import {createServer} from 'vite';
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const {awaitJob,PlanError}=await server.ssrLoadModule('/src/studio/ai-job.ts');
++const ticket='a'.repeat(64),pause=async()=>{};
++const failure=async r=>new PlanError((await r.json()).error,true,'proof');
++test('Reconnect after lost acknowledgement and poll disconnect. No new generation on a busy server',async()=>{
++  const keys=[];
++  const result=await awaitJob(async job=>{
++    keys.push(job);
++    if([1,3].includes(keys.length))throw Error();
++    if(keys.length===4)return new Response('Gateway timeout',{status:504});
++    if(keys.length===5)return Response.json({error:'job_busy'},{status:503});
++    return keys.length<7?Response.json({job:ticket},{status:202}):Response.json({ok:true});
++  },async()=>new PlanError('busy'),new AbortController().signal,pause);
++  assert.deepEqual(result,{ok:true});
++  assert.deepEqual(keys,[undefined,undefined,...Array(5).fill(ticket)]);
++});
++test('Confirmed failed job returns to the user with its retry proof. No automatic retry',async()=>{
++  let sends=0;
++  await assert.rejects(awaitJob(async job=>{
++    sends++;
++    return job?Response.json({error:'plan_empty'},{status:502}):Response.json({job:ticket},{status:202});
++  },failure,new AbortController().signal,pause),e=>e.retryToken==='proof' && e.retryable && !e.resume);
++  assert.equal(sends,2);
++});
++test('Wrong ticket, persistent disconnection and abort stop polling',async()=>{
++  const ctrl=new AbortController();
++  await assert.rejects(awaitJob(async j=>Response.json({job:j?'b'.repeat(64):ticket},{status:202}),failure,ctrl.signal,pause),e=>e.resume);
++  let attempts=0;
++  await assert.rejects(awaitJob(async()=>{attempts++;throw Error()},failure,ctrl.signal,pause),e=>e.resume);
++  assert.equal(attempts,5);
++  await assert.rejects(awaitJob(async()=>Response.json({job:ticket},{status:202}),failure,ctrl.signal,async()=>ctrl.abort()),{name:'AbortError'});
++});
 diff --git a/frontend/tests/astra-art.test.mjs b/frontend/tests/astra-art.test.mjs
 new file mode 100644
 index 0000000..6c68457
@@ -36081,6 +36279,185 @@ index 0000000..44180b7
 +  assert.deepEqual(blocked.shots,[]);
 +  assert.deepEqual(blocked.skipped.map(s=>s.reason),["space","space"]);
 +});
+diff --git a/frontend/tests/astra-recovery.py b/frontend/tests/astra-recovery.py
+new file mode 100644
+index 0000000..694e360
+--- /dev/null
++++ b/frontend/tests/astra-recovery.py
+@@ -0,0 +1,173 @@
++"""Reopen a mobile setup while ASR, planning and a single explicit retry are pending.
++
++python tests/astra-recovery.py http://127.0.0.1:8080/ [chromium|webkit]
++Uses the synthetic clip from astra-direct.py. All external traffic is blocked.
++"""
++import os
++from pathlib import Path
++import runpy
++import sys
++import tempfile
++from urllib.parse import urlsplit
++
++from playwright.sync_api import expect, sync_playwright
++
++
++fixture = runpy.run_path(str(Path(__file__).with_name("astra-direct.py")))
++model = fixture["ASTRA"]
++brief = "Оставь мой стиль, без музыки"
++
++
++def verify(page, url, clip):
++    origin = urlsplit(url)
++    if origin.scheme != "http" or origin.hostname not in ("127.0.0.1", "localhost"):
++        raise ValueError("Serve the studio build on localhost")
++    page.set_default_timeout(30000)
++    page.add_init_script("""
++        window.Telegram = {WebApp:{initData:'test', ready(){}}};
++        localStorage.setItem("yapme.reference.v1.46", JSON.stringify({
++            version:2, interval:2.3, titleY:19, caption:{y:74,scale:1,color:"#ffffff"}
++        }));
++        localStorage.setItem("yapme.style.v1.46", JSON.stringify({enabled:true, vocabulary:"Бренд"}));
++    """)
++    errors, speech, plans = [], [], []
++    page.on("pageerror", lambda e: errors.append(str(e)))
++    asr_id, plan_id = "a"*64, "c"*64
++    phase = "speech"
++
++    def intercept(route):
++        req = route.request
++        target = urlsplit(req.url)
++        if target.scheme in ("blob", "data"):
++            return route.continue_()
++        if target.netloc == "abcdefghijklmnopqrst.supabase.co":
++            return route.fulfill(json={"uid": 46, "token": "b"*64})
++        if target.netloc != origin.netloc or target.scheme != origin.scheme:
++            return route.abort()
++        if target.path == "/api/ai":
++            data = req.post_data_json
++            action = data["action"]
++            assert req.headers.get("x-yapme-session") == "b"*64
++            if action in ("plan", "asr"):
++                assert data["background"] == 1
++            if action == "status":
++                return route.fulfill(json=dict(asr=True, grade=True, plan=True, soloTest=True,
++                                               maxPlanModel=model, planModels=[model]))
++            if action == "asr":
++                speech.append(data)
++                return route.fulfill(status=202, json={"job": asr_id})
++            if action == "plan":
++                plans.append(data)
++                return route.fulfill(status=202, json={"job": plan_id})
++            if action == "poll":
++                assert set(data) == {"initData", "action", "job"} and data["job"] in (asr_id, plan_id)
++                if data["job"] == asr_id and phase != "speech":
++                    words = [dict(start=a/1000, end=b/1000, text=text, confidence=.995)
++                             for a, b, text in fixture["CUES"]]
++                    return route.fulfill(json=dict(model="elevenlabs/scribe-v2", words=words))
++                if data["job"] == plan_id and phase == "error":
++                    return route.fulfill(status=502, json=dict(error="plan_empty", retryable=True, retryToken="test-proof"))
++                if data["job"] == plan_id and phase == "ready":
++                    return route.fulfill(json=fixture["plan"](len(plans[0]["frames"])))
++                return route.fulfill(status=202, json={"job": data["job"]})
++            return route.abort()
++        if target.path.startswith("/api/"):
++            return route.abort()
++        if req.resource_type == "document":
++            response = route.fetch(max_redirects=0)
++            return route.fulfill(response=response, body=response.text().replace(
++                "<head>", '<head><meta name="yapme-cloud" content="https://abcdefghijklmnopqrst.supabase.co">'))
++        return route.continue_()
++
++    def tap(name):
++        button = page.get_by_role("button", name=name, exact=True)
++        button.evaluate('e=>e.scrollIntoView({block:"center",inline:"center"})')
++        button.tap()
++
++    def wait_poll(job, button):
++        with page.expect_response(lambda r: r.url.endswith("/api/ai")
++                                  and r.request.post_data_json.get("action") == "poll"
++                                  and r.request.post_data_json.get("job") == job, timeout=90000):
++            tap(button)
++
++    def reopen():
++        page.reload()
++        page.locator("#yapme-launch").wait_for(state="detached")
++        page.locator(".yd-resume .ms-job").tap()
++        expect(page.get_by_label("Модель монтажа", exact=True)).to_have_value(model)
++        expect(page.locator("#yc-request")).to_have_value(brief)
++        expect(page.locator(".mp-ref-choices")).to_contain_text("19%")
++
++    page.route("**/*", intercept)
++    page.goto(url)
++    page.locator("#yapme-launch").wait_for(state="detached")
++    tap("Загрузить ролик")
++    page.get_by_label("Видеофайл", exact=True).set_input_files(clip)
++    expect(page.get_by_label("Модель монтажа", exact=True)).to_have_value(model)
++    tap("Применить сохранённый стиль")
++    page.locator("#yc-request").fill(brief)
++    wait_poll(asr_id, "Смонтировать в Astra")
++    reopen()
++    phase = "plan"
++    wait_poll(plan_id, "Смонтировать в Astra")
++    assert 1 <= len(speech) <= 2 and speech[0] == speech[-1]
++    count = len(speech)
++    assert len(plans) == 1 and plans[0]["glossary"] == ["Бренд"] and "19" in plans[0]["reference"]
++    reopen()
++    phase = "error"
++    wait_poll(plan_id, "Продолжить монтаж")
++    expect(page.get_by_role("button", name="Повторить в Astra", exact=True)).to_be_visible()
++    assert len(plans) == 2 and plans[1] == plans[0]
++    reopen()
++    phase = "retry"
++    wait_poll(plan_id, "Повторить в Astra")
++    assert plans[2] == dict(plans[0], retry=True, retryToken="test-proof")
++    reopen()
++    phase = "ready"
++    tap("Продолжить монтаж")
++    expect(page.locator(".yb-board")).to_contain_text("GPT-6.3 Astra", timeout=60000)
++    assert len(plans) == 4 and plans[3] == plans[0]
++    revision = "Сделай начало динамичнее"
++    chat = page.get_by_label("Правки ко всему ролику", exact=True)
++    chat.fill(revision)
++    phase = "revision"
++    wait_poll(plan_id, "Отправить правку")
++    page.reload()
++    page.locator("#yapme-launch").wait_for(state="detached")
++    page.locator(".yd-resume .ms-job").tap()
++    expect(chat).to_have_value(revision)
++    phase = "ready"
++    tap("Отправить правку")
++    expect(chat).to_have_value("", timeout=60000)
++    assert len(plans) == 6 and plans[5] == plans[4]
++    assert plans[4]["runId"] != plans[0]["runId"] and revision in plans[4]["brief"]
++    phase = "stale"
++    chat.fill("Реже показывай графику")
++    wait_poll(plan_id, "Отправить правку")
++    page.add_init_script("Date.now = ((now) => () => now()+25*3600000)(Date.now)")
++    page.reload()
++    page.locator("#yapme-launch").wait_for(state="detached")
++    page.locator(".yd-resume .ms-job").tap()
++    expect(chat).to_have_value("Реже показывай графику")
++    expect(page.locator(".yd-actions .mp-message")).to_contain_text("Срок хранения ответа истёк")
++    assert len(plans) == 7
++    assert not errors and len(speech) == count
++    print("Resumed ASR, plan, explicit retry and revision with identical inputs per run")
++
++
++def check(url, engine="chromium"):
++    opts = {"executable_path": os.environ["CHROMIUM_PATH"]} if engine == "chromium" and os.getenv("CHROMIUM_PATH") else {}
++    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw, getattr(pw, engine).launch(**opts) as browser:
++        clip = Path(tmp) / "chart.mp4"
++        fixture["synthetic_source"](clip)
++        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
++                                service_workers="block", reduced_motion="reduce")
++        try:
++            verify(page, url, clip)
++        except Exception:
++            print(page.locator("body").inner_text()[:750])
++            raise
++
++
++if __name__ == "__main__":
++    check(*sys.argv[1:])
 diff --git a/frontend/tests/astra-visual.test.mjs b/frontend/tests/astra-visual.test.mjs
 new file mode 100644
 index 0000000..d328988
@@ -37265,10 +37642,10 @@ index 0000000..bd95a7e
 +});
 diff --git a/frontend/tests/cloud-ai.py b/frontend/tests/cloud-ai.py
 new file mode 100644
-index 0000000..0d96fd9
+index 0000000..c2afe28
 --- /dev/null
 +++ b/frontend/tests/cloud-ai.py
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,98 @@
 +"""Vite-only test, using synthetic speech samples and a mocked provider.
 +CHROMIUM_PATH=/usr/bin/chromium python tests/cloud-ai.py http://localhost:5173/ [chromium|webkit]
 +"""
@@ -37308,6 +37685,7 @@ index 0000000..0d96fd9
 +                                         "planModels":["openai/gpt-6.3-astra","google/gemini-3.8-flash"],
 +                                         "maxPlanModel":"openai/gpt-6.3-astra"})
 +        if action == "asr":
++            assert data.pop("background") == 1
 +            assert set(data) == {"duration", "audio"}
 +            raw = base64.b64decode(data["audio"])
 +            assert raw[:2] == bytes([255, 243]) and len(raw) < 16000, (raw[:24],len(raw))
@@ -37333,7 +37711,7 @@ index 0000000..0d96fd9
 +    result = page.evaluate("""async () => {
 +        const ai = await import('/src/studio/cloud-ai.ts');
 +        const {signal} = new AbortController();
-+        if (await ai.aiStatus(signal)) throw Error('unauthenticated');
++        const guest=await ai.aiStatus(signal); if (guest?.plan || guest?.asr || guest?.grade) throw Error('unauthenticated');
 +        window.Telegram = {WebApp:{initData:'test-verification'}};
 +        const status = await ai.aiStatus(signal);
 +        if (!status?.asr || status.maxPlanModel !== status.planModels[0]) throw Error('missing capability');
