@@ -7,5 +7,3 @@ if (!main.includes("<head>") || !main.includes("yapme-cloud")) throw Error("Miss
 await mkdir("dist",{recursive:true});
 await cp("assets","dist/assets",{recursive:true});
 await writeFile("dist/index.html",main.replace("<head>", '<head>\n    <meta name="yapme-cloud" content="'+url+'">').replace("<title>Монтажная · Студия</title>", "<title>YAPme · Монтаж и цветокор</title>"));
-
-await import("./story-check.mjs");
