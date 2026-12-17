@@ -15414,7 +15414,7 @@ index 0000000..b4a0f50
 +}
 diff --git a/frontend/src/studio/astra-cut.ts b/frontend/src/studio/astra-cut.ts
 new file mode 100644
-index 0000000..8aa3c5d
+index 0000000..aaa5224
 --- /dev/null
 +++ b/frontend/src/studio/astra-cut.ts
 @@ -0,0 +1,99 @@
@@ -15438,7 +15438,7 @@ index 0000000..8aa3c5d
 +  runId:string; cues:string[]; clock:[number,number][]; frames:SourceFrame[];
 +  candidates:[Decision["reason"],number,number][];
 +};
-+export type AstraResult = AstraPlan & {cuts:number[]};
++export type AstraResult = AstraPlan & {partial?:boolean;cuts:number[]};
 +export type AstraSource = ReturnType<typeof prepareAstraSource>;
 +
 +// Audio detection proposes safe boundaries, never an already shortened video.
@@ -18375,7 +18375,7 @@ index 0000000..064696f
 +.ya-direct p+p { max-width:42ch; margin-top:14px; font-size:12px; color:var(--sub); }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..432c423
+index 0000000..15309ed
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
 @@ -0,0 +1,312 @@
@@ -18405,7 +18405,7 @@ index 0000000..432c423
 +  job_missing:"Срок хранения ответа истёк. Запусти новый монтаж",
 +  job_expired:"Сервер не успел завершить обработку. Автоматического повтора не было",
 +  job_busy:"Не удалось проверить результат. Продолжи монтаж чуть позже",
-+  provider_interrupted:"Astra прервала ответ. Автоматического повтора не было",
++  provider_interrupted:"Не получили план целиком. Повтор отправит сокращённый запрос без нового распознавания",
 +  session_busy:"Не удалось проверить вход. Попробуй отправить ещё раз",
 +  provider_timeout:"ИИ не успел ответить",
 +  provider_busy:"Сервис ИИ сейчас перегружен",
@@ -22443,7 +22443,7 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..febbfb7 100644
+index 7d7b963..29df3ab 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
 @@ -1,13 +1,64 @@
@@ -23132,7 +23132,7 @@ index 7d7b963..febbfb7 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +887,607 @@ function App() {
+@@ -436,102 +887,608 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -23582,6 +23582,7 @@ index 7d7b963..febbfb7 100644
 +          if (result.frameCount!==frames.length) throw Error("Не удалось подтвердить анализ кадров в Astra");
 +          const context={brief,media,look:sceneLook,glossary,replacements,skipped:skippedMaterials};
 +          edit=cutWithAstra(source,result,context);
++          if(result.partial) note(prev=>[prev,"Ответ прервался. В черновике сохранены завершённые решения Astra"].filter(Boolean).join(" · "));
 +          if (input.engine===2 && result.engine===2) {
 +            const review=new AbortController();
 +            const stop=()=>review.abort();
@@ -23793,7 +23794,7 @@ index 7d7b963..febbfb7 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1503,30 @@ function App() {
+@@ -547,14 +1504,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -23826,7 +23827,7 @@ index 7d7b963..febbfb7 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1534,11 @@ function App() {
+@@ -562,10 +1535,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -23839,7 +23840,7 @@ index 7d7b963..febbfb7 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1548,29 @@ function App() {
+@@ -575,21 +1549,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -23873,7 +23874,7 @@ index 7d7b963..febbfb7 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1579,89 @@ function App() {
+@@ -598,29 +1580,89 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -23976,7 +23977,7 @@ index 7d7b963..febbfb7 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1681,16 @@ function App() {
+@@ -640,13 +1682,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -23994,7 +23995,7 @@ index 7d7b963..febbfb7 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,17 +1701,48 @@ function App() {
+@@ -657,17 +1702,48 @@ function App() {
              {message} ×
            </button>
          )}
@@ -24045,7 +24046,7 @@ index 7d7b963..febbfb7 100644
          work={entries
            .filter((e) => e.job?.kind === "render")
            .slice(0, 1)
-@@ -697,94 +1772,110 @@ function App() {
+@@ -697,94 +1773,110 @@ function App() {
              </button>
            ))}
          start={start}

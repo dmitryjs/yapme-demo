@@ -335,7 +335,7 @@ function directRequest(model,input) {
   const treatment=art && context.data.graphics ? {treatment:choice(['auto','plain','cover','strip','mark','note','paper'])} : {};
   const engine=input.engine===2;
   if (engine) {
-    if (!art || input.storyVersion!==1) throw new Failure('invalid_brief');
+    if (!art || input.storyVersion!==1 || !editorial) throw new Failure('invalid_brief');
     try { Object.assign(data,assemblyContext(input)); }
     catch { throw new Failure('invalid_cues'); }
   }
@@ -397,6 +397,23 @@ speech: [номер реплики, начало мс, конец мс, текс
   const directions=engine ? [prompt,guidance,attach,assemblyDirection].join('\n') : editorial ? prompt
     +"\n"+editNotes(duration,cues.length,!!context,art,story)+guidance+attach+staging+(story ? '\n'+storyDirection : '') : prompt;
   const plan=chat(model,directions,data,schema,editorial ? (duration>120000 ? 10000 : 5400) : duration>120000 ? 6144 : 3200);
+  if(engine) {
+    // Put the playable portion first. Optional finishing work comes last.
+    const fields=schema.properties;
+    const order=['appearance','cuts','omit','placements','camera','graphics','corrections','retakes','illustrations','scenes','pairs','emphasis'];
+    const names=order.filter(k=>Object.hasOwn(fields,k));
+    plan.body.response_format.json_schema.schema=objectSchema(Object.fromEntries(names.map(k=>[k,fields[k]])));
+    const retry=input.background===1 && input.retry===true;
+    plan.body.messages[0].content+='\nПиши компактно в порядке полей схемы. Сначала полностью собери основу рассказа и материалы автора. Для одного события выбери только один способ оформления. Пустые массивы допустимы. Не повторяй акценты из graphics в scenes и emphasis.'+
+      (retry ? ' Короткий ответ после обрыва. Сохрани обрезку речи и все указания для материалов. Выбери до трёх главных визуальных сцен и до четырёх движений камеры. Оставь pairs, scenes и emphasis пустыми.' : '');
+    if(retry) {
+      plan.body.messages[0].content=plan.body.messages[0].content
+        .replace(/В scenes и pairs [^\n]*?В corrections/u,'В corrections')
+        .replace('Оставь pairs, scenes и emphasis пустыми.','Не выводи pairs, scenes и emphasis.');
+      for (const k of ['pairs','scenes','emphasis']) delete fields[k];
+      plan.body.response_format.json_schema.schema=objectSchema(Object.fromEntries(names.filter(k=>k in fields).map(k=>[k,fields[k]])));
+    }
+  }
   // Review is a separate job over the actual assembled frames. Never substitute a different model.
   plan.body.provider={only:['openai'],allow_fallbacks:false};
   const user=plan.body.messages[1];
@@ -431,6 +448,7 @@ function readDirect(input,model,result,data) {
       graphics:input.graphics===false ? [] : readGraphics(input,data.graphics),
       camera:readCutPlan(input,data).camera,captions:data.captions,corrections:proofread(input,data.corrections)}};
   }
+  if(input.engine===2 && input.background===1 && input.retry===true) data={pairs:[],scenes:[],emphasis:[],...data};
   const a=data.appearance;
   if (!a || !faceFonts.includes(a.font) || !between(a.size,5,10) || !Number.isInteger(a.y) || !between(a.y,58,78) ||
       !['still',...faceAnimations].includes(a.animation) || !backings.includes(a.background) ||
@@ -876,7 +894,31 @@ function decode(action, model, input, result) {
   return output;
 }
 
-async function invoke(path, body, key, action, direct=false, duration=600, background=false) {
+// On a transport break keep only fully closed top-level fields. Never
+// finish a word, array, caption or instruction on the model's behalf.
+function recoverAssembly(expected,actual,content) {
+  if(!verifiedModel(expected,actual) || content.length>65536) return;
+  let depth=0,quoted=false,end=0;
+  for(let i=0;i<content.length;i++) {
+    const ch=content[i];
+    if(quoted && ch==='\\') {i++;continue;}
+    if(ch==='"') quoted=!quoted;
+    if(quoted) continue;
+    if(ch==='{' || ch==='[') depth++;
+    if(ch==='}' || ch===']') depth--;
+    if(depth===1 && ch===',') end=i;
+    if(depth<0) return;
+  }
+  let fields;
+  try { fields=JSON.parse(depth ? content.slice(0,end)+'}' : content); }
+  catch { return; }
+  if(!fields?.appearance || !Array.isArray(fields.cuts) || !Array.isArray(fields.omit)) return;
+  const optional=['placements','camera','graphics','corrections','retakes','illustrations','scenes','pairs','emphasis'];
+  if(![...optional,'cuts','omit'].some(k=>Array.isArray(fields[k]) && fields[k].length)) return;
+  return {...Object.fromEntries(optional.map(k=>[k,[]])),...fields};
+}
+
+async function invoke(path, body, key, action, direct=false, duration=600, background=false, recover) {
   // Keep the old foreground clients inside their original deadlines.
   // Leave the job time to verify the result, fetch pictures and save it.
   const timeout=background ? (direct ? 238000 : Math.min(205000,95000+Math.ceil(duration/60)*11000))
@@ -892,7 +934,7 @@ async function invoke(path, body, key, action, direct=false, duration=600, backg
       body:streaming ? JSON.stringify({...JSON.parse(body),stream:true,stream_options:{include_usage:true}}) : body,
     });
     if (streaming && response.ok) {
-      const result=await readStream(response);
+      const result=await readStream(response,recover);
       if(result.error) throw providerFailure(response.status,result.error.code);
       return result;
     }
@@ -922,12 +964,15 @@ async function invoke(path, body, key, action, direct=false, duration=600, backg
 }
 
 async function perform(request,body,key,action,input,model,now,background) {
-    const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true,input.duration,background);
+    const result = await invoke(request.path,body,key,action,action==='plan' && input.astraOnly===true,input.duration,background,
+      action==='plan' && input.astraOnly && input.engine===2 && !input.review ?
+        (actual,text)=>recoverAssembly(model,actual,text) : undefined);
     const output = decode(action,model,input,result);
+    if(result.partial===true && output.engine===2) output.partial=true;
     if (action==='plan' && !input.astraOnly) await illustrate(output,input,publicSubjectsFor(input),findPublicImage);
     if (output.editorial) await illustrate(output,input.sceneVersion===2 ? input : {...input,autoMedia:true,brief:''},publicSubjectsFor(input),findPublicImage);
     if (action==='plan' && input.cutPlan) console.info(JSON.stringify({
-      event:'director', stream:background, engine:output.engine, review:!!output.review, omissions:output.omit?.length, version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
+      event:'director', stream:background, recovered:!!output.partial, engine:output.engine, review:!!output.review, omissions:output.omit?.length, version:input.sceneVersion===2 ? 2 : 1, direct:input.astraOnly===true,
       costRub:Number.isFinite(result.usage?.cost_rub) ? result.usage.cost_rub : undefined,
       materials:input.assets?.length??0, cuts:output.cuts?.length, model, verified:output.modelVerified, ms:Date.now()-now, frames:output.frameCount,
       story:output.storyVersion, vectors:output.graphics?.filter(g=>g.prop).length,

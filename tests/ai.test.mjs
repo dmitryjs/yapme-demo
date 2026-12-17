@@ -1131,3 +1131,34 @@ test('A speech-only assembly is valid without a decorative quota',async t=>{
   assert.deepEqual(data.omit,[]);
   assert.deepEqual(data.graphics,[]);
 });
+
+test('Assembly transport interruption preserves only closed decisions, never starts a second request',async t=>{
+  const state=jobFixture(t,1844);
+  const model='openai/gpt-6.3-astra';
+  const base={engine:2,storyVersion:1,edges:[0,1],locked:[],candidates:[['pause',500,750]]};
+  const appearance={size:7,y:70,font:'Inter',textColor:'#ffffff',accentColor:'#3344ff',animation:'words',background:'none'};
+  const complete={appearance,cuts:[0],omit:[],camera:[]};
+  const stream=content=>new Response('data: '+JSON.stringify({model,choices:[{delta:{content}}]})+'\n\n');
+  state.response=()=>stream(JSON.stringify(complete).slice(0,-1)+',"graphics":[{"lines":["interrupted');
+  const first=await state.plan(base);
+  await state.tasks[0];
+  const output=await state.poll(first.data.job);
+  assert.equal(output.code,200);
+  assert.equal(output.data.partial,true);
+  assert.deepEqual(output.data.cuts,[0]);
+  assert.deepEqual(output.data.graphics,[]);
+  assert.equal(state.calls.length,1);
+  assert.deepEqual(state.calls[0].response_format.json_schema.schema.required.slice(0,3),['appearance','cuts','omit']);
+  const next={...base,runId:'second-run'};
+  state.response=()=>stream('{"appearance":{');
+  const failed=await state.plan(next);
+  await state.tasks[1];
+  const {data}=await state.poll(failed.data.job);
+  assert.equal(data.error,'provider_interrupted');
+  state.response=()=>Response.json({model,choices:[{message:{parsed:{...complete,graphics:[],retakes:[],corrections:[]}}}]});
+  const repeated=await state.plan({...next,retry:true,retryToken:data.retryToken});
+  await state.tasks[2];
+  assert.equal((await state.poll(repeated.data.job)).code,200);
+  assert.equal(state.calls.length,3);
+  assert.equal(state.calls[2].response_format.json_schema.schema.properties.pairs,undefined);
+});
