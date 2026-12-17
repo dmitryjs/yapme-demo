@@ -11202,10 +11202,10 @@ index 0000000..dc0733e
 +}
 diff --git a/frontend/src/studio/Storyboard.tsx b/frontend/src/studio/Storyboard.tsx
 new file mode 100644
-index 0000000..8933665
+index 0000000..b5af8dc
 --- /dev/null
 +++ b/frontend/src/studio/Storyboard.tsx
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,233 @@
 +import { reviewScenes } from "./scene-review";
 +import type { VisualMaterial } from "./studio-materials";
 +import { describeModel } from "./chat-plan";
@@ -11274,11 +11274,12 @@ index 0000000..8933665
 +}
 +
 +type Props = VoiceProps & {
++  returnSpeech?:(cut:import("./auto-edit").Decision)=>void;
 +  storeText:(shot:Moment,text:string)=>void; owner?:number; switchVersion:(variant?:Variant)=>void; board:DraftState; active?:number; setActive:(index?:number)=>void;
 +  change:(edit:Edit,shot:Moment,command:string)=>void; undo?:(()=>void);
 +  retry?:()=>void; materials?:VisualMaterial[];
 +};
-+export function Storyboard({board,storeText,owner,switchVersion,change,active,setActive,undo,retry,materials,...voice}:Props) {
++export function Storyboard({board,returnSpeech,storeText,owner,switchVersion,change,active,setActive,undo,retry,materials,...voice}:Props) {
 +  const {project,shots} = board;
 +  const [cursor,setCursor]=useState<Moment>();
 +  const [seekTo,setSeekTo]=useState<{at:number}>();
@@ -11360,9 +11361,11 @@ index 0000000..8933665
 +  const graphics=layers?.filter(l=>!l.hidden && l.kind==="text" && l.paired?.part!=="second").length ?? 0;
 +  const photos=layers?.filter(l=>!l.hidden && l.webCredit).length ?? 0;
 +  const retakes=decisions?.filter(d=>d.state==="cut" && d.reason==="repeat").length ?? 0;
++  const removed=decisions?.filter(d=>d.state==="cut" && d.reason==="story") ?? [];
 +  const receipt=planning && [
 +    planning.verified && brief?.chat?.model ? describeModel(brief.chat.model) : "Облачный план",
 +    brief?.astraOnly && "Склейки "+(decisions?.filter(d=>d.state==="cut").length ?? 0),
++    planning.reviewed && "Проверено кадров "+planning.reviewed,
 +    shotsMade && "Смены плана "+shotsMade, graphics && "Графика "+graphics,
 +    photos && "Вставки из сети "+photos, retakes && "Убрано дублей "+retakes,
 +  ].filter(Boolean).join(" · ");
@@ -11385,6 +11388,17 @@ index 0000000..8933665
 +        change={(edit,command)=>revise(()=>{change(edit,cursor,command);setActive(undefined);})}/>
 +    </div>}
 +    <RememberStyle owner={owner} edit={project.edit}/>
++    {returnSpeech && removed.length>0 && <details className="yc-rules yb-checks">
++      <summary>Вырезанные фразы<span>{removed.length}</span><ChevronDown label="" size={16}/></summary>
++      {removed.map(d=><button type="button" key={d.id} disabled={voice.dictating} onClick={()=>revise(()=>{
++        const at=clips.reduce((n,c)=>n+(c.end<=d.start+.0001 ? c.end-c.start : 0),0);
++        setCursor(undefined);
++        returnSpeech(d);
++        setSeekTo({at:Math.max(0,at-.25)});
++      })}>
++        <span>{d.text}</span><b>Вернуть</b>
++      </button>)}
++    </details>}
 +    {review.length>0 && <details className="yc-rules yb-checks">
 +      <summary>Проверить<span>{review.length}</span><ChevronDown label="" size={16}/></summary>
 +      {review.map(({at,reason},i)=><button type="button" key={i} disabled={voice.dictating}
@@ -13527,6 +13541,176 @@ index 0000000..2ca2579
 +@keyframes yd-punch {0%,12%,92%,100%{transform:scale(.86);opacity:.85}22%{transform:scale(1.14) rotate(-5deg)}30%,79%{opacity:1;transform:rotate(-5deg)}}
 +@keyframes yd-rise {0%,72%,100%{transform:scaleY(1)}82%{transform:scaleY(.46)}}
 +.mp-flow .yd-approaches + .yv-field textarea {min-height:calc(2.76em + 14px)}
+diff --git a/frontend/src/studio/assembly-review.ts b/frontend/src/studio/assembly-review.ts
+new file mode 100644
+index 0000000..7e6ac94
+--- /dev/null
++++ b/frontend/src/studio/assembly-review.ts
+@@ -0,0 +1,164 @@
++import {ASTRA_MODEL, type SceneProject} from "./astra-only";
++import {cutWithAstra,type AstraResult,type AstraSource} from "./astra-cut";
++import type {Graphic} from "./astra-graphics";
++import type {CameraBeat} from "./camera-plan";
++import type {CaptionCorrection} from "./caption-corrections";
++import type {Omission} from "./story-edl";
++import {readLayers,sequence,layerRange} from "./layers";
++import type {Edit} from "./model";
++import {reviewScenes} from "./scene-review";
++
++type Event=["art"|"move"|"web"|"asset"|"text",number,number,string];
++type Range=[number,number];
++export type ProofInput={
++  frames:{at:number;image:string}[];
++  review:{duration:number;draft:(Range|null)[];events:Event[]};
++};
++export type ProofResult={
++  engine:2;model:string;modelVerified:boolean;frameCount:number;
++  review:{clear:number[];still:number[];restore:number[];omit:Omission[];
++    captions:"keep"|"higher"|"lower"|"larger";graphics:Graphic[];camera:CameraBeat[];corrections:CaptionCorrection[]};
++};
++const ms=(s:number)=>Math.round(s*1000);
++const overlap=(a:{cue:number;through:number},b:{cue:number;through:number})=>a.cue<=b.through && a.through>=b.cue;
++const inside=(cue:number,b:{cue:number;through:number})=>cue>=b.cue && cue<=b.through;
++
++// Map the rendered movie back to source ids. Do not equate caption ids with
++// speech ids: the compositor regrouped the captions after the first cut.
++export function draftClock(source:AstraSource,edit:Edit) {
++  const slots=sequence(edit.clips);
++  const duration=slots.at(-1)?.end ?? 0;
++  const draft=source.cues.map((l):Range|null=>{
++    const mid=(l.start+l.end)/2;
++    const slot=slots.find(s=>mid>=s.clip.start && mid<s.clip.end);
++    if(!slot) return null;
++    const delta=slot.start-slot.clip.start;
++    return [ms(Math.max(l.start,slot.clip.start)+delta),ms(Math.min(l.end,slot.clip.end)+delta)];
++  });
++  const events:Event[]=[];
++  const samples:number[]=[];
++  function near(at:number) {
++    let best=-1,min=Infinity;
++    draft.forEach((span,i)=>{
++      if(!span) return;
++      const distance=Math.max(span[0]-at,0,at-span[1]);
++      if(distance<min) {min=distance;best=i;}
++    });
++    return best;
++  }
++  for(const l of readLayers(edit)) {
++    if (l.kind==="caption" || l.hidden || l.opacity<=0) continue;
++    const span=layerRange(l,slots,duration);
++    if(!span) continue;
++    const at=ms(span[0]);
++    const kind=l.materialId?"asset":l.webCredit?"web":l.astraVisual?"art":"text";
++    const cue=near(at);
++    if (cue<0) continue;
++    events.push([kind,cue,at,l.kind==="text" ? (l.text??"").slice(0,120) : ""]);
++    const offset=l.astraVisual?.beats?.at(-1) ?? l.mediaFocus?.at ?? 0;
++    samples.push(Math.min(ms(span[1]-.12),at+Math.max(ms(offset+.32),ms((span[1]-span[0])*.58))));
++  }
++  for (const slot of slots) for(const a of slot.clip.motion?.accents ?? []) {
++    if (!a.camera || a.camera.offset>.001) continue;
++    const at=ms(slot.start+a.start-slot.clip.start);
++    const cue=near(at);
++    if(cue>=0) events.push(["move",cue,at,a.camera.move]);
++  }
++  const length=ms(duration);
++  const picks:number[]=[];
++  function pick(at:number) {
++    const t=Math.max(0,Math.min(length-1,Math.round(at)));
++    if (picks.length<12 && picks.every(p=>Math.abs(p-t)>=Math.min(450,length/5))) picks.push(t);
++  }
++  function distribute(list:number[],n:number) {
++    const times=list.sort((a,b)=>a-b);
++    for(let i=0;i<Math.min(n,times.length);i++)
++      pick(times[Math.round(i*(times.length-1)/Math.max(1,Math.min(n,times.length)-1))]);
++  }
++  pick(Math.min(630,length*.18));pick(length-Math.min(570,length*.2));
++  distribute(reviewScenes({...source.project,edit}).map(f=>ms(f.at)),2);
++  distribute(samples,7);
++  const joins=slots.slice(1).map((s,i)=>({gap:s.clip.start-slots[i].clip.end,at:s.start}));
++  const largest=joins.sort((a,b)=>b.gap-a.gap)[0];
++  if(largest) {pick(ms(largest.at-.25));pick(ms(largest.at+.25));}
++  // Fill the widest remaining gaps for a quiet or single-take story.
++  while(picks.length<12) {
++    const sorted=[0,...picks,length].sort((a,b)=>a-b);
++    let widest=1;
++    for(let j=2;j<sorted.length;j++) if(sorted[j]-sorted[j-1]>sorted[widest]-sorted[widest-1]) widest=j;
++    const prev=picks.length;
++    pick((sorted[widest]+sorted[widest-1])/2);
++    if(prev===picks.length) break;
++  }
++  return {times:picks.sort((a,b)=>a-b),review:{duration:length,draft,events:events.sort((a,b)=>a[2]-b[2]).slice(0,120)}};
++}
++
++export async function makeProof(source:AstraSource,edit:Edit,signal:AbortSignal):Promise<ProofInput> {
++  const {boardFrames}=await import("./board-frames");
++  const {times,review}=draftClock(source,edit),frames:ProofInput["frames"]=[];
++  let bytes=0;
++  await boardFrames({...source.project,edit},times.map(t=>t/1000),signal,(i,image)=>{
++    if (image.length+bytes<=400000) {
++      frames.push({at:times[i],image});
++      bytes+=image.length;
++    }
++  },true);
++  signal.throwIfAborted();
++  if (frames.length<Math.min(times.length,3)) throw Error("Не удалось прочитать кадры черновика");
++  return {frames,review};
++}
++
++export function amend(source:AstraSource,plan:AstraResult,proof:ProofInput,answer:ProofResult):AstraResult {
++  const r=answer.review, d=proof.review.draft;
++  if(!r || answer.model!==ASTRA_MODEL || !answer.modelVerified || answer.engine!==2 ||
++     answer.frameCount!==proof.frames.length || ![r.omit,r.clear,r.still,r.graphics,r.camera,r.restore,r.corrections].every(Array.isArray))
++    throw Error("Не удалось подтвердить проверку монтажа");
++  const restore=r.restore.filter(i=>d[i]===null);
++  const whole=(s:{cue:number;through:number})=>d[s.cue] && d[s.through] &&
++    d.slice(s.cue,s.through+1).every(Boolean);
++  const additions=r.graphics.filter(whole),moves=r.camera.filter(whole);
++  const clear=(cue:number)=>r.clear.includes(cue) || additions.some(s=>inside(cue,s));
++  const corrections=[...r.corrections,...(plan.corrections ?? []).filter(a=>!r.corrections.some(b=>a.cue===b.cue && a.from===b.from))];
++  return {...plan,captionRevision:r.captions,restore,corrections,
++    omit:[...(plan.omit ?? []).filter(o=>!restore.some(i=>inside(i,o))),...r.omit.filter(whole)],
++    cuts:plan.cuts.filter(i=>{
++      const option=source.options[i];
++      return !restore.some(j=>option.start<source.cues[j].end && option.end>source.cues[j].start);
++    }),
++    retakes:plan.retakes?.filter(o=>!restore.some(i=>inside(i,o))),
++    pictures:plan.pictures?.filter(o=>!clear(o.cue)),scenes:plan.scenes?.filter(o=>!clear(o.cue)),
++    pairs:plan.pairs?.filter(o=>!clear(o.first.cue) && !clear(o.second.cue)),
++    graphics:[...(plan.graphics ?? []).filter(o=>!r.clear.some(i=>inside(i,o)) &&
++      !additions.some(s=>overlap(o,s))),...additions].sort((a,b)=>a.cue-b.cue),
++    camera:[...(plan.camera ?? []).filter(o=>!r.still.some(i=>inside(i,o)) &&
++      !moves.some(s=>overlap(o,s))),...moves].sort((a,b)=>a.cue-b.cue),
++  };
++}
++
++// A failed suggestion should not evict an author's insert or introduce a
++// new layout/number conflict. Rebuild once from the same unmodified source.
++export function reviseAssembly(source:AstraSource,plan:AstraResult,first:Edit,context:SceneProject,proof:ProofInput,answer:ProofResult) {
++  const next=amend(source,plan,proof,answer);
++  const scratch:SceneProject={...context,skipped:[]};
++  const candidate=cutWithAstra(source,next,scratch);
++  const required=(edit:Edit)=>readLayers(edit).filter(l=>l.materialId && !l.hidden)
++    .map(l=>l.materialId+"@"+ms(l.offset ?? 0));
++  const now=required(candidate);
++  const safe=required(first).every(id=>{
++    const i=now.indexOf(id);
++    if(i===-1) return false;
++    now.splice(i,1);
++    return true;
++  });
++  const checks=(edit:Edit)=>reviewScenes({...source.project,edit}).map(f=>f.reason);
++  const before=checks(first);
++  const improved=checks(candidate).every(why=>{
++    const found=before.indexOf(why);
++    if (found===-1) return false;
++    before.splice(found,1);
++    return true;
++  });
++  if(!safe || !improved) return first;
++  context.skipped.splice(0,context.skipped.length,...scratch.skipped);
++  return candidate;
++}
 diff --git a/frontend/src/studio/assets/fonts/nauryz-red-keds.woff b/frontend/src/studio/assets/fonts/nauryz-red-keds.woff
 new file mode 100644
 index 0000000000000000000000000000000000000000..868dff53329c9efe29533c35e6c4e44016d1f71d
@@ -14969,10 +15153,10 @@ index 0000000..26c88f7
 +}
 diff --git a/frontend/src/studio/astra-caption-flow.ts b/frontend/src/studio/astra-caption-flow.ts
 new file mode 100644
-index 0000000..c756554
+index 0000000..b4a0f50
 --- /dev/null
 +++ b/frontend/src/studio/astra-caption-flow.ts
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,255 @@
 +import type { Word } from "./auto-edit";
 +import { displayCopy } from "./generated-copy";
 +import { layerRange, sequence, type CaptionAppearance, type Layer } from "./layers";
@@ -14983,7 +15167,7 @@ index 0000000..c756554
 +// Only called when composing fresh Astra layers. Stored settings, explicitly
 +// locked looks and later edits remain exactly where the author put them.
 +export function readableAstraCaption(row:CaptionAppearance,brief:Brief,mode:"hint"|"full"|"off",
-+  saved?:CaptionAppearance,emphasis=false):CaptionAppearance {
++  saved?:CaptionAppearance,emphasis=false,revision?:"keep"|"higher"|"lower"|"larger"):CaptionAppearance {
 +  if (mode==="full" && saved) return row;
 +  const {x,y}=row.pos;
 +  const explicit=direction(brief.text);
@@ -14991,12 +15175,17 @@ index 0000000..c756554
 +  // at x=605/736 below y=747/1308. Allow two lines above the description.
 +  // The model's size already includes any explicit request to scale type.
 +  const scale=explicit.textScale ?? 1;
-+  const size=clamp(row.style.size,6*scale,9*scale);
++  const larger=revision==="larger" && explicit.textScale===undefined;
++  const size=Math.min(9*scale,clamp(row.style.size,6*scale,9*scale)+(larger ? 1 : 0));
 +  const narrow=row.width<54 || x<32 || x>68;
 +  // A transcript or a sampled reference by itself cannot locate the mouth
 +  // on this recording. Keep the centre clear for a medium or close shot.
 +  const middle=explicit.textY===undefined && y>=42 && y<70;
-+  const centerY=clamp(middle ? (narrow ? 70 : 73) : y,14,Math.min(76,80.5-size*.68));
++  // Proofing evaluates the rendered baseline, not the pre-layout proposal.
++  const ceiling=Math.min(76,80.5-size*.68);
++  const baseline=clamp(middle ? (narrow ? 70 : 73) : y,14,ceiling);
++  const shift=explicit.textY!==undefined ? 0 : revision==="higher" ? -6 : revision==="lower" ? 6 : 0;
++  const centerY=clamp(baseline+shift,14,ceiling);
 +  const right=centerY+size*.7>=57 ? 82 : 95;
 +  // Keep the intended centre if a useful reading width still fits. Do not
 +  // shrink a whole phrase to fit an old word-sized box at the edge.
@@ -15225,10 +15414,11 @@ index 0000000..c756554
 +}
 diff --git a/frontend/src/studio/astra-cut.ts b/frontend/src/studio/astra-cut.ts
 new file mode 100644
-index 0000000..0edb6ca
+index 0000000..8aa3c5d
 --- /dev/null
 +++ b/frontend/src/studio/astra-cut.ts
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,99 @@
++import { assembleDecisions, storyLimits } from "./story-edl";
 +import { captions, decisionsFor, type Decision, type Recognition } from "./auto-edit";
 +import { ASTRA_MODEL, composeAstra, type AstraPlan, type SceneProject } from "./astra-only";
 +import { makeEdit, uid, type Clip, type Project } from "./model";
@@ -15237,6 +15427,7 @@ index 0000000..0edb6ca
 +import type { SourceFrame } from "./source-frames";
 +
 +export type AstraInput = {
++  engine?:2; edges?:number[]; locked?:number[];
 +  storyVersion?:1;
 +  context?: {
 +    approach?:import("./montage-brief").Approach;
@@ -15273,17 +15464,20 @@ index 0000000..0edb6ca
 +    throw Error("Для монтажа в Astra нужна разборчивая речь. Проверь звук в исходном видео");
 +  const candidates:AstraInput["candidates"]=options.map(d=>[d.reason,Math.round(d.start*1000),Math.round(d.end*1000)]);
 +  const project={...p,edit:{...edit,layers:cues},words:data.words,quiet:data.quiet};
-+  return {project,options,cues,clock,candidates};
++  return {project,options,cues,clock,candidates,joins:data.joins};
 +}
 +
 +// Resolve model-selected IDs against the immutable source rather than
 +// accepting arbitrary timestamps. All director instructions still refer to
 +// the uncut cue numbers, even when every earlier cue has been deleted.
-+export function cutWithAstra({project:p,options,cues}:AstraSource, plan:AstraResult, context?:SceneProject) {
++export function cutWithAstra(source:AstraSource, plan:AstraResult, context?:SceneProject) {
++  const {project:p,options,cues}=source;
++  const brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model:ASTRA_MODEL}};
 +  if (!Array.isArray(plan.cuts) || !plan.cuts.every(i=>Number.isInteger(i) && options[i]))
 +    throw Error("Astra вернула склейки, которые не совпадают с исходником");
 +  const selected=new Set(plan.cuts);
-+  const decisions=options.filter((_,i)=>selected.has(i));
++  const decisions=plan.engine===2 ? assembleDecisions(source,plan,context?.brief ?? brief) : options.filter((_,i)=>selected.has(i));
++  const locked=plan.engine===2 ? [...new Set([...(plan.locked ?? []),...storyLimits(source,context?.brief ?? brief).locked])] : [];
 +  const clips:Clip[]=[];
 +  let start=0;
 +  function keep(end:number) {
@@ -15308,23 +15502,24 @@ index 0000000..0edb6ca
 +    while (right>=left && !indices.has(right)) right--;
 +    return left<=right ? [{...row,cue:indices.get(left)!,through:indices.get(right)!}] : [];
 +  };
-+  const remapped:AstraPlan={...plan,placements:plan.placements?.filter(row=>indices.has(row.cue)).map(locate),graphics:plan.graphics?.flatMap(span),pictures:plan.pictures?.map(locate),
++  const remapped:AstraPlan={...plan,placements:plan.placements?.filter(row=>indices.has(row.cue)).map(locate),graphics:plan.graphics?.filter(r=>plan.engine!==2 || indices.has(r.cue) &&
++      indices.get(r.through)===indices.get(r.cue)!+r.through-r.cue).flatMap(span),pictures:plan.pictures?.map(locate),
 +    camera:plan.camera?.flatMap(span),emphasis:plan.emphasis?.flatMap(span),
 +    corrections:plan.corrections?.map(locate),scenes:plan.scenes?.map(locate),
 +    pairs:plan.pairs?.map(row=>({...row,first:locate(row.first),second:locate(row.second)})),
 +    retakes:plan.retakes?.flatMap(row=>{
++      if (locked.some(i=>row.cue<=i && i<=row.through)) return [];
 +      const first=indices.get(row.cue),last=indices.get(row.through),repeat=indices.get(row.repeat);
 +      if (first===undefined || last===undefined || repeat===undefined || repeat-first!==row.repeat-row.cue) return [];
 +      return [{cue:first,through:last,repeat}];
 +    }),
 +  };
 +  const edit={...p.edit,clips,decisions,layers};
-+  const brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model:ASTRA_MODEL}};
 +  return composeAstra({...p,edit},layers,context?.brief ?? brief,remapped,context);
 +}
 diff --git a/frontend/src/studio/astra-graphics.ts b/frontend/src/studio/astra-graphics.ts
 new file mode 100644
-index 0000000..2c19549
+index 0000000..160b286
 --- /dev/null
 +++ b/frontend/src/studio/astra-graphics.ts
 @@ -0,0 +1,172 @@
@@ -15337,7 +15532,7 @@ index 0000000..2c19549
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import type { Edit } from "./model";
 +
-+export type Graphic = Pick<AstraVisual,"kind"|"theme"|"values"|"prop"> & {
++export type Graphic = Pick<AstraVisual,"kind"|"theme"|"values"|"prop"|"sound"> & {
 +  treatment?:Treatment; cue:number; through:number; trigger:string; zone:"top"|"full"|Arrangement; lines:string[];
 +};
 +const labels = {
@@ -15348,7 +15543,7 @@ index 0000000..2c19549
 +
 +// Locate a graphic by the spoken token, then trim its hold on the edited
 +// clock. Cross-cut graphics stay single continuous animations.
-+export function addGraphics(edit:Edit,cues:Layer[],words:Word[],rows:Graphic[],accent:string) {
++export function addGraphics(edit:Edit,cues:Layer[],words:Word[],rows:Graphic[],accent:string,directed=false) {
 +  if (!Array.isArray(rows) || !rows.length) return edit;
 +  const slots=sequence(edit.clips), duration=slots.at(-1)?.end ?? 0;
 +  const speech=speechKeys(cues,words,slots,duration);
@@ -15393,7 +15588,7 @@ index 0000000..2c19549
 +    const at=starts[0];
 +    const spread=g.zone==="split" || g.zone==="inset" || g.treatment==="cover";
 +    const hold=Math.min(4.5,Math.max(spread ? 2.15 : 1.25,lines.join(" ").length/17));
-+    const zero=["focus","list","stat","timeline","compare"].includes(g.kind) &&
++    const zero=!directed && ["focus","list","stat","timeline","compare"].includes(g.kind) &&
 +      zeroTransition(lines,speech.slice(g.cue,g.through+5).flat(),starts);
 +    let stop=duration;
 +    if (zero) {
@@ -15441,7 +15636,7 @@ index 0000000..2c19549
 +    const y=full ? Math.max(30,Math.min(39,edit.caption.y-29)) : floating ? 17 : compact ? 19 : 21;
 +    const keyword=press==="mark" && tokens.find(w=>w.at>=at-.035 && w.at<until && w.key===clean(lines[0].split(/\s+/u).at(-1)!));
 +    added.push({...layer,anchor:slot?.clip.id,name:labels[g.kind],press,...(keyword ? {markAt:Math.max(0,keyword.at-at)} : {}),animation:"Появление",
-+      astraVisual:{kind:g.kind,...(g.prop ? {prop:g.prop} : {}),theme:g.theme,full,layout,floating,accent,values:g.values,beats,replaceLast},
++      astraVisual:{kind:g.kind,...(directed ? {sound:g.sound ?? "none"} : {}),...(g.prop ? {prop:g.prop} : {}),theme:g.theme,full,layout,floating,accent,values:g.values,beats,replaceLast},
 +      text:lines.join("\n"),width,pos:{x:50,y},
 +      style:{...layer.style,font:edit.captionAppearance?.style.font ?? layer.style.font,color:g.theme==="light"?"#101215":"#FFFFFF",background:"transparent"},
 +    });
@@ -15502,10 +15697,10 @@ index 0000000..2c19549
 +}
 diff --git a/frontend/src/studio/astra-only.ts b/frontend/src/studio/astra-only.ts
 new file mode 100644
-index 0000000..8d3be40
+index 0000000..1109892
 --- /dev/null
 +++ b/frontend/src/studio/astra-only.ts
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,212 @@
 +import { stageStory } from "./story-cut";
 +import { addGraphics, checkEditorial, layoutGraphics, type Graphic } from "./astra-graphics";
 +import { reflowAstraCaptions, readableAstraCaption } from "./astra-caption-flow";
@@ -15545,6 +15740,8 @@ index 0000000..8d3be40
 +  skipped:SkippedMaterial[]; glossary?:string[]; replacements?:import("./word-memory").WordChange[];
 +};
 +export type AstraPlan = AstraDirection & {
++  engine?:2; locked?:number[]; omit?:import("./story-edl").Omission[]; restore?:number[];
++  captionRevision?:"keep"|"higher"|"lower"|"larger";
 +  placements?:Placement[];
 +  artDirection?:1; storyVersion?:1; editorial?:boolean; graphics?:Graphic[]; pictures?:PublicPicture[];
 +  model?: string; modelVerified?: boolean; frameCount?: number;
@@ -15647,7 +15844,7 @@ index 0000000..8d3be40
 +      row.style={...row.style,outline:false,background:"#fafafa",bubble:"box"};
 +    }
 +    const placed=saved ? {...row,width:saved.width,pos:{...row.pos,x:saved.pos.x}} : row;
-+    return context && plan.editorial ? readableAstraCaption(placed,brief,mode,saved,!!animation) : placed;
++    return context && plan.editorial ? readableAstraCaption(placed,brief,mode,saved,!!animation,plan.captionRevision) : placed;
 +  };
 +  const base=appearance();
 +  const emphasis=new Map<number,CaptionAppearance>();
@@ -15684,11 +15881,11 @@ index 0000000..8d3be40
 +  // a disabled track block a layout that would otherwise fit.
 +  const canvas=context && !p.rules.captions ? {...styled,layers:readLayers(styled).filter(l=>l.kind!=="caption")} : styled;
 +  const graphics=plan.editorial && options?.graphics!==false
-+    ? addGraphics(canvas,fixed.cues,p.words ?? [],plan.graphics ?? [],a.accentColor) : canvas;
++    ? addGraphics(canvas,fixed.cues,p.words ?? [],plan.graphics ?? [],a.accentColor,plan.engine===2) : canvas;
 +  let final=addPairedScenes(graphics,fixed.cues,options?.graphics===false ? [] : pairs,direction,style,p.words);
 +  if (options?.graphics!==false) final=addScenes(final,fixed.cues,p.words ?? [],scenes,direction,style,0);
 +  if (context?.media.length && options?.media) {
-+    const placed=placeSceneMaterials(final,fixed.cues,context.media,brief.materialLabels ?? {},plan.placements,brief.text,look?.insert,p.words);
++    const placed=placeSceneMaterials(final,fixed.cues,context.media,brief.materialLabels ?? {},plan.placements,brief.text,look?.insert,p.words,plan.engine===2);
 +    context.skipped.push(...placed.skipped);
 +    final=placed.edit;
 +  }
@@ -15697,9 +15894,9 @@ index 0000000..8d3be40
 +  if (!context || p.rules.takes) final=applyRetakes(final,fixed.cues,p.words ?? [],plan.retakes ?? [],p.quiet);
 +  if (plan.editorial) {
 +    final=layoutGraphics(final);
-+    if (context && plan.storyVersion===1 && options?.graphics) final=stageStory(final,p.words ?? []);
++    if (context && plan.storyVersion===1 && options?.graphics) final=stageStory(final,p.words ?? [],plan.engine===2);
 +    final=reflowAstraCaptions(final,p.words ?? []);
-+    if (!context) checkEditorial(final);
++    if (!context && plan.engine!==2) checkEditorial(final);
 +    if (context && plan.artDirection===1 && options?.graphics) {
 +      const slots=sequence(final.clips), duration=slots.at(-1)?.end ?? 0;
 +      const visible=readLayers(final).filter(l=>l.kind!=="caption" && l.paired?.part!=="second" &&
@@ -15711,7 +15908,8 @@ index 0000000..8d3be40
 +        compositions:visible.filter(l=>l.astraVisual?.story || l.astraVisual?.full || l.press || l.astraVisual?.layout || l.photoPair).length};
 +    }
 +  }
-+  if (!applied(final) && options?.graphics!==false && !context?.media.length)
++  if (plan.engine===2) final.planning={...final.planning!,engine:2};
++  if (plan.engine!==2 && !applied(final) && options?.graphics!==false && !context?.media.length)
 +    throw Error("Не удалось применить смены плана или графику из ответа Astra");
 +  return {...final,layers:readLayers(final).filter(l=>!context || p.rules.captions || l.kind!=="caption").map(l=>l.text ? {...l,text:displayCopy(l.text)} : l)};
 +}
@@ -15782,10 +15980,10 @@ index 0000000..8230833
 +}
 diff --git a/frontend/src/studio/astra-visual.ts b/frontend/src/studio/astra-visual.ts
 new file mode 100644
-index 0000000..4816016
+index 0000000..72f2300
 --- /dev/null
 +++ b/frontend/src/studio/astra-visual.ts
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,528 @@
 +import {paintStory} from "./story-art";
 +import {pageColor, typesetColumn, type Arrangement} from "./editorial-frame";
 +import { contrast, defaultAccent, legible } from "./style-ink";
@@ -15796,6 +15994,7 @@ index 0000000..4816016
 +import { paintSymbol, symbolFor } from "./astra-symbols";
 +
 +export type AstraVisual = {
++  sound?:"none"|"slide"|"touch"|"change"|"pulse";
 +  story?:import("./story-cut").StoryArt;
 +  prop?:import("./story-props").Prop;
 +  kind: "flow" | "stat" | "list" | "compare" | "quote" | "chart" | "timeline" | "focus";
@@ -16070,7 +16269,7 @@ index 0000000..4816016
 +    const rows=!showMoney && figure.length>16
 +      ? balancedRows(figure,Math.max(740,c.measureText(figure).width*.72),s=>c.measureText(s).width,2) ?? [figure]
 +      : [figure];
-+    const symbol=!replace && rows.length===1 && figure.length<=12 && !showMoney && symbolFor(figure);
++    const symbol=!replace && rows.length===1 && figure.length<=12 && !showMoney && !visual.sound && symbolFor(figure);
 +    const reserve=symbol ? symbol.two ? 258 : 150 : 0;
 +    const fs=fit(rows,rows.length>1 ? 108 : final ? 270 : showMoney ? 205 : 145,940-reserve,780);
 +    const center=kicker ? 44 : 0;
@@ -16084,7 +16283,7 @@ index 0000000..4816016
 +      const travel=1-transition;
 +      c.save();
 +      c.globalAlpha*=transition;
-+      const mini=symbolFor(previous);
++      const mini=!visual.sound && symbolFor(previous);
 +      c.font=font(size,600);
 +      const measured=c.measureText(kicker).width;
 +      const inset=mini && measured<760 ? mini.two ? 145 : 80 : 0;
@@ -16140,7 +16339,7 @@ index 0000000..4816016
 +      type(line,0,220+90*i,noteSize,ink,"center",550)));
 +  } else if (floating) {
 +    const headline=lines[0], notes=lines.slice(1);
-+    const symbol=beats && headline.length<14 && symbolFor(headline);
++    const symbol=beats && headline.length<14 && !visual.sound && symbolFor(headline);
 +    const reserve=symbol ? symbol.two ? 280 : 150 : 0;
 +    const chunks=headline.split(/\s+/u);
 +    const title=chunks.length>1 && headline.length>14 ?
@@ -16586,7 +16785,7 @@ index 0000000..a75ed93
 +  }
 +};
 diff --git a/frontend/src/studio/auto-edit.ts b/frontend/src/studio/auto-edit.ts
-index 9267a47..192a702 100644
+index 9267a47..c6beb49 100644
 --- a/frontend/src/studio/auto-edit.ts
 +++ b/frontend/src/studio/auto-edit.ts
 @@ -1,5 +1,8 @@
@@ -16609,16 +16808,23 @@ index 9267a47..192a702 100644
    engine: string;
    model: string;
  };
-@@ -25,7 +31,7 @@ export type Decision = {
+@@ -20,12 +26,13 @@ export type Decision = {
+   start: number;
+   end: number;
+   text: string;
+-  reason: "pause" | "filler" | "repeat";
++  reason: "pause" | "filler" | "repeat" | "story";
+   state: "cut" | "review" | "restored" | "kept";
  };
  export const cutVersion = policy.version;
  export const reasonName = {
 -  pause: "Длинная пауза",
++  story: "Фрагмент рассказа",
 +  pause: "Пауза",
    filler: "Заполнитель речи",
    repeat: "Похожий дубль",
  };
-@@ -39,10 +45,88 @@ const overlap = (
+@@ -39,10 +46,88 @@ const overlap = (
    b: { start: number; end: number },
  ) => a.start < b.end && b.start < a.end;
  
@@ -16709,7 +16915,7 @@ index 9267a47..192a702 100644
    function add(
      reason: Decision["reason"],
      start: number,
-@@ -50,6 +134,14 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -50,6 +135,14 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
      state: Decision["state"],
      text = "",
    ) {
@@ -16724,7 +16930,7 @@ index 9267a47..192a702 100644
      start = Math.max(0, +start.toFixed(3));
      end = Math.min(window, +end.toFixed(3));
      if (end - start < 0.05 || out.some((d) => overlap(d, { start, end })))
-@@ -63,39 +155,66 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -63,39 +156,66 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
        text,
      });
    }
@@ -16818,7 +17024,7 @@ index 9267a47..192a702 100644
    if (rules.takes)
      for (let i = 0; i < words.length; i++) {
        // A conservative false-start rule. Ordinary emphatic repetitions stay audible.
-@@ -135,18 +254,19 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -135,18 +255,19 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
                /^(не|ни|нет|без)$/.test(normalized(w.text)) ||
                /[0-9«»]/.test(w.text),
            );
@@ -16841,7 +17047,7 @@ index 9267a47..192a702 100644
              );
            if (clear || rules.review)
              add(
-@@ -161,10 +281,51 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
+@@ -161,10 +282,51 @@ export function decisionsFor(data: Recognition, rules: Rules): Decision[] {
          }
        }
      }
@@ -16894,7 +17100,7 @@ index 9267a47..192a702 100644
    return clips.flatMap((c) => {
      const groups: Word[][] = [];
      let current: Word[] = [];
-@@ -173,9 +334,9 @@ function captions(words: Word[], clips: Clip[]) {
+@@ -173,9 +335,9 @@ function captions(words: Word[], clips: Clip[]) {
      )) {
        if (
          current.length &&
@@ -16907,7 +17113,7 @@ index 9267a47..192a702 100644
            /[.!?…]$/.test(current[current.length - 1].text))
        ) {
          groups.push(current);
-@@ -184,20 +345,39 @@ function captions(words: Word[], clips: Clip[]) {
+@@ -184,20 +346,39 @@ function captions(words: Word[], clips: Clip[]) {
        current.push(w);
      }
      if (current.length) groups.push(current);
@@ -16958,7 +17164,7 @@ index 9267a47..192a702 100644
      clips: Clip[] = [];
    function append(a: number, b: number, flag?: string) {
      if (b - a > 0.025)
-@@ -237,7 +417,7 @@ export function assemble(p: Project, data: Recognition, trial = false): Edit {
+@@ -237,7 +418,7 @@ export function assemble(p: Project, data: Recognition, trial = false): Edit {
    return {
      ...p.edit,
      clips: kept,
@@ -16967,23 +17173,25 @@ index 9267a47..192a702 100644
      decisions: decisions.filter((d) => d.end <= visibleEnd || !trial),
      look: "Оригинал",
    };
-@@ -258,6 +438,7 @@ export function restoreCut(
+@@ -258,6 +439,8 @@ export function restoreCut(
      d.end,
    ].sort((a, b) => a - b);
    const added: Clip[] = [];
 +  let old = readLayers(edit);
++  let sceneGain=edit.sceneGain;
    for (let i = 1; i < bounds.length; i++) {
      const a = bounds[i - 1],
        b = bounds[i];
-@@ -266,21 +447,19 @@ export function restoreCut(
+@@ -266,51 +449,29 @@ export function restoreCut(
      const c = { id: uid(), start: a, end: b, text: "" };
      added.push(c);
      const index = next.findIndex((v) => v.start >= b - 0.001);
-+    // The director removed this repeat after placing overlays. Reverse
-+    // its ripple on the assembled clock, even after a partial restoration.
-+    if (d.id.startsWith("retake-")) {
++    // Reverse the ripple on the assembled clock for unanchored media and sound.
++    if (d.id.startsWith("retake-") || d.id.startsWith("assembly-")) {
 +      const at = next.slice(0, index < 0 ? next.length : index)
 +        .reduce((sum, clip) => sum + (clip.end - clip.start), 0);
++      sceneGain=sceneGain?.map(g=>g.start>=at-1e-6 ?
++        {...g,start:g.start+(b-a),end:g.end+(b-a)} : g.end>at ? {...g,end:g.end+(b-a)} : g);
 +      old = old.map(l => l.anchor || l.start < at - 1e-6 ? l :
 +        { ...l, start:l.start + (b-a), end:l.end + (b-a) });
 +    }
@@ -17007,7 +17215,12 @@ index 9267a47..192a702 100644
      : [];
    return {
      ...edit,
-@@ -291,26 +470,3 @@ export function restoreCut(
+     clips: next,
++    ...(sceneGain ? {sceneGain} : {}),
++    ...(d.reason==="story" && added.length ? {keptSpeech:[...(edit.keptSpeech ?? []),{start:d.start,end:d.end}]} : {}),
+     layers: [...old, ...extra],
+     decisions: (edit.decisions ?? []).map((x) =>
+       x.id === d.id ? { ...x, state: "restored" } : x,
      ),
    };
  }
@@ -17036,10 +17249,10 @@ index 9267a47..192a702 100644
 -}
 diff --git a/frontend/src/studio/board-frames.ts b/frontend/src/studio/board-frames.ts
 new file mode 100644
-index 0000000..08eef71
+index 0000000..516a146
 --- /dev/null
 +++ b/frontend/src/studio/board-frames.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,89 @@
 +import demoURL from "./assets/demo.mp4";
 +import { ColorRenderer } from "./color-render";
 +import { seekExportFrame } from "./export-frame";
@@ -17052,20 +17265,24 @@ index 0000000..08eef71
 +// used by the MP4 export. Never play or transcode the source for a board.
 +export async function boardFrames(
 +  project: Project, times: number[], signal: AbortSignal,
-+  onFrame: (index: number, src: string) => void,
++  onFrame: (index: number, src: string) => void, strict=false,
 +): Promise<void> {
 +  const { clips } = project.edit;
 +  const duration = total(clips);
 +  if (!times.length || signal.aborted) return;
 +  if (!duration || (!project.file && !project.demo)) {
-+    if (project.poster) times.forEach((_, i) => { if (!signal.aborted) onFrame(i, project.poster); });
++    if (!strict && project.poster) times.forEach((_, i) => { if (!signal.aborted) onFrame(i, project.poster); });
 +    return;
 +  }
 +
 +  const layers = readLayers(project.edit);
 +  // Avoid allocating a decoder while waiting for custom fonts. A failed
 +  // typeface can still use the same fallback as canvas text in the editor.
-+  await loadSceneFonts(project, layers).catch(() => {});
++  await new Promise<void>(resolve=>{
++    function done(){ signal.removeEventListener("abort",done);resolve(); }
++    signal.addEventListener("abort",done,{once:true});
++    loadSceneFonts(project,layers).then(done,done);
++  });
 +  if (signal.aborted) return;
 +  const canvas = document.createElement("canvas");
 +  canvas.width = 180;
@@ -17085,7 +17302,7 @@ index 0000000..08eef71
 +      const t = clamp(Number.isFinite(time) ? time : 0, 0, Math.max(0, duration - .001));
 +      const { clip, source } = locate(clips, t);
 +      const visible = layers.filter(l => activeLayer(l, clip, source, t));
-+      let src = project.poster;
++      let src = strict ? undefined : project.poster;
 +      try {
 +        await seekExportFrame(video, url, source, signal);
 +        signal.throwIfAborted();
@@ -17099,11 +17316,12 @@ index 0000000..08eef71
 +          // A broken insert should not hide the cut, grade or captions.
 +          assets.releaseAll();
 +          assets = new LayerMedia();
++          if (strict) continue;
 +        }
 +        signal.throwIfAborted();
 +        if (video.readyState >= 2 && video.videoWidth) {
 +          paintScene(ctx, project, visible, clip, video, assets, colors, source, t);
-+          const jpeg = canvas.toDataURL("image/jpeg", .84);
++          const jpeg = canvas.toDataURL("image/jpeg", strict ? .74 : .84);
 +          if (jpeg.startsWith("data:image/jpeg;")) src = jpeg;
 +        }
 +      } catch {
@@ -17126,7 +17344,7 @@ index 0000000..08eef71
 +}
 diff --git a/frontend/src/studio/board-patches.ts b/frontend/src/studio/board-patches.ts
 new file mode 100644
-index 0000000..bba78e8
+index 0000000..a28dacf
 --- /dev/null
 +++ b/frontend/src/studio/board-patches.ts
 @@ -0,0 +1,269 @@
@@ -17185,7 +17403,7 @@ index 0000000..bba78e8
 +        style:{...l.style,font:patch.caption.style.font}} : l)};
 +  }
 +  switch(patch.action){
-+    case "noZoom": return {...edit,clips:edit.clips.map(c=>{
++    case "noZoom": return {...edit,layers:layers.map(l=>l.mediaFocus ? {...l,mediaFocus:undefined} : l),clips:edit.clips.map(c=>{
 +      if(!c.motion?.accents.some(a=>a.camera))return c;
 +      const accents=c.motion.accents.filter(a=>!a.camera);
 +      return {...c,motion:accents.length?{...c.motion,zoom:0,accents}:undefined};
@@ -18157,10 +18375,10 @@ index 0000000..064696f
 +.ya-direct p+p { max-width:42ch; margin-top:14px; font-size:12px; color:var(--sub); }
 diff --git a/frontend/src/studio/cloud-ai.ts b/frontend/src/studio/cloud-ai.ts
 new file mode 100644
-index 0000000..fb4ebe8
+index 0000000..432c423
 --- /dev/null
 +++ b/frontend/src/studio/cloud-ai.ts
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,312 @@
 +import { aiSessionHeaders } from "./cloud";
 +import { ASTRA_MODEL } from "./astra-only";
 +import type { PersonalStyle } from "./personal-style";
@@ -18457,7 +18675,20 @@ index 0000000..fb4ebe8
 +    ...(context ? {sceneVersion:2,artDirection:1,storyVersion:input.storyVersion,approach:context.approach,brief:context.brief,reference:context.reference,graphics:context.graphics,
 +      autoMedia:context.autoMedia,visualStyle:context.visualStyle,glossary:context.glossary,
 +      assets:context.assets?.map(({label,image,durationMs,framesMs})=>({label,image,durationMs,framesMs}))} : {}),
++    ...(input.engine===2 ? {engine:2,edges:input.edges,locked:input.locked} : {}),
 +    runId,cues,clock,frames,candidates,retry:retry || undefined,retryToken:retry ? retryToken : undefined,
++  },signal);
++}
++
++// A second, idempotent job. Reuse the transcript but never resend the source
++// images, asset files or full-sized video for a visual check.
++export function requestProof(input:import("./astra-cut").AstraInput,proof:import("./assembly-review").ProofInput,signal:AbortSignal) {
++  const {runId,cues,clock,context,edges,locked}=input;
++  return request<import("./assembly-review").ProofResult>("plan", {
++    model:ASTRA_MODEL,astraOnly:true,editorial:true,director:true,cutPlan:true,allowRetakes:true,
++    engine:2,sceneVersion:2,artDirection:1,storyVersion:1,approach:context?.approach,
++    brief:context?.brief,glossary:context?.glossary,graphics:context?.graphics,visualStyle:context?.visualStyle,
++    autoMedia:false,runId,cues,clock,edges,locked,candidates:[],frames:proof.frames,review:proof.review,
 +  },signal);
 +}
 diff --git a/frontend/src/studio/cloud-media.tsx b/frontend/src/studio/cloud-media.tsx
@@ -19271,10 +19502,10 @@ index 0000000..58a68b9
 +}
 diff --git a/frontend/src/studio/draft-cache.ts b/frontend/src/studio/draft-cache.ts
 new file mode 100644
-index 0000000..e20dea3
+index 0000000..b88950a
 --- /dev/null
 +++ b/frontend/src/studio/draft-cache.ts
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,161 @@
 +import type { DraftState } from "./draft-state";
 +import type { Recognition } from "./auto-edit";
 +import type { Rules } from "./model";
@@ -19286,6 +19517,8 @@ index 0000000..e20dea3
 +// "resume" reads an already submitted plan. Only a separate, explicit
 +// user action on a confirmed failure may send a retry proof.
 +export type PendingPlan = {
++  keptSpeech?:import("./model").Edit["keptSpeech"];
++  proof?:{plan:import("./astra-cut").AstraResult; request:import("./assembly-review").ProofInput};
 +  input:AstraInput; key:string; speech:Recognition; resume:boolean; started:number; retryToken?:string;
 +};
 +// The server forgets a job 24 h after accepting it. A replay beyond that
@@ -20940,7 +21173,7 @@ index 0000000..edd77f9
 +  };
 +}
 diff --git a/frontend/src/studio/layer-render.ts b/frontend/src/studio/layer-render.ts
-index 9b0b1c5..a103905 100644
+index 9b0b1c5..6a578d3 100644
 --- a/frontend/src/studio/layer-render.ts
 +++ b/frontend/src/studio/layer-render.ts
 @@ -1,3 +1,14 @@
@@ -21375,7 +21608,7 @@ index 9b0b1c5..a103905 100644
  export function paintScene(
    ctx: CanvasRenderingContext2D,
    p: Project,
-@@ -246,81 +444,230 @@ export function paintScene(
+@@ -246,81 +444,236 @@ export function paintScene(
    colors: ColorRenderer,
    source: number,
    t: number,
@@ -21596,7 +21829,7 @@ index 9b0b1c5..a103905 100644
 +          ctx.restore();
 +          ctx.drawImage(img,-bw/2,-bh/2,bw,bh);
 +          bw+=border*2; bh+=border*2;
-+        } else if (l.screenInsert || l.webCredit || l.mediaFocus) {
++        } else if (l.screenInsert || l.webCredit || l.mediaFocus || l.mediaEntry && l.mediaEntry!=="cut") {
 +          const time = l.anchor ? source : t;
 +          // Adjacent slides are a single cutaway. Fade the edges once,
 +          // without flashing the talking head between successive screens.
@@ -21604,9 +21837,10 @@ index 9b0b1c5..a103905 100644
 +            !l.anchor && l.materialId && (e.layers ?? layers).some(other =>
 +              other!==l && !other.hidden && other.screenInsert && other.materialId && !other.anchor &&
 +              Math.abs(other[edge]-time)<1e-5);
-+          const enter = l.animation==="Без анимации" || adjacent("end",l.start) ? 1 :
++          const still=l.animation==="Без анимации" || l.mediaEntry==="cut";
++          const enter = still || adjacent("end",l.start) ? 1 :
 +            unit((time-l.start)/Math.min(.2,(l.end-l.start)*.32));
-+          const exit = l.animation==="Без анимации" || adjacent("start",l.end) ? 1 :
++          const exit = still || l.mediaEntry==="wipe" || adjacent("start",l.end) ? 1 :
 +            unit((l.end-time)/Math.min(.14,(l.end-l.start)*.25));
 +          const ease = 1 - (1-enter)**3;
 +          const weight = !l.screenInsert || l.webCredit ? 0 : unit(1-Math.abs(l.pos.x-50)/30)*unit((l.width-36)/20);
@@ -21616,11 +21850,16 @@ index 9b0b1c5..a103905 100644
 +          ctx.fillStyle = "#101013";
 +          ctx.fillRect(0,0,w,h);
 +          ctx.restore();
-+          const scale = 1-.08*(1-ease);
++          const wipe=l.mediaEntry==="wipe" && enter<1;
++          const scale = wipe ? 1 : 1-.08*(1-ease);
 +          bw *= scale; bh *= scale;
-+          rise = (1-ease)*h*.025;
++          rise = wipe ? 0 : (1-ease)*h*.025;
 +          ctx.translate(0,rise);
-+          ctx.globalAlpha *= Math.min(.25+.75*ease,exit);
++          if (wipe) {
++            ctx.beginPath();
++            ctx.rect(-bw/2,-bh/2,bw*ease,bh);
++            ctx.clip();
++          } else ctx.globalAlpha *= Math.min(.25+.75*ease,exit);
 +          ctx.beginPath();
 +          ctx.roundRect(-bw/2,-bh/2,bw,bh,Math.min(bw,bh)*.048);
 +          ctx.clip();
@@ -21656,7 +21895,7 @@ index 9b0b1c5..a103905 100644
    return bounds;
  }
 diff --git a/frontend/src/studio/layers.ts b/frontend/src/studio/layers.ts
-index 897144b..5f3d955 100644
+index 897144b..6129eb9 100644
 --- a/frontend/src/studio/layers.ts
 +++ b/frontend/src/studio/layers.ts
 @@ -1,13 +1,17 @@
@@ -21677,7 +21916,7 @@ index 897144b..5f3d955 100644
  
  export type TextStyle = {
    highlight?: string;
-@@ -15,16 +19,33 @@ export type TextStyle = {
+@@ -15,16 +19,35 @@ export type TextStyle = {
    size: number;
    color: string;
    background: string;
@@ -21701,6 +21940,8 @@ index 897144b..5f3d955 100644
 +  webCredit?: { credit: string; url: string };
 +  screenInsert?: boolean;
 +  // Normalized point of interest, zoom factor and action time from the layer's left edge.
++  mediaEntry?: "cut"|"lift"|"wipe";
++  mediaSound?: "none"|"slide"|"touch"|"change"|"pulse";
 +  mediaFocus?: {x:number;y:number;at:number;zoom:number};
 +  motif?: import("./accent-plan").Motif;
 +  treatment?: import("./motion-profiles").Design;
@@ -21712,7 +21953,7 @@ index 897144b..5f3d955 100644
    anchor?: string;
    start: number;
    end: number;
-@@ -33,11 +54,15 @@ export type Layer = {
+@@ -33,11 +56,15 @@ export type Layer = {
    angle: number;
    opacity: number;
    hidden: boolean;
@@ -21728,7 +21969,7 @@ index 897144b..5f3d955 100644
    assetId?: string;
  };
  export type Sound = {
-@@ -106,6 +131,46 @@ export function readLayers(edit: Edit): Layer[] {
+@@ -106,6 +133,46 @@ export function readLayers(edit: Edit): Layer[] {
        });
    return layers;
  }
@@ -21775,7 +22016,7 @@ index 897144b..5f3d955 100644
  export function sequence(clips: Clip[]) {
    let offset = 0;
    return clips.map((clip) => {
-@@ -140,9 +205,83 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
+@@ -140,9 +207,83 @@ export function activeLayer(l: Layer, clip: Clip, source: number, t: number) {
      cursor < l.end
    );
  }
@@ -21861,7 +22102,7 @@ index 897144b..5f3d955 100644
    const right = { ...clip, id: uid(), start: source, flag: undefined };
    const clips = [...edit.clips];
    clips.splice(index, 1, { ...clip, end: source }, right);
-@@ -150,9 +289,21 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
+@@ -150,9 +291,21 @@ export function splitWithLayers(edit: Edit, t: number): Edit {
      if (l.anchor !== clip.id) return [l];
      if (l.end <= source) return [l];
      if (l.start >= source) return [{ ...l, anchor: right.id }];
@@ -21884,7 +22125,7 @@ index 897144b..5f3d955 100644
      ];
    });
    return { ...edit, clips, layers };
-@@ -165,8 +316,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
+@@ -165,8 +318,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
    clips.splice(i + 1, 0, copy);
    const layers = readLayers(edit);
    return {
@@ -21894,7 +22135,7 @@ index 897144b..5f3d955 100644
      layers: [
        ...layers,
        ...layers
-@@ -178,8 +328,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
+@@ -178,8 +330,7 @@ export function duplicateClip(edit: Edit, id: string): Edit {
  export function removeClip(edit: Edit, id: string): Edit {
    if (edit.clips.length < 2) return edit;
    return {
@@ -21904,7 +22145,7 @@ index 897144b..5f3d955 100644
      layers: readLayers(edit).filter((l) => l.anchor !== id),
    };
  }
-@@ -198,18 +347,18 @@ export function trimClip(
+@@ -198,18 +349,18 @@ export function trimClip(
            ...c,
            [edge]:
              edge === "start"
@@ -21927,7 +22168,7 @@ index 897144b..5f3d955 100644
    const fresh = edit.clips.flatMap((c) =>
      cues
        .filter((q) => q.end > c.start && q.start < c.end)
-@@ -221,9 +370,7 @@ export function importCaptions(
+@@ -221,9 +372,7 @@ export function importCaptions(
          ),
          anchor: c.id,
          text: q.text,
@@ -21938,7 +22179,7 @@ index 897144b..5f3d955 100644
        })),
    );
    return {
-@@ -231,18 +378,25 @@ export function importCaptions(
+@@ -231,18 +380,25 @@ export function importCaptions(
      layers: [...old.filter((l) => l.kind !== "caption"), ...fresh],
    };
  }
@@ -22202,10 +22443,10 @@ index 0000000..0f8dcbe
 +  return found;
 +}
 diff --git a/frontend/src/studio/main.tsx b/frontend/src/studio/main.tsx
-index 7d7b963..10da766 100644
+index 7d7b963..febbfb7 100644
 --- a/frontend/src/studio/main.tsx
 +++ b/frontend/src/studio/main.tsx
-@@ -1,13 +1,62 @@
+@@ -1,13 +1,64 @@
 -import { useEffect, useRef, useState } from "react";
 +import { readableAstraCaption } from "./astra-caption-flow";
 +import { sceneOptions, sceneIntent, sceneWeb } from "./scene-project";
@@ -22216,7 +22457,9 @@ index 7d7b963..10da766 100644
 +import { referenceHint } from "./chat-plan";
 +import { ASTRA_MODEL } from "./astra-only";
 +import { cutWithAstra, prepareAstraSource, type AstraInput } from "./astra-cut";
-+import { requestAstra } from "./cloud-ai";
++import { requestAstra, requestProof } from "./cloud-ai";
++import { makeProof, reviseAssembly } from "./assembly-review";
++import { storyLimits } from "./story-edl";
 +import { joinGaps } from "./long-takes";
 +import { sourceFrames } from "./source-frames";
 +import { applyGradeRequest } from "./grade-request";
@@ -22230,7 +22473,7 @@ index 7d7b963..10da766 100644
 +import { DraftChat, frameRequest } from "./DraftChat";
 +import { draftFrames, type DraftState } from "./draft-state";
 +import { directPatch, rememberPatch, replayPatches } from "./board-patches";
-+import { parseTimedRevision, reviseMoment, type Moment } from "./storyboard";
++import { parseTimedRevision, reviseMoment, moments, type Moment } from "./storyboard";
 +import { useFlowKeyboard } from "./useFlowKeyboard";
 +import { ChatComposer } from "./ChatComposer";
 +import { astraStyleMode, chatLimit, makeChat, chatRules, instructions, supportedLocally, needsWebImages, describeModel } from "./chat-plan";
@@ -22272,7 +22515,7 @@ index 7d7b963..10da766 100644
  import { UploadCard } from "./source-controls";
  import {
    BottomNav,
-@@ -15,13 +64,16 @@ import {
+@@ -15,13 +66,16 @@ import {
    ProjectCard,
    ReviewCard,
    RulePanel,
@@ -22289,7 +22532,7 @@ index 7d7b963..10da766 100644
  import {
    defaults,
    length,
-@@ -30,21 +82,30 @@ import {
+@@ -30,21 +84,30 @@ import {
    total,
    uid,
    type Project,
@@ -22316,7 +22559,7 @@ index 7d7b963..10da766 100644
 +  connectCloud, cloudEnabled, setCloudEnabled,
 +  cloudList, cloudOpen, cloudSave,
 +} from "./cloud";
-+import { assemble, cutVersion, type Recognition } from "./auto-edit";
++import { assemble, cutVersion, restoreCut, type Decision, type Recognition } from "./auto-edit";
 +import { applyStyle } from "./styles";
  import { setPartition } from "./media";
 -import { setMaterialsPartition } from "./studio-materials";
@@ -22324,7 +22567,7 @@ index 7d7b963..10da766 100644
  function demo(): Project {
    return {
      id: "demo",
-@@ -149,7 +210,7 @@ function Kit({
+@@ -149,7 +212,7 @@ function Kit({
        <header className="st-bar">
          <Logo />
          <button className="st-muted" onClick={back}>
@@ -22333,7 +22576,7 @@ index 7d7b963..10da766 100644
          </button>
        </header>
        <div className="st-shell">
-@@ -261,8 +322,38 @@ function Kit({
+@@ -261,8 +324,38 @@ function Kit({
      </div>
    );
  }
@@ -22373,7 +22616,7 @@ index 7d7b963..10da766 100644
    const [stage, setStage] = useState<Stage>(
        location.hash === "#components" ? "kit" : "home",
      ),
-@@ -271,7 +362,7 @@ function App() {
+@@ -271,7 +364,7 @@ function App() {
      [projects, setProjects] = useState<Project[]>(() =>
        api.hosted
          ? []
@@ -22382,7 +22625,7 @@ index 7d7b963..10da766 100644
              ...demo(),
              id: "studio-sample-" + i,
              name: "Демопроект " + (i + 1),
-@@ -280,31 +371,279 @@ function App() {
+@@ -280,31 +373,279 @@ function App() {
      ),
      [active, setActive] = useState("demo");
    const [pending, setPending] = useState<Project | null>(null),
@@ -22535,7 +22778,7 @@ index 7d7b963..10da766 100644
 +    const allowGrade = !!availableModels?.grade && rules.grade;
 +    const sharedData = [
 +      allowAsr && "звук", allowPlan && "текст реплик",
-+      allowPlan && !pending?.remote && wantsScenes(montageStyle,brief) && (direct ? "до 16 уменьшенных кадров видео" : "до 6 уменьшенных кадров видео"),
++      allowPlan && !pending?.remote && (direct || wantsScenes(montageStyle,brief)) && (direct ? "до 16 уменьшенных кадров видео и до 12 кадров черновика для проверки" : "до 6 уменьшенных кадров видео"),
 +      direct && brief.chat?.reference && "параметры референса",
 +      allowPlan && !!brief.text.trim() && "задание", allowPlan && !!glossary.length && "словарь",
 +      allowPlan && (!direct || astraStyleMode(brief)!=="off") && !!planStyle(look) && "стиль",
@@ -22668,7 +22911,7 @@ index 7d7b963..10da766 100644
    useEffect(() => {
      if (api.hosted)
        api
-@@ -312,16 +651,18 @@ function App() {
+@@ -312,16 +653,18 @@ function App() {
          .then((a) => {
            setPartition(a.uid);
            setMaterialsPartition(a.uid);
@@ -22689,7 +22932,7 @@ index 7d7b963..10da766 100644
          if (live) setEntries(rows);
        } catch (e) {
          if (live) say((e as Error).message);
-@@ -331,11 +672,12 @@ function App() {
+@@ -331,11 +674,12 @@ function App() {
      const timer = setInterval(refresh, 3500);
      return () => {
        live = false;
@@ -22703,7 +22946,7 @@ index 7d7b963..10da766 100644
      savedProjects()
        .then((rows) => {
          setProjects((current) => {
-@@ -350,9 +692,99 @@ function App() {
+@@ -350,9 +694,99 @@ function App() {
        .catch(() =>
          say("Хранилище недоступно. Правки сохранятся только в этой вкладке."),
        );
@@ -22806,7 +23049,7 @@ index 7d7b963..10da766 100644
    function persist(p: Project) {
      setProjects((ps) => [p, ...ps.filter((x) => x.id !== p.id)]);
      if (toSave.current && toSave.current.id !== p.id) flush();
-@@ -369,8 +801,29 @@ function App() {
+@@ -369,8 +803,29 @@ function App() {
      window.addEventListener("hashchange", navigate);
      return () => window.removeEventListener("hashchange", navigate);
    }, []);
@@ -22836,7 +23079,7 @@ index 7d7b963..10da766 100644
      uploadRetry.current = null;
      setStep("");
      say("");
-@@ -392,35 +845,31 @@ function App() {
+@@ -392,35 +847,31 @@ function App() {
      );
      setStage("editor");
    }
@@ -22889,7 +23132,7 @@ index 7d7b963..10da766 100644
            updated: Date.now(),
            rules: { ...defaults },
            edit: makeEdit(false, m.duration, defaults, m.light),
-@@ -436,102 +885,564 @@ function App() {
+@@ -436,102 +887,607 @@ function App() {
            p.remote = uploadRetry.current.remote;
          }
          uploadRetry.current = p;
@@ -22995,6 +23238,18 @@ index 7d7b963..10da766 100644
 +    say("Правка применена · "+time(shot.at,true));
 +  }
 +
++  function returnSpeech(cut:Decision) {
++    if (!board || busy || dictating || cut.state!=="cut" || cut.reason!=="story") return;
++    const project=board.project;
++    const edit=restoreCut(project.edit,cut,project.words ?? [],project.rules.captions);
++    const base=restoreCut(board.base,cut,project.words ?? [],project.rules.captions);
++    setVersions(old=>[...old.slice(-11),board]);
++    setTarget(undefined);
++    setBoard({...board,project:{...project,edit},base,shots:moments(edit),cover:undefined});
++    say("Фраза возвращена в монтаж");
++    track("draft_edit","chat");
++  }
++
 +  function switchVersion(variant?:Variant) {
 +    if (!board || busy || dictating || variant===board.variant) return;
 +    const updated=replayPatches(previewVersion(board.base,variant),board.patches,board.materials);
@@ -23057,7 +23312,7 @@ index 7d7b963..10da766 100644
 +    if(local){
 +      const current=board.project.edit;
 +      if(local.type==="quick" && (
-+          local.action==="noZoom" && !current.clips.some(c=>c.motion?.accents.some(a=>a.camera)) ||
++          local.action==="noZoom" && !current.layers?.some(l=>l.mediaFocus) && !current.clips.some(c=>c.motion?.accents.some(a=>a.camera)) ||
 +          local.action==="noGraphics" && !current.layers?.some(l=>(l.astraVisual || l.press) && !l.hidden) ||
 +          local.action==="hideSubs" && !current.layers?.some(l=>l.kind==="caption" && !l.hidden) ||
 +          local.action==="showSubs" && !current.layers?.some(l=>l.kind==="caption" && l.hidden)
@@ -23309,21 +23564,51 @@ index 7d7b963..10da766 100644
 +          visualStyle.caption.textColor=ink.textColor;
 +          visualStyle.caption.accentColor=ink.accentColor;
 +        }
-+        const input:AstraInput=saved ?? {storyVersion:1,candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim()),
++        const keptSpeech=prior?.keptSpeech ?? (board?.project.id===p.id ? board.project.edit.keptSpeech : undefined);
++        const input:AstraInput=saved ?? {engine:2,...storyLimits(source,brief,keptSpeech),storyVersion:1,candidates,clock,frames,runId:uid(),cues:cues.map(c=>c.text!.trim()),
 +          context:{brief:brief.text,approach:brief.approach,reference:referenceHint(brief.chat?.reference),assets:assets.length ? assets : undefined,
 +            glossary:glossary.length ? glossary : undefined,visualStyle,
 +            graphics:options.graphics,autoMedia:sceneWeb(brief,options)}};
-+        const active={input,speech,key:boardKey,resume:true,started:prior?.started ?? Date.now()};
++        const active:PendingPlan={input,speech,keptSpeech,key:boardKey,resume:true,proof:prior?.proof,started:prior?.started ?? Date.now()};
 +        setDirectRetry(active);
 +        await saveRun(active);
 +        setStep(prior?.resume ? "Проверяем готовность плана монтажа…" : "Astra планирует монтаж…");
 +        let edit:Edit;
 +        const skippedMaterials:SkippedMaterial[]=[];
 +        try {
-+          const result=await requestAstra(input,prior?.resume===false,signal,prior?.retryToken);
++          const reply=active.proof?.plan ?? await requestAstra(input,prior?.resume===false,signal,prior?.retryToken);
++          const result=input.engine===2 ? {...reply,locked:input.locked} : reply;
 +          signal.throwIfAborted();
 +          if (result.frameCount!==frames.length) throw Error("Не удалось подтвердить анализ кадров в Astra");
-+          edit=cutWithAstra(source,result,{brief,media,look:sceneLook,glossary,replacements,skipped:skippedMaterials});
++          const context={brief,media,look:sceneLook,glossary,replacements,skipped:skippedMaterials};
++          edit=cutWithAstra(source,result,context);
++          if (input.engine===2 && result.engine===2) {
++            const review=new AbortController();
++            const stop=()=>review.abort();
++            signal.addEventListener("abort",stop,{once:true});
++            const limit=setTimeout(stop,95000);
++            try {
++              setStep("Собираем кадры черновика…");
++              const proof=active.proof?.request ?? await makeProof(source,edit,review.signal);
++              review.signal.throwIfAborted();
++              if(!active.proof) {
++                const checking={...active,proof:{request:proof,plan:result}};
++                setDirectRetry(checking);
++                await saveRun(checking);
++              }
++              setStep("Проверяем монтаж по кадрам…");
++              const answer=await requestProof(input,proof,review.signal);
++              review.signal.throwIfAborted();
++              edit=reviseAssembly(source,result,edit,context,proof,answer);
++              edit.planning={...edit.planning!,engine:2,reviewed:answer.frameCount};
++            } catch {
++              signal.throwIfAborted();
++              note(prev=>[prev,"Проверка по кадрам не завершилась. Сохранили первый монтаж"].filter(Boolean).join(" · "));
++            } finally {
++              clearTimeout(limit);
++              signal.removeEventListener("abort",stop);
++            }
++          }
 +        } catch (error) {
 +          signal.throwIfAborted();
 +          // Transport failure leaves the paid outcome unknown. Reuse the
@@ -23336,6 +23621,7 @@ index 7d7b963..10da766 100644
 +          }
 +          throw error;
 +        }
++        if(keptSpeech?.length) edit.keptSpeech=keptSpeech;
 +        edit.sceneVoiceGain=sceneVoiceGain(p.file!) ?? sourceProject.edit.sceneVoiceGain;
 +        const usedMaterialIds=media.filter(m=>edit.layers?.some(l=>l.materialId===m.id && !l.hidden)).map(m=>m.id);
 +        const noPicture=options.web && options.media && needsWebImages(brief.text) && !edit.layers?.some(l=>l.webCredit);
@@ -23507,7 +23793,7 @@ index 7d7b963..10da766 100644
    if (api.hosted)
      for (const entry of entries)
        if (!byId.has(entry.id))
-@@ -547,14 +1458,30 @@ function App() {
+@@ -547,14 +1503,30 @@ function App() {
          });
    const sorted = [...byId.values()].sort((a, b) => b.updated - a.updated);
    async function reopen(p: Project, showExport = false) {
@@ -23540,7 +23826,7 @@ index 7d7b963..10da766 100644
        const next = data.project;
        if (!data.ready) {
          if (!next.file) {
-@@ -562,10 +1489,11 @@ function App() {
+@@ -562,10 +1534,11 @@ function App() {
            say("Выбери тот же файл. Загрузка продолжится с сохранённого места.");
            return;
          }
@@ -23553,7 +23839,7 @@ index 7d7b963..10da766 100644
          const seed = {
            ...next,
            ...meta,
-@@ -575,21 +1503,29 @@ function App() {
+@@ -575,21 +1548,29 @@ function App() {
            data.jobs.some((j) => j.kind === "analyze" && j.status !== "failed")
          ) {
            say("Восстанавливаем монтаж…");
@@ -23587,7 +23873,7 @@ index 7d7b963..10da766 100644
            setPending(seed);
            setRules({ ...seed.rules });
            setStage("settings");
-@@ -598,29 +1534,89 @@ function App() {
+@@ -598,29 +1579,89 @@ function App() {
          setProjects((ps) => [next, ...ps.filter((x) => x.id !== next.id)]);
          open(next);
          const job = data.jobs.find(
@@ -23690,7 +23976,7 @@ index 7d7b963..10da766 100644
    if (stage === "kit")
      return (
        <Kit
-@@ -640,13 +1636,16 @@ function App() {
+@@ -640,13 +1681,16 @@ function App() {
      );
    if (stage === "editor")
      return (
@@ -23708,7 +23994,7 @@ index 7d7b963..10da766 100644
            exit={() => {
              flush();
              setStage("home");
-@@ -657,17 +1656,48 @@ function App() {
+@@ -657,17 +1701,48 @@ function App() {
              {message} ×
            </button>
          )}
@@ -23759,7 +24045,7 @@ index 7d7b963..10da766 100644
          work={entries
            .filter((e) => e.job?.kind === "render")
            .slice(0, 1)
-@@ -697,94 +1727,110 @@ function App() {
+@@ -697,94 +1772,110 @@ function App() {
              </button>
            ))}
          start={start}
@@ -23862,7 +24148,7 @@ index 7d7b963..10da766 100644
 +        setStep("");
 +      }}/>
 +      {stage==="board" && board ? <>
-+        <Storyboard storeText={storeFrameText} board={board} materials={board.materials} switchVersion={switchVersion} owner={owner} active={target} setActive={setTarget}
++        <Storyboard returnSpeech={returnSpeech} storeText={storeFrameText} board={board} materials={board.materials} switchVersion={switchVersion} owner={owner} active={target} setActive={setTarget}
 +          onActive={setDictating} dictating={dictating} cloud={!!model && !!availableModels?.asr}
 +          undo={versions.length ? undoRevision : undefined} change={reviseFrame}
 +          retry={board.retry ? ()=>void apply({retry:true}) : undefined}/>
@@ -24252,10 +24538,10 @@ index 0000000..37e88c6
 +export const MATERIAL_LIMIT_NOTICE = `Можно добавить до ${MAX_PROJECT_MATERIALS} вставок`;
 diff --git a/frontend/src/studio/material-placement.ts b/frontend/src/studio/material-placement.ts
 new file mode 100644
-index 0000000..b1b3fb8
+index 0000000..d2f1a56
 --- /dev/null
 +++ b/frontend/src/studio/material-placement.ts
-@@ -0,0 +1,929 @@
+@@ -0,0 +1,943 @@
 +import { parseGIF } from "gifuct-js";
 +import { MAX_PROJECT_MATERIALS } from "./material-limits";
 +import { materialSummary } from "./material-index";
@@ -24271,7 +24557,7 @@ index 0000000..b1b3fb8
 +import cat from "../editor-kit/studio/assets/cat.png";
 +
 +export type SkippedMaterial = { id:string; name:string; reason:"time"|"phrase"|"space"|"unmatched" };
-+export type Placement = { asset:number; cue:number; phrase?:string; offsetMs?:number; holdMs?:number; pair?:boolean };
++export type Placement = { entry?:Layer["mediaEntry"]; sound?:Layer["mediaSound"]; asset:number; cue:number; focus?:{x:number;y:number;zoom:number}; phrase?:string; offsetMs?:number; holdMs?:number; pair?:boolean };
 +type Sized = VisualMaterial & { aspect?: number };
 +type Window = [number, number];
 +type PlacementStyle = {x:number; y:number; width:number};
@@ -24773,7 +25059,7 @@ index 0000000..b1b3fb8
 +}
 +
 +export function placeMaterials(edit: Edit, cues: Layer[], scores: Meaning[], d: Intent, media: Sized[],
-+  labels: Record<string,string>, placements: Placement[] | undefined, existing: Set<string>, brief = "", saved?:PlacementStyle, words?:Word[], scenes=false) {
++  labels: Record<string,string>, placements: Placement[] | undefined, existing: Set<string>, brief = "", saved?:PlacementStyle, words?:Word[], scenes=false, strict=false) {
 +  const timeline = sequence(edit.clips);
 +  const duration = timeline.at(-1)?.end ?? 0;
 +  const layers: Layer[] = [], taken: Window[] = [];
@@ -24851,7 +25137,7 @@ index 0000000..b1b3fb8
 +    const chatTime=pin?.time;
 +    const query=trigger ?? pin?.phrase;
 +    const time=manual ?? chatTime;
-+    const exactLabel=scenes && label ? phraseTime(label,tokens,chosen) : undefined;
++    const exactLabel=scenes && label && (!strict || chosen===undefined) ? phraseTime(label,tokens,chosen) : undefined;
 +    const directTime=time ?? (query ? phraseTime(query,tokens,chosen) : exactLabel);
 +    if (item && (label || pin || groupable && series || chosen!==undefined)) {
 +      track(item,"unmatched");
@@ -24861,12 +25147,14 @@ index 0000000..b1b3fb8
 +    if (item && typeof directTime==="number") {
 +      return [{...cutaway,item,document,sticker,i,label,groupable,at:directTime,priority:time!==undefined ? 150 : 140}];
 +    }
++    if (strict && item && chosen===undefined && !(groupable && series)) return [];
 +    const words = terms(label);
 +    const filename = terms(anonymous || sample ? "" : name);
 +    const genericScreen = !label && /^(?:screen[ ._-]*(?:shot|capture|record(?:ing)?)|скрин(?:шот)?|снимок экрана|запись экрана)[\d ._():-]*$/iu.test(name);
 +    const fallback = duration * (i+.5) / count;
 +    let at = fallback, best = 0;
 +    for (const [j,c] of candidates.entries()) {
++      if (strict && chosen!==undefined && c.i!==chosen) continue;
 +      const hits = phraseHits(words,candidates,j);
 +      // A user label wins over a model suggestion. Never override an explicit
 +      // model omission with just a filename or generic document affinity.
@@ -25045,7 +25333,7 @@ index 0000000..b1b3fb8
 +// Selected media take precedence over generated explanations for the same
 +// interval, but cannot overwrite other media or manually added text.
 +export function placeSceneMaterials(edit:Edit,cues:Layer[],media:Sized[],labels:Record<string,string>,
-+  placements:Placement[]|undefined,brief:string,saved?:PlacementStyle,words?:Word[]) {
++  placements:Placement[]|undefined,brief:string,saved?:PlacementStyle,words?:Word[],strict=false) {
 +  const skipped:SkippedMaterial[]=[];
 +  if (!media.length) return {edit,skipped};
 +  const rows=Array.isArray(placements) ? placements.slice(0,24).filter(p=>
@@ -25059,12 +25347,24 @@ index 0000000..b1b3fb8
 +    const summary=materialSummary(m.file);
 +    return summary ? {...m,duration:summary.duration,aspect:summary.aspect} : m;
 +  });
-+  const result=placeMaterials(edit,cues,[],{memes:0},selected,labels,rows,immutable,brief,saved,words,true);
++  const result=placeMaterials(edit,cues,[],{memes:0},selected,labels,rows,immutable,brief,saved,words,true,strict);
 +  const slots=sequence(edit.clips), duration=slots.at(-1)?.end ?? 0;
 +  const zoom=!/без (?:наезд|зум|приближ)|не (?:приближ|увелич|зум)|статичн/iu.test(brief);
 +  const inserts=result.layers.map(l=>{
-+    if (!l.file || !l.screenInsert || !zoom) return l;
++    if (!l.file) return l;
 +    const offset=l.offset ?? 0, length=l.end-l.start;
++    if(strict) {
++      const row=rows?.filter(r=>media[r.asset]?.id===l.materialId)
++        .sort((a,b)=>Math.abs((a.offsetMs ?? 0)/1000-offset)-Math.abs((b.offsetMs ?? 0)/1000-offset))[0];
++      const f=row?.focus;
++      const mediaSound=row?.sound ?? "none";
++      const mediaEntry=row?.entry && !row.pair ? row.entry : "cut";
++      l={...l,mediaEntry,mediaSound};
++      if (!row || row.pair || !zoom || !f || !(f.x>=0 && f.x<=1 && f.y>=0 && f.y<=1 && f.zoom>=1.2 && f.zoom<=2.1) ||
++          length<1.25 || l.file?.type==="image/gif") return l;
++      return {...l,animation:"Появление" as const,mediaFocus:{...f,at:Math.min(.62,length*.27)}};
++    }
++    if (!zoom || !l.screenInsert) return l;
 +    const point=materialSummary(l.file)?.changes
 +      .filter(c=>c.point && c.at>=offset && c.at<offset+length-.32)
 +      .sort((a,b)=>b.score-a.score)[0];
@@ -25481,7 +25781,7 @@ index 0000000..e9bd4ba
 +  try { localStorage.setItem(key(owner),choice); } catch { /* for this session only */ }
 +}
 diff --git a/frontend/src/studio/model.ts b/frontend/src/studio/model.ts
-index b619ed9..a88d187 100644
+index b619ed9..a3a65cc 100644
 --- a/frontend/src/studio/model.ts
 +++ b/frontend/src/studio/model.ts
 @@ -1,6 +1,7 @@
@@ -25493,7 +25793,7 @@ index b619ed9..a88d187 100644
  import type { GradePlan } from "./grade-profile";
  export type Rules = {
    pauses: boolean;
-@@ -12,26 +13,38 @@ export type Rules = {
+@@ -12,26 +13,39 @@ export type Rules = {
  };
  export const defaults: Rules = {
    pauses: true,
@@ -25520,7 +25820,7 @@ index b619ed9..a88d187 100644
 +  sceneAccent?: string;
 +  sceneVoiceGain?: number;
 +  sceneGain?: {start:number;end:number;gain:number}[];
-+  planning?: { verified:boolean; frames:number; planned?:number; placed?:number; compositions?:number };
++  planning?: { reviewed?:number; engine?:2; verified:boolean; frames:number; planned?:number; placed?:number; compositions?:number };
 +  processing?: "plus" | "max";
 +  brief?: import("./montage-brief").Brief;
 +  montageStyle?: import("./montage-styles").MontageStyle;
@@ -25528,12 +25828,13 @@ index b619ed9..a88d187 100644
    clips: Clip[];
    layers?: Layer[];
    decisions?: Decision[];
++  keptSpeech?: {start:number;end:number}[];
    captionStyle?: string;
 +  captionAppearance?: CaptionAppearance;
    voiceVolume?: number;
    gradePlan?: GradePlan;
    sound?: Sound;
-@@ -41,7 +54,7 @@ export type Edit = {
+@@ -41,7 +55,7 @@ export type Edit = {
    pan: Position;
    look: Look;
    overlay?: { url: string; pos: Position };
@@ -25542,7 +25843,7 @@ index b619ed9..a88d187 100644
  };
  export type Project = {
    id: string;
-@@ -67,6 +80,15 @@ export const uid = () =>
+@@ -67,6 +81,15 @@ export const uid = () =>
  export const clamp = (v: number, lo: number, hi: number) =>
    Math.max(lo, Math.min(v, hi));
  export const length = (c: Clip) => c.end - c.start;
@@ -25558,7 +25859,7 @@ index b619ed9..a88d187 100644
  export const total = (clips: Clip[]) =>
    clips.reduce((n, c) => n + length(c), 0);
  export function time(t: number, decimal = false) {
-@@ -159,11 +181,35 @@ export function split(e: Edit, t: number): Edit {
+@@ -159,11 +182,35 @@ export function split(e: Edit, t: number): Edit {
    );
    return { ...e, clips };
  }
@@ -28534,7 +28835,7 @@ index 0000000..4bc4640
 +}
 diff --git a/frontend/src/studio/processing-time.ts b/frontend/src/studio/processing-time.ts
 new file mode 100644
-index 0000000..e4719d9
+index 0000000..e26ecbc
 --- /dev/null
 +++ b/frontend/src/studio/processing-time.ts
 @@ -0,0 +1,37 @@
@@ -28548,7 +28849,7 @@ index 0000000..e4719d9
 +    .replace(/\s*·\s*\d+%\s*$/, "").replace(/(?:…|\.{3})\s*$/, "").trim() || "Готовим монтаж";
 +  const stage = preview ? "preview" :
 +    /цвет|свет/iu.test(title) ? "grade" :
-+    /план|акцент|выбираем кадры|главные фразы|вносим правки/iu.test(title) ? "plan" :
++    /план|акцент|выбираем кадры|проверяем монтаж|кадры черновика|главные фразы|вносим правки/iu.test(title) ? "plan" :
 +    /распозна|уточняем речь/iu.test(title) ? "speech" : "prepare";
 +  return { title, stage, percent: !preview && match ? Math.min(+match[1],100) : undefined };
 +}
@@ -30285,10 +30586,10 @@ index 0000000..02fa7a2
 +}
 diff --git a/frontend/src/studio/scene-sound.ts b/frontend/src/studio/scene-sound.ts
 new file mode 100644
-index 0000000..46383aa
+index 0000000..cee953d
 --- /dev/null
 +++ b/frontend/src/studio/scene-sound.ts
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,287 @@
 +import { layerRange, readLayers, sequence } from "./layers";
 +import { clamp, type Edit } from "./model";
 +
@@ -30411,10 +30712,19 @@ index 0000000..46383aa
 +    };
 +    if(layer.kind==="image" || layer.kind==="video") {
 +      const tap = layer.mediaFocus?.at;
++      if (layer.mediaSound) {
++        if (layer.mediaSound!=="none") mark(layer.mediaSound==="touch" ? tap ?? 0 : 0,layer.mediaSound);
++        continue;
++      }
 +      if(tap===undefined || tap<0 || tap>.25) mark(0,"slide");
 +      if(tap!==undefined && tap>=0) mark(tap,"touch");
 +    } else {
 +      const art = layer.astraVisual;
++      if (art?.sound) {
++        if (art.sound!=="none") mark(art.sound==="change" ? art.beats?.at(-1) ?? 0 : 0,art.sound);
++        continue;
++      }
++      if (edit.planning?.engine===2) continue;
 +      const lines = layer.text?.split(/\r?\n/u).map(s=>s.trim()).filter(Boolean) ?? [];
 +      const beats = art?.beats?.length && art.beats.length===lines.length ? art.beats : [0];
 +      beats.forEach((offset,i) => {
@@ -32202,10 +32512,10 @@ index 0000000..69e18c7
 +}
 diff --git a/frontend/src/studio/story-art.ts b/frontend/src/studio/story-art.ts
 new file mode 100644
-index 0000000..17f926e
+index 0000000..2e789e0
 --- /dev/null
 +++ b/frontend/src/studio/story-art.ts
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,211 @@
 +import { sceneEnter } from "./scene-motion";
 +import { drawProp } from "./story-props";
 +import { balancedRows,danglingLink } from "./typography";
@@ -32316,7 +32626,45 @@ index 0000000..17f926e
 +  };
 +  const textInk=legible(safe(l.style.color),paper);
 +  const large=Math.max(.6,Math.min(l.style.size/8.5,1.3));
-+  if (bars) {
++  // Derive geometry from the spoken quantity only. No implicit denominator
++  // for amounts, ranges, trends, qualifiers or a percentage over 100.
++  const share=poster && v.sound && !prop && v.kind==="stat" && rows.length<=2 &&
++    rows[0].match(/^(\d{1,3}(?:[.,]\d+)?)\s*%(?:\s+([^\d%]+))?$/u);
++  const fraction=share ? Number(share[1].replace(",","."))/100 : -1;
++  if (share && fraction>=0 && fraction<=1) {
++    const k=still ? 1 : sceneEnter(time-beats[0],.57);
++    c.save();
++    c.translate(0,-95);
++    c.lineWidth=28;c.lineCap="round";
++    c.strokeStyle=ink+"20";
++    c.beginPath();c.arc(0,0,278,0,Math.PI*2);c.stroke();
++    if (k*fraction>0) {
++      c.strokeStyle=marker;c.beginPath();c.arc(0,0,278,-Math.PI/2,Math.PI*(2*k*fraction-.5));c.stroke();
++    }
++    label(share[1]+"%",0,0,465,170*large,textInk,"center");
++    c.restore();
++    if (share[2]) label(share[2],0,291,875,86,textInk,"center",2,151);
++    if(visible>0) {
++      c.save();c.globalAlpha*=reveal(1);
++      label(rows[1],0,share[2]?413:303,882,share[2]?64:85,marker,"center",share[2]?1:2,150);c.restore();
++    }
++  } else if (v.sound && poster && !prop && (v.kind==="flow" || v.kind==="timeline") && rows.length>1) {
++    // Voice-paced route, including the connector. Never reveal a future step.
++    const spacing=rows.length===2 ? 368 : 272;
++    for (let i=0;i<=visible;i++) {
++      const y=spacing*(i-(rows.length-1)/2),k=reveal(i);
++      c.save();c.lineCap="round";
++      if(i) {
++        c.strokeStyle=marker;c.lineWidth=8;
++        c.beginPath();c.moveTo(-408,y-spacing+38);c.lineTo(-408,y-spacing+38+k*(spacing-76));c.stroke();
++      }
++      c.globalAlpha*=k;
++      c.beginPath();c.arc(-408,y,26*k,0,2*Math.PI);
++      c.fillStyle=i===visible ? marker : ink;c.fill();
++      label(rows[i],-330+(1-k)*32,y,754,100*large,i===visible?marker:textInk,"left",2,201);
++      c.restore();
++    }
++  } else if (bars) {
 +    const step=rows.length===2 ? 368 : 278;
 +    for(const [i,row] of rows.entries()) {
 +      if(i>visible) break;
@@ -32381,10 +32729,10 @@ index 0000000..17f926e
 +}
 diff --git a/frontend/src/studio/story-cut.ts b/frontend/src/studio/story-cut.ts
 new file mode 100644
-index 0000000..fcbfbcf
+index 0000000..ff4b3a6
 --- /dev/null
 +++ b/frontend/src/studio/story-cut.ts
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,146 @@
 +import { layerRange, makeLayer, readLayers, sequence, type Layer } from "./layers";
 +import type { Edit } from "./model";
 +import type { Word } from "./auto-edit";
@@ -32423,7 +32771,7 @@ index 0000000..fcbfbcf
 +
 +// Re-evaluate the *kept* timeline, after retakes, uploads and all layout
 +// constraints. The normal renderer and project serialization own these layers.
-+export function stageStory(edit:Edit,words:Word[]):Edit {
++export function stageStory(edit:Edit,words:Word[],directed=false):Edit {
 +  const brief=edit.brief!;
 +  if (brief.approach==="calm" || /минимализ|(?:без|убери|никаких|не (?:используй|вставляй|добавляй|хочу)) (?:лишних )?(?:эффект|анимац|оформлен|рисун|иллюстрац|плаш|икон|картин|график|встав)|только (?:лицо|говорящ|исходник|текст|субтитр|мои|свои|загруженные|из библиотек)|не закрывай (?:меня|лицо)/iu.test(brief.text)) return edit;
 +  const slots=sequence(edit.clips), duration=slots.at(-1)?.end ?? 0;
@@ -32447,6 +32795,9 @@ index 0000000..fcbfbcf
 +    if (!l.text || l.kind!=="text" || l.paired || l.pos.y>53 || b-a<1.12 ||
 +        !free(a,b,l) || !clear(a,b) || l.astraVisual?.replaceLast || l.press==="cover") return;
 +    const source=l.astraVisual;
++    // Keep an explicit top title, split or inset as designed. A prop is
++    // rendered only when the director actually chose that action.
++    if (directed && (!source || source.layout || !source.full && !source.prop)) return;
 +    const text=l.text;
 +    const lines=text.split("\n");
 +    if (lines.length>3 || lines.some(t=>t.length>46)) return;
@@ -32463,7 +32814,8 @@ index 0000000..fcbfbcf
 +    const room=(gap:number,posterOnly=false)=>panels.every(t=>posterOnly && !t.poster || t.b+gap<a || t.a>b+gap);
 +    const open=room(.95) && b-a>=1.55 && b-a<6;
 +    let mode:StoryArt["mode"];
-+    if (chart || source?.full) mode="poster";
++    if (directed) mode=source!.full ? "poster" : "aside";
++    else if (chart || source?.full) mode="poster";
 +    else if (fact && open) mode=room(7,true) && a>2 ? "poster" : "stage";
 +    else if (prop) mode=open && b-a>=1.7 ? "stage" : "aside";
 +    else if (shift && lines.length>1 && open && room(6,true)) mode="poster";
@@ -32495,7 +32847,7 @@ index 0000000..fcbfbcf
 +  // Fill only empty stretches with an exact mention in the retained audio.
 +  // Never apply invented labels or add automatic B-roll on a directed revision.
 +  const extra:Layer[]=[];
-+  if (!brief.text.trim() && !brief.chat?.turns.length && !brief.materialIds.length && words.length && duration>=10) {
++  if (!directed && !brief.text.trim() && !brief.chat?.turns.length && !brief.materialIds.length && words.length && duration>=10) {
 +    const cues=layers.filter(l=>l.kind==="caption" && !l.hidden && l.opacity>0);
 +    const speech=speechKeys(cues,words,slots,duration).flat().sort((x,y)=>x.at-y.at);
 +    const used=new Set(active.map(t=>norm(t.l.text ?? "")));
@@ -32526,6 +32878,145 @@ index 0000000..fcbfbcf
 +    }
 +  }
 +  return {...edit,layers:[...extra,...layers].map(l=>updates.get(l.id) ?? l)};
++}
+diff --git a/frontend/src/studio/story-edl.ts b/frontend/src/studio/story-edl.ts
+new file mode 100644
+index 0000000..878a7d4
+--- /dev/null
++++ b/frontend/src/studio/story-edl.ts
+@@ -0,0 +1,133 @@
++import type { Decision } from "./auto-edit";
++import type { AstraSource, AstraResult } from "./astra-cut";
++import type { Brief } from "./montage-brief";
++
++export type Omission = {cue:number;through:number;reason:"lead"|"tail"|"digression"|"restart"|"repetition"};
++const tokens=(t:string)=>t.toLowerCase().replaceAll("ё","е").match(/[\p{L}\d]+/gu) ?? [];
++const incomplete=/^(?:в|и|к|с|а|но|не|ни|до|по|о|что|от|из|на|для|про|без|или|из-за|когда|если|потому|чтобы|хотя|как|только|около|почти|более|меньше|чем|примерно|минус|плюс)$/u;
++const noShortening=/не (?:нужно |надо )?(?:сокраща|выреза|режь|обреза|удаляй фраз)|без (?:смысловых )?(?:сокращен|нарезк|вырез)|(?:оставь|сохрани) (?:всю речь|весь текст|все (?:слова|фразы|реплики|содержание))|только (?:убери |удали |сократи )?(?:тишин|пауз|заминк|субтитр|дубли)/iu;
++function allowsTrims(brief:Brief) {
++  let allow=true;
++  for(const text of brief.chat?.turns.length ? brief.chat.turns : [brief.text]) {
++    if(noShortening.test(text) || /(?:только|просто) (?:сократи|убери|укороти) пауз/iu.test(text)) allow=false;
++    else if(/вырежи?|убери отступлен|сократи (?:до |рассказ|ролик|видео)|оставь только (?:суть|важное)/iu.test(text)) allow=true;
++  }
++  return allow;
++}
++const normalize=(t:string)=>tokens(t).join(" ");
++
++// Source cue numbers are stable through proofing, clip ids are not. Protect
++// quoted phrases across cue boundaries and explicit placement instructions.
++function pins(source:AstraSource,brief:Brief) {
++  const spoken=source.cues.flatMap((l,i)=>tokens(l.text ?? "").map(t=>({t,i})));
++  const locked=new Set<number>();
++  const labels=Object.values(brief.materialLabels ?? {});
++  for (const line of [brief.text,...labels]) {
++    const quoted=Array.from(line.matchAll(/[«“"„]([^»”"\n]{1,140})[»”"]/gu),m=>m[1]);
++    const query=line.match(/(?:на (?:словах|слове|слово|фразе)|когда (?:я )?(?:говорю|скажу|произношу|упомяну))\s+([^,.\n]{1,100})/iu);
++    if (query) quoted.push(query[1].split(/\s+(?=покаж|постав|помест|встав|добав|вывед|появ|налож|используй)/iu)[0]);
++    if (labels.includes(line) && !quoted.length && normalize(line).length>2) quoted.push(line);
++    for(const text of quoted) {
++      const phrase=tokens(text);
++      if (!phrase.length) continue;
++      for(let j=0;j<spoken.length;j++) if (phrase.every((w,k)=>w===spoken[j+k]?.t))
++        for(let k=0;k<phrase.length;k++) locked.add(spoken[j+k].i);
++    }
++    for (const m of line.matchAll(/(?:^|\s)(\d{1,2}):([0-5]\d)(?!\d)/gu)) {
++      const at=Number(m[1])*60+Number(m[2]);
++      const i=source.cues.findIndex(c=>c.end>=at);
++      if(i>=0) locked.add(i);
++    }
++  }
++  return [...locked].sort((a,b)=>a-b);
++}
++
++// Both handles must land in quiet audio BETWEEN the last preserved phoneme
++// and the next word. An arbitrary chunk boundary is never a cut permission.
++function handles(source:AstraSource) {
++  const {cues,project,joins}=source;
++  const gaps=joins?.length ? joins : project.quiet ?? [];
++  const result=new Map<number,[number,number]>([[0,[0,0]]]);
++  for (let i=1;i<cues.length;i++) {
++    const left=cues[i-1],right=cues[i],s=left.text?.trim() ?? "";
++    const last=tokens(s).at(-1) ?? "";
++    const gap=right.start-left.end;
++    if (incomplete.test(last) || gap<-.02 || (gap<.32 && !/[.!?…][»”"]?$/u.test(s))) continue;
++    if (/\d$/u.test(last) && /^\s*(?:[%₽€$]|рубл|процент|минут|час|тысяч|млн|миллион|секунд|доллар)/iu.test(right.text ?? "")) continue;
++    // A weak ASR boundary alone is not enough. For a contiguous sentence
++    // require a low energy window at the join and never enter either word.
++    const windows=gaps.flatMap(([a,b])=>{
++      const from=Math.max(left.end-.012,a+.008),to=Math.min(right.start+.012,b-.008);
++      return to>=from && b-a>=.045 ? [{from,to}] : [];
++    }).sort((a,b)=>b.to-b.from-(a.to-a.from));
++    const win=windows[0];
++    if (!win) continue;
++    const tail=Math.min(.09,(win.to-win.from)/2);
++    result.set(i,[win.from+tail,win.to-tail]);
++  }
++  result.set(cues.length,[project.duration,project.duration]);
++  return result;
++}
++
++export function storyLimits(source:AstraSource,brief:Brief,keep:{start:number;end:number}[]=[]) {
++  const enabled=source.project.rules.takes && allowsTrims(brief);
++  const locked=new Set(pins(source,brief));
++  source.cues.forEach((c,i)=>{
++    const at=(c.start+c.end)/2;
++    if (keep.some(d=>d.start<=at && at<d.end)) locked.add(i);
++  });
++  return {edges:enabled ? [...handles(source).keys()] : [],locked:[...locked].sort((a,b)=>a-b)};
++}
++
++const within=(i:number,r:Omission)=>i>=r.cue && i<=r.through;
++export function assembleDecisions(source:AstraSource,plan:AstraResult,brief:Brief):Decision[] {
++  const {options,project,cues}=source;
++  const gates=handles(source);
++  const edges=project.rules.takes && allowsTrims(brief) ? [...gates.keys()] : [];
++  const locked=pins(source,brief);
++  const keepPauses=/(?:сохрани|оставь|не (?:убирай|трогай|сокращай)) (?:все |мои |естественные )?паузы/iu.test(brief.text);
++  const removals:Decision[]=[];
++  const selected=new Set(plan.cuts);
++  const restore=[...(plan.restore ?? []),...(plan.locked ?? [])];
++  const preserved=[...new Set([...locked,...restore])].flatMap(i=>cues[i] ? [cues[i]] : []);
++  const maxCut=project.duration*(/сжат|сожми|до \d+|коротк(?:ий|ую) верси|оставь только/iu.test(brief.text) ? .88 : .56);
++  const overlap=(d:{start:number;end:number},w:{start:number;end:number})=>w.start<d.end-.015 && w.end>d.start+.015;
++  const sorted=(plan.omit ?? []).slice(0,60).filter(r=>r && edges.includes(r.cue) &&
++    edges.includes(r.through+1) && r.through>=r.cue && ![...locked,...restore].some(i=>within(i,r)))
++    .sort((a,b)=>a.cue-b.cue);
++  for (const r of sorted) {
++    const start=gates.get(r.cue)![0], end=gates.get(r.through+1)![1];
++    if (end-start<.25 || end-start+removals.reduce((n,d)=>n+d.end-d.start,0)>maxCut) continue;
++    removals.push({id:"assembly-story-"+r.cue,reason:"story",state:"cut",start,end,
++      text:cues.slice(r.cue,r.through+1).map(l=>l.text).join(" ")});
++  }
++  for(const [i,d] of options.entries()) {
++    if (d.reason==="pause" && keepPauses) continue;
++    if (!selected.has(i) || d.reason==="repeat" && !allowsTrims(brief) && /не (?:вырезай|режь)|оставь вс[юе]/iu.test(brief.text)) continue;
++    if (d.reason!=="pause" && preserved.some(w=>overlap(d,w))) continue;
++    removals.push({...d,id:"assembly-"+d.id});
++  }
++  // Coalesce overlapping edits and tiny silent islands. Never bridge a
++  // spoken word, leave one-frame fragments or permit an empty programme.
++  const ordered=removals.sort((a,b)=>a.start-b.start || b.end-a.end);
++  const cuts:Decision[]=[];
++  for(const d of ordered) {
++    const prev=cuts.at(-1), room=d.start-(prev?.end ?? 0);
++    if (room>0 && room<.18) {
++      if (project.words?.some(w=>{const t=(w.start+w.end)/2;return t>=(prev?.end ?? 0) && t<d.start;})) continue;
++      d.start=prev?.end ?? 0;
++    }
++    if (prev && prev.end>=d.start) {
++      if (d.reason==="story" || prev.reason==="pause") prev.reason=d.reason;
++      prev.end=Math.max(prev.end,d.end);
++      if(d.text && !prev.text.includes(d.text)) prev.text=(prev.text+" "+d.text).trim();
++    } else cuts.push(d);
++  }
++  const last=cuts.at(-1);
++  if(last && last.end<project.duration && project.duration-last.end<.18) {
++    if(project.words?.some(w=>(w.start+w.end)/2>=last.end)) cuts.pop();
++    else last.end=project.duration;
++  }
++  if (!cues.some(l=>!cuts.some(d=>(l.start+l.end)/2>=d.start && (l.start+l.end)/2<d.end))) return [];
++  return cuts;
 +}
 diff --git a/frontend/src/studio/story-props.ts b/frontend/src/studio/story-props.ts
 new file mode 100644
@@ -35612,6 +36103,164 @@ index 0000000..bb3d358
 +  assert.equal(attempts,5);
 +  await assert.rejects(awaitJob(async()=>Response.json({job:ticket},{status:202}),failure,ctrl.signal,async()=>ctrl.abort()),{name:'AbortError'});
 +});
+diff --git a/frontend/tests/assembly.test.mjs b/frontend/tests/assembly.test.mjs
+new file mode 100644
+index 0000000..07e1d39
+--- /dev/null
++++ b/frontend/tests/assembly.test.mjs
+@@ -0,0 +1,152 @@
++import {after,test} from "node:test";
++import assert from "node:assert/strict";
++import {createServer} from "vite";
++
++const server=await createServer({configFile:false,optimizeDeps:{noDiscovery:true,entries:[]},server:{middlewareMode:true,hmr:false}});
++after(()=>server.close());
++const load=name=>server.ssrLoadModule("/src/studio/"+name+".ts");
++const {ASTRA_MODEL:model}=await load("astra-only");
++const {defaults,total}=await load("model");
++const {restoreCut}=await load("auto-edit");
++const {prepareAstraSource,cutWithAstra}=await load("astra-cut");
++const {storyLimits}=await load("story-edl");
++const {draftClock,reviseAssembly}=await load("assembly-review");
++const {sceneAccents}=await load("scene-sound");
++const {sequence,layerRange}=await load("layers");
++const brief={astraOnly:true,text:"",materialIds:[],chat:{turns:[],model}};
++const context=(extra={})=>({brief,skipped:[],media:[],...extra});
++const appearance={font:"Inter",size:7,y:72,animation:"words",textColor:"#ffffff",accentColor:"#0048eb",background:"none"};
++const plan={astraOnly:true,model,modelVerified:true,frameCount:6,appearance,editorial:true,artDirection:1,storyVersion:1,
++  engine:2,cuts:[],graphics:[],scenes:[],pairs:[],placements:[],camera:[],omit:[],corrections:[]};
++const answer=(props={})=>({model,modelVerified:true,engine:2,frameCount:1,
++  review:{clear:[],still:[],omit:[],restore:[],captions:"keep",camera:[],graphics:[],corrections:[],...props}});
++function speech(rows,extra={}) {
++  const duration=rows.length*2.4;
++  const words=rows.flatMap((s,i)=>{
++    const parts=s.split(" ");
++    const step=1.98/parts.length;
++    return parts.map((text,k)=>({text,start:i*2.4+.12+k*step,end:i*2.4+.12+(k+1)*step,confidence:.99}));
++  });
++  const quiet=rows.slice(1).map((_,i)=>[i*2.4+2.10,(i+1)*2.4+.12]);
++  return prepareAstraSource({duration,rules:defaults,light:.5},{words,quiet,joins:quiet,window:duration,...extra});
++}
++const proof=(src,edit)=>({frames:[{}],review:draftClock(src,edit).review});
++const graphic=(at,kind,trigger,lines,more={})=>({cue:at,through:at,kind,trigger,lines,theme:"dark",zone:"full",values:[],sound:"none",...more});
++const art=e=>e.layers.filter(l=>l.astraVisual);
++const omit=(cue,through=cue)=>({cue,through,reason:"digression"});
++
++test("Tutorial: remove an entire detour, keep graphics on their spoken word and restore it during proof",()=>{
++  const src=speech(["Сначала откройте вкладку.","Утром я забыл ключи.","Подождал пока приедет брат.","Нажмите сохранить.","Настройки обновятся."]);
++  const first={...plan,omit:[omit(1,2)],graphics:[graphic(2,"focus","Подождал",["Ненужный текст"]),graphic(3,"focus","Нажмите",["Сохранить"])]};
++  const ctx=context(),edit=cutWithAstra(src,first,ctx);
++  assert.deepEqual(storyLimits(src,brief).edges,[0,1,2,3,4,5]);
++  assert.equal(edit.clips.length,2);
++  assert.equal(edit.decisions[0].reason,"story");
++  assert.ok(edit.clips[0].end>=2.1 && edit.clips[0].end<2.52);
++  assert.ok(edit.clips[1].start>=6.9 && edit.clips[1].start<=7.32);
++  assert.equal(art(edit).length,1);
++  assert.equal(art(edit)[0].text,"Сохранить");
++  const check=proof(src,edit);
++  assert.deepEqual(check.review.draft.slice(1,3),[null,null]);
++  const at=layerRange(art(edit)[0],sequence(edit.clips),total(edit.clips))[0];
++  assert.ok(Math.abs(at-check.review.draft[3][0]/1000)<.03);
++  const out=reviseAssembly(src,first,edit,ctx,check,answer({restore:[2],clear:[3]}));
++  assert.equal(total(out.clips),src.project.duration);
++  assert.equal(art(out).some(l=>l.text==="Сохранить"),false);
++  assert.ok(out.layers.some(l=>l.text.includes("брат")));
++  const restored=restoreCut(edit,edit.decisions[0],src.project.words,true);
++  assert.ok(Math.abs(total(restored.clips)-src.project.duration)<1e-6);
++});
++
++test("Testimonial: explicit quiet intent, no quota, no invented icons or timeline corruption",()=>{
++  const src=speech(["Я ждал.","Календарь на стене.","Микрофон был выключен.","Так прошёл год.","Всё изменилось.","Меня приняли."]);
++  const result=cutWithAstra(src,plan,context());
++  assert.equal(art(result).length,0);
++  assert.equal(result.layers.every(l=>l.kind==="caption"),true);
++  assert.deepEqual(sceneAccents(result).events,[]);
++  const lock=context({brief:{...brief,text:"Не сокращай рассказ"}});
++  assert.equal(cutWithAstra(src,{...plan,omit:[omit(2)]},lock).decisions.length,0);
++  assert.equal(cutWithAstra(src,{...plan,omit:[omit(0,4)]},context()).decisions.length,0);
++  const continuous=speech(["Мы рядом.","Мы вместе.","Говорим."],{joins:[[.03,.15]]});
++  assert.deepEqual(storyLimits(continuous,brief).edges,[0,3]);
++  assert.equal(cutWithAstra(continuous,{...plan,omit:[omit(1)]},context()).decisions.length,0);
++});
++
++test("Product walkthrough: a real screenshot gets a focused push, a generic unassigned screenshot stays out",()=>{
++  const src=speech(["Моя первая версия.","Покажу сейчас интерфейс.","Здесь настройки оплаты.","Посмотрите на выбор карты.","На этом всё."]);
++  const media=["screen1","screen2"].map(id=>({id,name:"Screenshot.png",aspect:.55,kind:"image",file:new File(["image"],id+".png",{type:"image/png"})}));
++  const ctx=context({media,brief:{...brief,text:"Покажи скриншот на словах «настройки оплаты»",materialIds:media.map(m=>m.id)}});
++  const focus={x:.33,y:.18,zoom:1.75};
++  const first={...plan,omit:[omit(2)],placements:[{asset:0,cue:2,phrase:"настройки",holdMs:2000,focus}]};
++  const e=cutWithAstra(src,first,ctx);
++  assert.equal(e.decisions.length,0);
++  const actual=e.layers.filter(l=>l.materialId);
++  assert.equal(actual.length,1);
++  assert.equal(actual[0].materialId,"screen1");
++  assert.equal(actual[0].mediaFocus.zoom,1.75);
++  const proofed=reviseAssembly(src,first,e,ctx,proof(src,e),answer({omit:[omit(2)],clear:[2]}));
++  assert.ok(proofed.layers.some(l=>l.materialId==="screen1"));
++});
++
++test("Result: model-selected chime at the measured beat, then silent replacement or clean cut",()=>{
++  const src=speech(["Считаем за неделю.","25% заказов.","Дальше смотрим возвраты.","Пока рано судить."]);
++  const g=graphic(1,"stat","25%",["25%","заказов"],{sound:"change"});
++  const first={...plan,graphics:[g]};
++  const ctx=context(),edit=cutWithAstra(src,first,ctx);
++  assert.equal(art(edit)[0].astraVisual.story.mode,"poster");
++  assert.equal(art(edit)[0].astraVisual.accent,"#0048eb");
++  assert.deepEqual(sceneAccents(edit).events.map(e=>e.kind),["change"]);
++  const next=reviseAssembly(src,first,edit,ctx,proof(src,edit),answer({graphics:[{...g,sound:"none"}]}));
++  assert.equal(art(next).length,1);
++  assert.deepEqual(sceneAccents(next).events,[]);
++  const empty=reviseAssembly(src,first,edit,ctx,proof(src,edit),answer({clear:[1]}));
++  assert.equal(art(empty).length,0);
++  assert.throws(()=>reviseAssembly(src,first,edit,ctx,proof(src,edit),{...answer(),model:"wrong"}));
++});
++
++test("Interview: do not split a qualifier, overlap cuts or detach quoted questions",()=>{
++  const src=speech(["Он сказал почти","половина готова.","Я спросил почему.","И он ответил.","Это длилось год."]);
++  assert.ok(!storyLimits(src,brief).edges.includes(1));
++  assert.deepEqual(storyLimits(src,{...brief,text:"Оставь «готова. Я спросил»"}).locked,[1,2]);
++  const a=cutWithAstra(src,{...plan,omit:[omit(2,3),omit(3)],cuts:src.options.map((_,i)=>i)},context());
++  assert.ok(a.clips.every(c=>c.end-c.start>.18));
++  assert.ok(a.decisions.every((d,i)=>!i || a.decisions[i-1].end<d.start));
++  const picks=draftClock(src,a).times;
++  assert.ok(picks.length<=12 && picks.every((t,i)=>!i||t>picks[i-1]));
++});
++
++test("Returning a sentence protects it on a later plan, including technical and review edits",()=>{
++  const src=speech(["Важное начало.","Сама причина.","На всякий случай.","Итог такой."]);
++  const e=cutWithAstra(src,{...plan,omit:[omit(1)]},context());
++  const restored=restoreCut(e,e.decisions[0],src.project.words,true);
++  const {locked}=storyLimits(src,brief,JSON.parse(JSON.stringify(restored)).keptSpeech);
++  assert.deepEqual(locked,[1]);
++  assert.deepEqual(storyLimits(src,{...brief,text:"На слове причина покажи скрин"}).locked,[1]);
++  assert.deepEqual(storyLimits(src,{...brief,text:"Просто сократи паузы"}).edges,[]);
++  const second=cutWithAstra(src,{...plan,locked,omit:[omit(1)]},context());
++  assert.equal(total(second.clips),src.project.duration);
++});
++
++test("Interface: a sequence uses ordered, distinct screenshots at the named word",()=>{
++  const src=speech(["Сначала посмотрим.","Вот все экраны.","Дальше делаем заказ.","Карта уже добавлена.","Готово."]);
++  const media=["1","2","3"].map(id=>({id,name:"Screenshot "+id+".png",aspect:.55,kind:"image",file:new File(["image"],id+".png",{type:"image/png"})}));
++  const ctx=context({media,brief:{...brief,text:"На словах «все экраны» покажи все скриншоты по очереди",materialIds:media.map(m=>m.id)}});
++  const first={...plan,placements:[{asset:0,cue:1,phrase:"все",holdMs:1300,entry:"wipe",sound:"slide"}]};
++  const e=cutWithAstra(src,first,ctx);
++  const shots=e.layers.filter(l=>l.materialId);
++  assert.deepEqual(shots.map(l=>l.materialId),["1","2","3"]);
++  assert.ok(shots.every((l,i)=>!i||l.start>=shots[i-1].end-.001));
++  assert.equal(shots[0].mediaEntry,"wipe");
++  assert.deepEqual(sceneAccents(e).events.map(a=>a.kind),["slide"]);
++});
++
++test("Proof moves actual caption baselines while preserving explicit position",()=>{
++  const src=speech(["Открываем приложение.","Выбираем цвет.","Проверяем результат."]);
++  for(const [text,dy] of [["",-6],["Субтитры сверху",0]]) {
++    const ctx=context({brief:{...brief,text}});
++    const first=cutWithAstra(src,plan,ctx);
++    const revised=reviseAssembly(src,plan,first,ctx,proof(src,first),answer({captions:"higher"}));
++    const baseline=e=>e.layers.find(l=>l.kind==="caption").pos.y;
++    assert.equal(baseline(revised),baseline(first)+dy);
++  }
++});
 diff --git a/frontend/tests/astra-art.test.mjs b/frontend/tests/astra-art.test.mjs
 new file mode 100644
 index 0000000..6c68457
@@ -36217,10 +36866,10 @@ index 0000000..d171203
 +});
 diff --git a/frontend/tests/astra-direct.py b/frontend/tests/astra-direct.py
 new file mode 100644
-index 0000000..d34a568
+index 0000000..0a882c4
 --- /dev/null
 +++ b/frontend/tests/astra-direct.py
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,347 @@
 +"""Mobile Astra-only upload → failed plan → explicit retry → draft → MP4.
 +
 +python tests/astra-direct.py http://127.0.0.1:8080/ [chromium|webkit] [plan.json] [chart.mp4] [result.mp4]
@@ -36262,7 +36911,7 @@ index 0000000..d34a568
 +    speech = ("flite=text=We used to spend two hours to prepare our reports "
 +              "and now it takes only five minutes to prepare the figures "
 +              "we stopped copying lines and started discussing the results:voice=slt,"
-+              "aloop=loop=2:size=300000")
++              "aloop=loop=2:size=300000,volume=0:enable='between(t,7.84,8.06)+between(t,10.15,10.36)'")
 +    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", chart,
 +                    "-f", "lavfi", "-i", speech, "-t", "13", "-c:v", "libx264",
 +                    "-threads", "1", "-c:a", "aac", str(movie)], check=True)
@@ -36271,6 +36920,7 @@ index 0000000..d34a568
 +def plan(frames):
 +    score = dict(relevance=1, previous=0, fact=1, point=1, question=0, reaction=0)
 +    return dict(model=ASTRA, modelVerified=True, astraOnly=True, frameCount=frames,
++                engine=2, editorial=True, artDirection=1, storyVersion=1, graphics=[], omit=[],
 +                scores=[score] * len(CUES), scenes=[], pairs=[], retakes=[], cuts=[],
 +                camera=[dict(cue=1, through=2, move="push", zoom=16)],
 +                appearance=dict(font="Inter", size=8, y=70, animation="words",
@@ -36296,7 +36946,7 @@ index 0000000..d34a568
 +            }
 +        }));
 +    """)
-+    errors, calls, plans = [], [], []
++    errors, calls, plans, proofs = [], [], [], []
 +    page.on("pageerror", lambda e: errors.append(str(e)))
 +
 +    def intercept(route):
@@ -36315,6 +36965,21 @@ index 0000000..d34a568
 +            if action == "status":
 +                return route.fulfill(json=dict(asr=True, grade=True, plan=True, soloTest=True,
 +                                               maxPlanModel=ASTRA, planModels=[ASTRA, PRIOR]))
++            if action == "plan" and data.get("review"):
++                proofs.append(data)
++                images = data["frames"]
++                assert data["engine"] == 2 and data["runId"] == plans[-1]["runId"]
++                assert not data.get("assets") and data["candidates"] == []
++                assert all(x["image"].startswith("data:image/jpeg;base64,") for x in images)
++                assert 3 <= len(images) <= 12
++                assert len(set(f["image"] for f in images)) > 1
++                assert all(0 <= f["at"] < data["review"]["duration"] for f in images)
++                assert len(data["review"]["draft"]) == len(CUES)
++                if len(proofs) > 1:
++                    # An unavailable proof pass must keep the playable edit.
++                    return route.fulfill(status=502, json=dict(error="provider_timeout"))
++                return route.fulfill(json=dict(engine=2,model=ASTRA,modelVerified=True,frameCount=len(images),
++                    review=dict(clear=[],still=[],restore=[],omit=[],graphics=[],corrections=[],captions="keep",camera=plan(1)["camera"])))
 +            calls.append(action)
 +            if action == "asr":
 +                words = [dict(start=a/1000, end=b/1000, text=text, confidence=.995) for a, b, text in CUES]
@@ -36325,7 +36990,12 @@ index 0000000..d34a568
 +                    return route.fulfill(status=401, json={})
 +                if len(plans) == 1:
 +                    return route.fulfill(status=502, json=dict(error="plan_empty", retryable=True, retryToken="test-proof"))
-+                return route.fulfill(json=replay or plan(len(data["frames"])))
++                first = plan(len(data["frames"]))
++                # The final exported push must come from pass two.
++                first["camera"][0]["zoom"] = 5
++                if len(plans)==2:
++                    first["omit"] = [dict(cue=4,through=4,reason="digression")]
++                return route.fulfill(json=replay or first)
 +            return route.abort()
 +        if target.path.startswith("/api/"):
 +            return route.abort()
@@ -36372,6 +37042,7 @@ index 0000000..d34a568
 +    assert "Playfair" not in str(request["visualStyle"])
 +    assert request["cues"] == [t for _, _, t in CUES], request["cues"]
 +    assert len(request["clock"]) == len(CUES)
++    assert request["engine"] == 2 and "edges" in request and "locked" in request
 +    assert request["storyVersion"] == 1 and request["sceneVersion"] == 2
 +    assert request["editorial"] and 1 <= len(request["frames"]) <= 16
 +    assert all(f["image"].startswith("data:image/jpeg;base64,") for f in request["frames"])
@@ -36390,6 +37061,13 @@ index 0000000..d34a568
 +    print(board.inner_text()[:250], flush=True)
 +
 +    if not replay:
++        assert len(proofs)==1
++        assert proofs[0]["review"]["draft"][4] is None, (request["edges"],proofs[0]["review"]["draft"])
++        board.locator("summary").filter(has_text="Вырезанные фразы").tap()
++        board.locator(".yb-checks button").filter(has_text="Мы перестали копировать строки").tap()
++        expect(board).not_to_contain_text("Вырезанные фразы")
++        assert len(plans)==2 and len(proofs)==1
++        expect(board).to_contain_text("Проверено кадров")
 +        chat = page.get_by_label("Правки ко всему ролику", exact=True)
 +        chat.fill("Убери зумы")
 +        tap("Отправить правку")
@@ -36497,10 +37175,14 @@ index 0000000..d34a568
 +    }""")
 +    duration = sum(c["end"] - c["start"] for c in edit["clips"])
 +    assert abs(duration - float(video["duration"])) < .06
-+    if not result.get("retakes"):
++    if not replay:
++        assert len(edit["decisions"])==1 and edit["decisions"][0]["state"]=="restored"
++    elif not result.get("retakes"):
 +        assert [(d["reason"], round(d["start"]*1000), round(d["end"]*1000)) for d in edit["decisions"]] == sorted(
 +            (tuple(d) for d in cuts), key=lambda d: d[1]
 +        )
++    if not replay:
++        assert len(proofs)==2 and edit["planning"]["reviewed"]==len(proofs[0]["frames"])
 +    assert edit["planning"]["verified"] and edit["brief"]["astraOnly"]
 +    assert edit["brief"]["materialIds"] == [] and edit["brief"]["sceneSound"]=="effects"
 +    assert not edit.get("gradePlan") and not edit.get("montageStyle")
@@ -37151,10 +37833,10 @@ index 0000000..44180b7
 +});
 diff --git a/frontend/tests/astra-recovery.py b/frontend/tests/astra-recovery.py
 new file mode 100644
-index 0000000..0bea83a
+index 0000000..f6af60e
 --- /dev/null
 +++ b/frontend/tests/astra-recovery.py
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,188 @@
 +"""Reopen a mobile setup while ASR, planning and a single explicit retry are pending.
 +
 +python tests/astra-recovery.py http://127.0.0.1:8080/ [chromium|webkit]
@@ -37190,6 +37872,8 @@ index 0000000..0bea83a
 +    errors, speech, plans = [], [], []
 +    page.on("pageerror", lambda e: errors.append(str(e)))
 +    asr_id, plan_id = "a"*64, "c"*64
++    proof_id = "e"*64
++    proofs = []
 +    phase = "speech"
 +
 +    def intercept(route):
@@ -37213,18 +37897,24 @@ index 0000000..0bea83a
 +            if action == "asr":
 +                speech.append(data)
 +                return route.fulfill(status=202, json={"job": asr_id})
++            if action == "plan" and data.get("review"):
++                proofs.append(data)
++                return route.fulfill(status=202, json={"job":proof_id})
 +            if action == "plan":
 +                plans.append(data)
 +                return route.fulfill(status=202, json={"job": plan_id})
 +            if action == "poll":
-+                assert set(data) == {"initData", "action", "job"} and data["job"] in (asr_id, plan_id)
++                assert set(data) == {"initData", "action", "job"} and data["job"] in (asr_id, plan_id, proof_id)
 +                if data["job"] == asr_id and phase != "speech":
 +                    words = [dict(start=a/1000, end=b/1000, text=text, confidence=.995)
 +                             for a, b, text in fixture["CUES"]]
 +                    return route.fulfill(json=dict(model="elevenlabs/scribe-v2", words=words))
 +                if data["job"] == plan_id and phase == "error":
 +                    return route.fulfill(status=502, json=dict(error="plan_empty", retryable=True, retryToken="test-proof"))
-+                if data["job"] == plan_id and phase == "ready":
++                if data["job"] == proof_id and phase=="ready":
++                    return route.fulfill(json=dict(engine=2,model=model,modelVerified=True,frameCount=len(proofs[-1]["frames"]),
++                       review=dict(clear=[],still=[],restore=[],omit=[],graphics=[],corrections=[],captions="keep",camera=[])))
++                if data["job"] == plan_id and phase in ("ready","proof"):
 +                    return route.fulfill(json=fixture["plan"](len(plans[0]["frames"])))
 +                return route.fulfill(status=202, json={"job": data["job"]})
 +            return route.abort()
@@ -37280,10 +37970,16 @@ index 0000000..0bea83a
 +    wait_poll(plan_id, "Повторить в Astra")
 +    assert plans[2] == dict(plans[0], retry=True, retryToken="test-proof")
 +    reopen()
++    phase = "proof"
++    wait_poll(proof_id, "Продолжить монтаж")
++    assert len(proofs)==1 and len(plans)==4
++    reopen()
 +    phase = "ready"
 +    tap("Продолжить монтаж")
 +    expect(page.locator(".yb-board")).to_contain_text("GPT-6.3 Astra", timeout=60000)
 +    assert len(plans) == 4 and plans[3] == plans[0]
++    assert len(proofs)==2 and proofs[0]==proofs[1]
++    expect(page.locator(".yb-board")).to_contain_text("Проверено кадров")
 +    revision = "Сделай начало динамичнее"
 +    chat = page.get_by_label("Правки ко всему ролику", exact=True)
 +    chat.fill(revision)
@@ -37296,6 +37992,7 @@ index 0000000..0bea83a
 +    phase = "ready"
 +    tap("Отправить правку")
 +    expect(chat).to_have_value("", timeout=60000)
++    assert len(proofs)==3 and proofs[2]["runId"]!=proofs[0]["runId"]
 +    assert len(plans) == 6 and plans[5] == plans[4]
 +    assert plans[4]["runId"] != plans[0]["runId"] and revision in plans[4]["brief"]
 +    phase = "stale"
@@ -37309,7 +38006,7 @@ index 0000000..0bea83a
 +    expect(page.locator(".yd-actions .mp-message")).to_contain_text("Срок хранения ответа истёк")
 +    assert len(plans) == 7
 +    assert not errors and len(speech) == count, (errors, len(speech), count)
-+    print("Resumed ASR, plan, explicit retry and revision with identical inputs per run")
++    print("Resumed ASR, plan, explicit retry, rendered proof and revision with identical inputs per run")
 +
 +
 +def check(url, engine="chromium"):
@@ -44748,10 +45445,10 @@ index 0000000..1b7255a
 +        verify(instance.new_page(), sys.argv[1], [movie, dynamic, *sys.argv[3:]])
 diff --git a/frontend/tests/story-cut.test.mjs b/frontend/tests/story-cut.test.mjs
 new file mode 100644
-index 0000000..efd7b53
+index 0000000..c6a2fdf
 --- /dev/null
 +++ b/frontend/tests/story-cut.test.mjs
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,138 @@
 +import {after,test} from "node:test";
 +import {strict as assert} from "node:assert";
 +import {createServer} from "vite";
@@ -44873,6 +45570,22 @@ index 0000000..efd7b53
 +  const edit=sample([cap]);
 +  assert.equal(render(edit,.1).text,"");
 +  assert.match(render(edit,1.8).text,/В первый день/);
++});
++
++test("Assembly reveals exact shares and linked steps on the clock, with no object inferred for free text",()=>{
++  const base={sound:"none",theme:"dark",accent:"#304bff",full:true};
++  const item=title("25%\nзаказов",1,{...base,kind:"stat",beats:[0,.54]});
++  const flow=title("Открыть файл\nНажать «Сохранить»",6,{...base,kind:"flow",beats:[0,1.4]});
++  const edit=stageStory(sample([item,flow,title("Календарь",10)]),[],true);
++  assert.equal(edit.layers[2].astraVisual,undefined);
++  const a=render(edit,2);
++  assert.match(a.text,/25%/);
++  assert.ok(a.ops.some(([key,x,y,r,start,end])=>key==="arc" && r===278 && Math.abs(end-start-Math.PI*.5)<1e-5));
++  const b=render(edit,6.8),c=render(edit,8);
++  assert.match(b.text,/Открыть/);
++  assert.doesNotMatch(b.text,/Сохранить/);
++  assert.match(c.text,/Сохранить/);
++  assert.deepEqual(render(JSON.parse(JSON.stringify(edit)),8),c);
 +});
 diff --git a/frontend/tests/storyboard-flow.py b/frontend/tests/storyboard-flow.py
 new file mode 100644

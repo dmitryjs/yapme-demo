@@ -14,6 +14,7 @@ const ai = readFileSync(new URL('../api/ai.mjs',import.meta.url),'utf8')
   .replace('../lib/telegram.mjs',moduleURL(telegram))
   .replace('../lib/ai-jobs.mjs',new URL('../lib/ai-jobs.mjs',import.meta.url).href)
   .replace('../lib/polza-stream.mjs',new URL('../lib/polza-stream.mjs',import.meta.url).href)
+  .replace('../lib/assembly.mjs',new URL('../lib/assembly.mjs',import.meta.url).href)
   .replace('../lib/editorial.mjs',new URL('../lib/editorial.mjs',import.meta.url).href)
   .replace('../lib/director.mjs',new URL('../lib/director.mjs',import.meta.url).href)
   .replace('../lib/public-media.mjs',new URL('../lib/public-media.mjs',import.meta.url).href);
@@ -1062,4 +1063,71 @@ test('105 second recording gets more than 44s. ASR result can be read from a new
   assert.equal((await call('asr',input,launch(1345,100))).data.words[0].text,'PRIVATE');
   assert.equal(state.calls.length,1);
   assert.doesNotMatch(JSON.stringify(state.storage),/PRIVATE|base64/);
+});
+
+test('Assembly has a separate bounded proof pass, grounded trims and real asset framing',async t=>{
+  const state=fixture(t,3601);
+  const model='openai/gpt-6.3-astra';
+  const cues=['Всем привет.','Обычный вторник.','На экране корзина.','Товаров стало на 25% больше.','Но скидок не было.'];
+  const input={style:undefined,model,runId:'assembly-01',editorial:true,astraOnly:true,director:true,
+    storyVersion:1,artDirection:1,sceneVersion:2,cutPlan:true,allowRetakes:true,engine:2,autoMedia:false,
+    cues,clock:cues.map((_,i)=>[i*3000, i*3000+2600]),edges:[0,1,2,3,5],locked:[2],candidates:[],
+    frames:[{cue:1,image:asImage(jpg)}],assets:[{label:'Корзина',image:asImage(jpg)}]};
+  const appearance={size:7,y:68,font:'Inter',textColor:'#ffffff',accentColor:'#3344ff',animation:'still',background:'none'};
+  const valid={cue:0,through:1,reason:'lead'};
+  const answer={omit:[valid,{cue:2,through:2,reason:'digression'},{cue:3,through:3,reason:'tail'}],
+    graphics:[],appearance,emphasis:[],cuts:[],camera:[],pairs:[],scenes:[],retakes:[],corrections:[],
+    placements:[{asset:0,cue:2,phrase:'корзина',zoom:175,focusX:27,focusY:32,sound:'touch',entry:'wipe'}]};
+  const reply=(a,id=model)=>Response.json({model:id,choices:[{message:{parsed:a}}]});
+  state.response=()=>reply(answer);
+  assert.equal((await state.plan({...input,edges:[0,2,1,5]})).code,400);
+  const first=await state.plan(input);
+  assert.equal(first.code,200);
+  assert.equal(first.data.engine,2);
+  assert.deepEqual(first.data.omit,[valid]);
+  assert.equal(first.data.placements[0].entry,'wipe');
+  assert.equal(first.data.placements[0].sound,'touch');
+  assert.deepEqual(first.data.placements[0].focus,{x:.27,y:.32,zoom:1.75});
+  const schema=state.calls[0].response_format.json_schema.schema.properties;
+  assert.ok(schema.omit && schema.graphics.items.properties.sound);
+  assert.equal(schema.illustrations,undefined);
+  assert.match(state.calls[0].messages[0].content,/референс/iu);
+  assert.doesNotMatch(JSON.stringify(state.calls[0]),/assembly-01/u);
+  const review={draft:[null,null,[0,2600],[3000,5600],[6000,8600]],events:[['asset',2,45,'']],duration:8950};
+  const proof={...input,review,assets:undefined,frames:[{at:50,image:asImage(jpg)}]};
+  const stat={cue:3,through:3,trigger:'25%',lines:['25%','больше товаров'],theme:'dark',zone:'full',kind:'stat',values:[],sound:'change'};
+  const notes={graphics:[stat,{...stat,lines:['82%']}],clear:[-1,0,3,4,8],restore:[0,2,4,8],camera:[],still:[],omit:[],corrections:[],captions:'higher'};
+  state.response=()=>reply(notes);
+  for(const bad of [{draft:[]},{duration:70},{events:[['evil',2,50,'']]}])
+    assert.equal((await state.plan({...proof,review:{...review,...bad}})).code,400);
+  for(const frames of [[],[{at:0,image:'http://example.org/a'}],Array.from({length:13},(_,at)=>({at,image:asImage(jpg)}))])
+    assert.equal((await state.plan({...proof,frames})).code,400);
+  assert.equal(state.calls.length,1);
+  const second=await state.plan(proof);
+  assert.equal(second.code,200);
+  assert.deepEqual(second.data.review.restore,[0]);
+  assert.deepEqual(second.data.review.clear,[3,4]);
+  assert.equal(second.data.review.graphics.length,1);
+  assert.equal(second.data.review.graphics[0].sound,'change');
+  assert.equal(state.calls[1].messages[1].content.filter(x=>x.type==='image_url').length,1);
+  assert.equal(state.calls[1].messages[1].content[1].text,'Черновик, мс 50');
+  assert.equal((await state.plan(proof)).code,200);
+  assert.equal(state.calls.length,2);
+  state.response=()=>reply(notes,'wrong/model');
+  assert.equal((await state.plan({...proof,runId:'assembly-02'})).data.error,'plan_model');
+});
+
+test('A speech-only assembly is valid without a decorative quota',async t=>{
+  const state=fixture(t,3602);
+  const model='openai/gpt-6.3-astra',cues=['Открыл письмо.','Долго сидел.','Прочитал ещё раз.','Меня взяли.','Мама плакала.'];
+  const input={style:undefined,model,runId:'assembly-03',editorial:true,astraOnly:true,director:true,
+    storyVersion:1,artDirection:1,sceneVersion:2,cutPlan:true,allowRetakes:true,engine:2,
+    cues,clock:cues.map((_,i)=>[i*3200,i*3200+2600]),edges:[],locked:[],candidates:[],frames:[{cue:1,image:asImage(jpg)}]};
+  const appearance={size:7,y:68,font:'Inter',textColor:'#ffffff',accentColor:'#3344ff',animation:'still',background:'none'};
+  const answer={omit:[{cue:1,through:2,reason:'digression'}],appearance,graphics:[],emphasis:[],cuts:[],camera:[],pairs:[],scenes:[],retakes:[],corrections:[]};
+  state.response=()=>Response.json({model,choices:[{message:{parsed:answer}}]});
+  const {code,data}=await state.plan(input);
+  assert.equal(code,200);
+  assert.deepEqual(data.omit,[]);
+  assert.deepEqual(data.graphics,[]);
 });

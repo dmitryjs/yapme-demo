@@ -35,3 +35,16 @@ test('Terminal zero requires an unambiguous change of the same quantity and neve
   assert.ok(!accepted(['Не семь тысяч долларов','а сейчас ноль'],pair));
   assert.ok(accepted(['Доход 7000 долларов','а сейчас ноль рублей'],['7 000 $','0 ₽']));
 });
+
+test('Assembly preserves a bound, an explicit negative and comparable units in motion graphics',()=>{
+  const read=(cue,kind,lines,values=[],trigger=cue.split(' ')[0])=>readGraphics(
+    {engine:2,cues:[cue],clock:[[0,2200]]},
+    [{cue:0,through:0,trigger,kind,lines,values,zone:'full',theme:'light'}]);
+  assert.equal(read('Почти 25% заказов','stat',['25%']).length,0);
+  assert.equal(read('Почти 25% заказов','stat',['Почти 25%']).length,1);
+  assert.equal(read('Стало 25% заказов','stat',['25']).length,0);
+  assert.equal(read('Это не получилось','focus',['Получилось']).length,0);
+  assert.equal(read('Было 25 ₽ теперь 7 $','chart',['25 ₽','7 $'],[25,7]).length,0);
+  assert.equal(read('Было 25 ₽ теперь 7 ₽','chart',['25 ₽','7 ₽'],[25,7]).length,1);
+  assert.equal(read('Было 25 ₽','stat',['25 ₽'],[],'завтра').length,0);
+});
